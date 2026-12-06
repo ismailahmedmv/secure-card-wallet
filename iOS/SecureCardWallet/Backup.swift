@@ -74,7 +74,7 @@ enum BackupCrypto {
     static func seal(items: [VaultItem], uid: String, code: String, now: Date = Date()) throws -> Data {
         var salt = Data(count: 16)
         _ = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-        let payload = BackupPayload(items: items, createdAt: now, device: UIDevice.current.model)
+        let payload = BackupPayload(items: items, createdAt: now, device: DeviceCapabilities.deviceName)
         let plain = try JSONEncoder.backup.encode(payload)
         let box = try AES.GCM.seal(plain, using: key(code: code, salt: salt)).combined!
         let env = BackupEnvelope(uid: uid, createdAt: now, itemCount: items.count, salt: salt.base64EncodedString(), box: box.base64EncodedString())

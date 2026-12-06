@@ -327,7 +327,7 @@ struct EMVReader {
 // MARK: - NFC (iPhone only)
 
 final class NFCCardReader: NSObject, NFCTagReaderSessionDelegate {
-    static var isAvailable: Bool { NFCTagReaderSession.readingAvailable }
+    static var isAvailable: Bool { DeviceCapabilities.canReadNFC }
     private static var current: NFCCardReader?
     private var session: NFCTagReaderSession?
     private var completion: ((Result<CardScanResult, Error>?) -> Void)?
@@ -388,7 +388,7 @@ struct LiveCardScanner: UIViewControllerRepresentable {
     let mode: Mode
     let onResult: (CardScanResult) -> Void
 
-    static var isAvailable: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
+    static var isAvailable: Bool { DeviceCapabilities.canScanLive }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let types: Set<DataScannerViewController.RecognizedDataType> = mode == .card ? [.text()] : [.barcode()]
@@ -522,6 +522,9 @@ struct ScanControls: View {
             .listRowInsets(EdgeInsets())
             if busy { HStack { ProgressView(); Text("Reading…").foregroundStyle(.secondary) } }
             if let message { Label(message, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary) }
+            if let hint = ScanControls.hardwareHint(kind: item.kind) {
+                Label(hint, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("scan.hint")
+            }
         } header: {
             Text(item.kind == .bankCard ? "Add faster" : "Scan")
         } footer: {
@@ -540,6 +543,15 @@ struct ScanControls: View {
                 apply(await PhotoCardReader.read(cg, mode: mode))
             }
         }
+    }
+
+    /// Explains a missing scan option, so iPad and Mac users know why there is only "Photo".
+    static func hardwareHint(kind: ItemKind, isMac: Bool = DeviceCapabilities.isMac, canScanLive: Bool = DeviceCapabilities.canScanLive,
+                             cameraBlocked: Bool = DeviceCapabilities.cameraBlocked) -> String? {
+        if isMac { return "Live camera scanning and contactless reading need an iPhone. Choose a photo of the card instead." }
+        if cameraBlocked { return "Camera access is off. Turn it on in Settings › Secure Card Wallet to scan live, or choose a photo." }
+        if !canScanLive { return "This device can't scan live. Choose a photo of the card instead." }
+        return nil
     }
 
     private func apply(_ r: CardScanResult) {

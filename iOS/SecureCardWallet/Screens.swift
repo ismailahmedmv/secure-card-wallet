@@ -3,71 +3,139 @@ import UniformTypeIdentifiers
 
 struct CardsView: View {
     @Environment(VaultStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var segment: ItemKind = LaunchArgs.value("-segment") == "discount" ? .discountCard : .bankCard
     @State private var adding: ItemKind?
     @State private var query = ""
     @State private var path: [VaultItem] = []
+    @State private var selection: UUID?
 
     private var list: [VaultItem] {
         store.items(of: segment).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.number.contains(query) }
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                VStack(spacing: 18) {
-                    Picker("Type", selection: $segment) {
-                        Text("Bank cards").tag(ItemKind.bankCard)
-                        Text("Discount cards").tag(ItemKind.discountCard)
-                    }.pickerStyle(.segmented)
-                    if list.isEmpty {
-                        ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
-                            .padding(.top, 60)
-                    }
-                    ForEach(list) { item in
+        Group {
+            if sizeClass == .regular {
+                // iPad and Mac: cards on the left, the selected card's details on the right.
+                NavigationSplitView {
+                    cardList(split: true).navigationSplitViewColumnWidth(min: 340, ideal: 400, max: 480)
+                } detail: {
+                    NavigationStack { SplitDetail(itemID: selection, kind: segment) }
+                }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack(path: $path) {
+                    cardList(split: false).navigationDestination(for: VaultItem.self) { ItemDetailView(itemID: $0.id) }
+                }
+            }
+        }
+        .onChange(of: segment) { selection = nil }
+        .onChange(of: store.items) { if let s = selection, !store.items.contains(where: { $0.id == s }) { selection = nil } }
+        .onAppear {
+            guard LaunchArgs.all.contains("-openFirst"), let f = store.items(of: segment).first else { return }
+            if sizeClass == .regular { if selection == nil { selection = f.id } } else if path.isEmpty { path = [f] }
+        }
+    }
+
+    private func cardList(split: Bool) -> some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Picker("Type", selection: $segment) {
+                    Text("Bank cards").tag(ItemKind.bankCard)
+                    Text("Discount cards").tag(ItemKind.discountCard)
+                }.pickerStyle(.segmented)
+                if list.isEmpty {
+                    ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
+                        .padding(.top, 60)
+                }
+                ForEach(list) { item in
+                    if split {
+                        Button { selection = item.id } label: {
+                            CardFace(item: item)
+                                .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.accentColor, lineWidth: selection == item.id ? 3 : 0).padding(-4))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selection == item.id ? .isSelected : [])
+                        .accessibilityIdentifier("cardRow")
+                    } else {
                         NavigationLink(value: item) { CardFace(item: item) }.buttonStyle(.plain)
                     }
                 }
-                .padding()
             }
-            .background(AppBackground())
-            .navigationTitle("My Cards")
-            .searchable(text: $query, prompt: "Search cards")
-            .navigationDestination(for: VaultItem.self) { ItemDetailView(itemID: $0.id) }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { adding = segment } label: { Image(systemName: "plus") }
-                        .accessibilityIdentifier("addButton").accessibilityLabel("Add card")
-                }
+            .padding()
+        }
+        .background(AppBackground())
+        .navigationTitle("My Cards")
+        .searchable(text: $query, prompt: "Search cards")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { adding = segment } label: { Image(systemName: "plus") }
+                    .accessibilityIdentifier("addButton").accessibilityLabel("Add card")
+                    .keyboardShortcut("n", modifiers: .command)
             }
-            .sheet(item: $adding) { kind in ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
         }
-        .onAppear {
-            if LaunchArgs.all.contains("-openFirst"), path.isEmpty, let f = store.items(of: segment).first { path = [f] }
-        }
+        .sheet(item: $adding) { kind in ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
     }
 }
 
 struct ItemListView: View {
     @Environment(VaultStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let kind: ItemKind
     @State private var query = ""
     @State private var adding = false
+    @State private var selection: UUID?
 
     private var list: [VaultItem] {
         store.items(of: kind).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.login.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(list) { item in
-                    NavigationLink(value: item) { ItemRow(item: item) }.themedRow()
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    List(selection: $selection) {
+                        ForEach(list) { item in ItemRow(item: item).tag(item.id).themedRow() }
+                            .onDelete(perform: delete)
+                    }
+                    .modifier(ListChrome(kind: kind, isEmpty: list.isEmpty, query: $query, adding: $adding))
+                    .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
+                } detail: {
+                    NavigationStack { SplitDetail(itemID: selection, kind: kind) }
                 }
-                .onDelete { idx in let l = list; idx.forEach { store.delete(l[$0]) } }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack {
+                    List {
+                        ForEach(list) { item in
+                            NavigationLink(value: item) { ItemRow(item: item) }.themedRow()
+                        }
+                        .onDelete(perform: delete)
+                    }
+                    .modifier(ListChrome(kind: kind, isEmpty: list.isEmpty, query: $query, adding: $adding))
+                    .navigationDestination(for: VaultItem.self) { ItemDetailView(itemID: $0.id) }
+                }
             }
+        }
+        .onChange(of: store.items) { if let s = selection, !store.items.contains(where: { $0.id == s }) { selection = nil } }
+        .sheet(isPresented: $adding) { ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
+    }
+
+    private func delete(_ idx: IndexSet) { let l = list; idx.forEach { store.delete(l[$0]) } }
+}
+
+/// Shared look for the password and note lists, in both the phone stack and the iPad/Mac split view.
+private struct ListChrome: ViewModifier {
+    let kind: ItemKind
+    let isEmpty: Bool
+    @Binding var query: String
+    @Binding var adding: Bool
+
+    func body(content: Content) -> some View {
+        content
             .overlay {
-                if list.isEmpty {
+                if isEmpty {
                     ContentUnavailableView(kind == .password ? "No passwords" : "No notes", systemImage: kind.symbol, description: Text("Tap + to add one."))
                 }
             }
@@ -75,13 +143,29 @@ struct ItemListView: View {
             .background(AppBackground())
             .navigationTitle(kind == .password ? "Passwords" : "Notes")
             .searchable(text: $query)
-            .navigationDestination(for: VaultItem.self) { ItemDetailView(itemID: $0.id) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { adding = true } label: { Image(systemName: "plus") }.accessibilityIdentifier("addButton")
+                        .keyboardShortcut("n", modifiers: .command)
                 }
             }
-            .sheet(isPresented: $adding) { ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
+    }
+}
+
+/// Detail column of the iPad/Mac split view: the selected item, or a hint to pick one.
+struct SplitDetail: View {
+    let itemID: UUID?
+    let kind: ItemKind
+
+    var body: some View {
+        if let itemID {
+            ItemDetailView(itemID: itemID).id(itemID)
+        } else {
+            ContentUnavailableView("Nothing selected", systemImage: kind.symbol,
+                                   description: Text("Choose an item from the list to see its details."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppBackground())
+                .accessibilityIdentifier("splitPlaceholder")
         }
     }
 }
@@ -179,6 +263,8 @@ struct ItemDetailView: View {
                     .buttonStyle(.glass).tint(.red).padding(.top, 8)
             }
             .padding()
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
         }
         .navigationTitle(item.title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -385,7 +471,9 @@ struct SettingsView: View {
                 AccountSection()
                 SharingSection()
                 Section("Security") {
-                    Toggle(isOn: $bio) { TileLabel("Sign in with Face ID", systemImage: "faceid") }
+                    if lock.biometryAvailable {
+                        Toggle(isOn: $bio) { TileLabel("Sign in with \(lock.biometry.name)", systemImage: lock.biometrySymbol) }
+                    }
                     Toggle(isOn: $privacyBlur) { TileLabel("Hide in App Switcher", systemImage: "eye.slash") }
                     Button { confirmPIN = true } label: { TileLabel("Change PIN", systemImage: "circle.grid.3x3.fill") }
                     Button { lock.lock() } label: { TileLabel("Lock now", systemImage: "lock.fill") }.accessibilityIdentifier("lockNow")
@@ -393,7 +481,10 @@ struct SettingsView: View {
                 BackupSection()
                 Section("Appearance") {
                     NavigationLink { ThemePicker() } label: { LabeledContent { Text(ThemeSettings.shared.style == .refined27 ? "iOS 27" : "iOS 26") } label: { TileLabel("Theme", systemImage: "paintbrush.fill") } }.accessibilityIdentifier("themeLink")
-                    NavigationLink { AppIconPicker() } label: { TileLabel("App Icon", systemImage: "app.badge.fill") }.accessibilityIdentifier("appIconLink")
+                    // Alternate icons aren't supported when the app runs on a Mac.
+                    if UIApplication.shared.supportsAlternateIcons {
+                        NavigationLink { AppIconPicker() } label: { TileLabel("App Icon", systemImage: "app.badge.fill") }.accessibilityIdentifier("appIconLink")
+                    }
                 }
                 Section("Vault") {
                     ForEach(ItemKind.allCases) { k in LabeledContent { Text("\(store.items(of: k).count)") } label: { TileLabel(k.title + "s", systemImage: k.symbol) } }

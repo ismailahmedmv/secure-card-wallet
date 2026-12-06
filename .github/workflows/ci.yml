@@ -39,13 +39,17 @@ jobs:
           if-no-files-found: ignore
 
   ios:
-    name: iOS ${{ matrix.suite }} tests
+    name: ${{ matrix.device }} ${{ matrix.name }}
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        suite: [SecureCardWalletTests, SecureCardWalletUITests]
+        include:
+          - { device: iPhone, name: unit tests, suite: SecureCardWalletTests }
+          - { device: iPhone, name: UI tests, suite: SecureCardWalletUITests }
+          - { device: iPad, name: unit tests, suite: SecureCardWalletTests }
+          - { device: iPad, name: layout UI tests, suite: SecureCardWalletUITests/AdaptiveLayoutTests }
     defaults:
       run:
         working-directory: iOS
@@ -64,7 +68,7 @@ jobs:
           ios = sorted((k for k in d if "iOS" in k), key=lambda k: [int(x) for x in k.split("iOS-")[-1].split("-")])
           for rt in reversed(ios):
               for dev in d[rt]:
-                  if dev["name"].startswith("iPhone"):
+                  if dev["name"].startswith("${{ matrix.device }}"):
                       print(dev["udid"]); sys.exit()
           ')
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
@@ -77,13 +81,38 @@ jobs:
             -scheme SecureCardWallet \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -only-testing:${{ matrix.suite }} \
-            -resultBundlePath "$RUNNER_TEMP/${{ matrix.suite }}.xcresult" \
+            -resultBundlePath "$RUNNER_TEMP/results.xcresult" \
             DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
             | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E '(Test Case|error:|failed|passed|\*\*)' || exit 1
       - name: Upload results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-${{ matrix.suite }}-results
-          path: ${{ runner.temp }}/${{ matrix.suite }}.xcresult
+          name: ios-${{ matrix.device }}-${{ strategy.job-index }}-results
+          path: ${{ runner.temp }}/results.xcresult
           if-no-files-found: ignore
+
+  mac:
+    # The iOS app runs on Apple silicon Macs as "Designed for iPad". Mac runners can't sign the app,
+    # so this compiles it for that destination; behaviour on Mac is covered by runtime checks and unit tests.
+    name: Mac (Designed for iPad) build
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: iOS
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project SecureCardWallet.xcodeproj \
+            -scheme SecureCardWallet \
+            -destination 'platform=macOS,arch=arm64,variant=Designed for iPad' \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E '(error:|warning: .*Designed|\*\*)' || exit 1

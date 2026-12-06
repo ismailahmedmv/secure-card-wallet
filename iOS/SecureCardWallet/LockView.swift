@@ -39,7 +39,7 @@ struct LockView: View {
                         key("0")
                         Button { if !entry.isEmpty { entry.removeLast() } } label: {
                             Image(systemName: "delete.left").font(.title2).frame(width: 76, height: 76).contentShape(Circle())
-                        }.buttonStyle(.plain).foregroundStyle(.primary).accessibilityIdentifier("key.delete")
+                        }.buttonStyle(.plain).foregroundStyle(.primary).keyboardShortcut(.delete, modifiers: []).accessibilityIdentifier("key.delete")
                     }
                 }
             }
@@ -59,6 +59,7 @@ struct LockView: View {
         }
         .buttonStyle(.plain).foregroundStyle(.primary)
         .appGlass(in: .circle, interactive: true)
+        .keyboardShortcut(KeyEquivalent(Character(d)), modifiers: [])   // type the PIN on a Mac or iPad keyboard
         .accessibilityIdentifier("key.\(d)")
     }
 

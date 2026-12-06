@@ -19,21 +19,19 @@ final class SecureCardWalletUITests: XCTestCase {
             }
         }
     }
-    /// Secure fields can't be read back, but their value is one bullet per character.
-    /// The per-character `fill` re-taps when focus is lost, and a secure field wipes its text when typing
-    /// resumes after a re-focus, so here the whole text is typed in one go and retried until the length matches.
-    private func fillSecure(_ e: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
-        func focused() -> Bool { (e.value(forKey: "hasKeyboardFocus") as? Bool) == true }
-        func length() -> Int { let v = (e.value as? String) ?? ""; return v == e.placeholderValue ? 0 : v.count }
-        for _ in 0..<4 {
-            for _ in 0..<5 where !focused() { e.tap(); usleep(500_000) }
-            let old = length()
-            if old > 0 { e.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old)) }
-            e.typeText(text)
-            usleep(300_000)
-            if length() == text.count { return }
+    /// Fills a text field and reads it back, clearing and retyping if the simulator dropped a keystroke.
+    private func fillChecked(_ e: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        func current() -> String { let v = (e.value as? String) ?? ""; return v == e.placeholderValue ? "" : v }
+        for _ in 0..<3 {
+            let old = current()
+            if old == text { return }
+            if !old.isEmpty {
+                if (e.value(forKey: "hasKeyboardFocus") as? Bool) != true { e.tap(); usleep(500_000) }
+                e.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+            }
+            fill(e, text)
         }
-        XCTFail("secure field never held \(text.count) characters (has \(length()))", file: file, line: line)
+        XCTAssertEqual(current(), text, "field never held the typed text", file: file, line: line)
     }
     private func enter(_ pin: String, _ app: XCUIApplication) { for d in pin { app.buttons["key.\(d)"].tap() } }
 
@@ -116,16 +114,10 @@ final class SecureCardWalletUITests: XCTestCase {
         XCTAssertTrue(app.buttons["googleButton"].exists)
         app.buttons["emailButton"].tap()
         let email = app.textFields["field.email"]; XCTAssertTrue(email.waitForExistence(timeout: 4))
-        fill(email, "new.user@example.com")
-        for _ in 0..<2 where (email.value as? String) != "new.user@example.com" {
-            let typed = (email.value as? String) ?? ""
-            if (email.value(forKey: "hasKeyboardFocus") as? Bool) != true { email.tap(); usleep(500_000) }
-            email.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count))
-            fill(email, "new.user@example.com")
-        }
-        XCTAssertEqual(email.value as? String, "new.user@example.com", "every character of the email must be captured")
-        let pw = app.secureTextFields["field.password"]; fillSecure(pw, "goodpass123")
-        let pw2 = app.secureTextFields["field.password2"]; fillSecure(pw2, "goodpass123")
+        fillChecked(email, "new.user@example.com")
+        // In UI-test mode the password fields are plain text fields so their contents can be checked.
+        fillChecked(app.textFields["field.password"], "goodpass123")
+        fillChecked(app.textFields["field.password2"], "goodpass123")
         let submit = app.buttons["emailSubmit"]
         XCTAssertFalse(app.staticTexts["Passwords don't match."].exists)
         XCTAssertTrue(submit.isEnabled, "both passwords must be filled and match")
@@ -163,7 +155,9 @@ final class SecureCardWalletUITests: XCTestCase {
         reveal(restore, in: app); sleep(1); restore.tap()
         if !app.buttons["restore.Test storage"].waitForExistence(timeout: 3) { reveal(restore, in: app); sleep(1); restore.tap() }
         let src = app.buttons["restore.Test storage"]; XCTAssertTrue(src.waitForExistence(timeout: 6)); src.tap()
-        XCTAssertTrue(app.staticTexts["Restored 0 items (0 new)."].waitForExistence(timeout: 8))
+        let result = app.staticTexts["restoreMessage"]
+        XCTAssertTrue(result.waitForExistence(timeout: 8), "no restore message shown")
+        XCTAssertEqual(result.label, "Restored 0 items (0 new).", "restoring the backup just made must change nothing")
         app.buttons["restoreDone"].tap()
     }
 }

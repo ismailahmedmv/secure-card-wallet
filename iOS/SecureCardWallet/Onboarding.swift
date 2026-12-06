@@ -69,6 +69,16 @@ struct EmailAuthView: View {
 
     private var mismatch: Bool { signUp && !password2.isEmpty && password != password2 }
 
+    /// UI tests get a plain text field: on the simulator a SecureField loses typed characters
+    /// (focus moves to the password suggestions), and its contents can't be read back to check them.
+    @ViewBuilder private func passwordField(_ title: String, text: Binding<String>, content: UITextContentType, id: String) -> some View {
+        if LaunchArgs.uiTest {
+            TextField(title, text: text).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier(id)
+        } else {
+            SecureField(title, text: text).textContentType(content).accessibilityIdentifier(id)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -77,9 +87,9 @@ struct EmailAuthView: View {
                 Section {
                     TextField("Email", text: $email).textContentType(LaunchArgs.uiTest ? nil : .username).keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("field.email")
-                    SecureField("Password", text: $password).textContentType(LaunchArgs.uiTest ? nil : (signUp ? .newPassword : .password)).accessibilityIdentifier("field.password")
+                    passwordField("Password", text: $password, content: signUp ? .newPassword : .password, id: "field.password")
                     if signUp {
-                        SecureField("Confirm password", text: $password2).textContentType(LaunchArgs.uiTest ? nil : .newPassword).accessibilityIdentifier("field.password2")
+                        passwordField("Confirm password", text: $password2, content: .newPassword, id: "field.password2")
                     }
                 } footer: {
                     if mismatch { Text("Passwords don't match.").foregroundStyle(.orange) }

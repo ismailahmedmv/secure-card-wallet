@@ -146,6 +146,19 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertEqual(r.0, 1); XCTAssertEqual(r.1, 1)
         XCTAssertEqual(store.items.first { $0.id == a.id }?.title, "A2")
     }
+    func testMergeIgnoresMillisecondRoundTripNoise() throws {
+        // Sub-millisecond timestamps, like Date() produces, must not look newer after a backup round trip.
+        let items = (0..<50).map { i -> VaultItem in
+            var it = VaultItem(kind: .note, title: "N\(i)")
+            it.updated = Date(timeIntervalSince1970: 1_796_000_000 + Double(i) * 0.000_123_7 + 0.000_000_3)
+            return it
+        }
+        let restored = try JSONDecoder.backup.decode([VaultItem].self, from: JSONEncoder.backup.encode(items))
+        let store = VaultStore(inMemory: true)
+        store.items = items
+        let r = store.merge(restored)
+        XCTAssertEqual(r.0, 0); XCTAssertEqual(r.1, 0)
+    }
     func testLocalProviderBackupAndRestore() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let mgr = BackupManager(overrideProviders: [LocalBackupProvider(dir: dir)])

@@ -52,11 +52,15 @@ import Observation
     private func saveTombstones() { if fileURL != nil { UserDefaults.standard.set(tombstones, forKey: "sync.tombstones") } }
 
     /// Merge restored items by id; the newest `updated` wins. Returns (added, updated).
+    /// Backups store dates as milliseconds (a Double), so a restored date can differ from the original
+    /// by a rounding error. Compare at millisecond precision so an unchanged item never counts as newer.
+    static func millis(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+
     @discardableResult func merge(_ incoming: [VaultItem]) -> (Int, Int) {
         var added = 0, updated = 0
         for it in incoming {
             if let idx = items.firstIndex(where: { $0.id == it.id }) {
-                if it.updated > items[idx].updated { items[idx] = it; updated += 1 }
+                if Self.millis(it.updated) > Self.millis(items[idx].updated) { items[idx] = it; updated += 1 }
             } else { items.append(it); added += 1 }
         }
         save()

@@ -35,9 +35,11 @@ final class AdaptiveLayoutTests: XCTestCase {
     func testPasswordsSplitView() {
         let app = launch(["-tab", "1"])
         XCTAssertTrue(app.staticTexts["Nothing selected"].waitForExistence(timeout: 8))
-        let row = app.cells.firstMatch
+        // Tap a seeded password by name: cells.firstMatch can be a sidebar tab, not a list row.
+        let row = app.staticTexts["GitHub"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
-        XCTAssertTrue(app.buttons["revealButton"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["revealButton"].waitForExistence(timeout: 5), "detail column should show the password")
+        XCTAssertTrue(app.staticTexts["alex@example.com"].exists)
     }
 }

@@ -22,3 +22,10 @@ These files are kept out of git and must be placed by hand:
 - iOS: `cd iOS && xcodegen generate && xcodebuild test -project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination 'platform=iOS Simulator,name=iPhone 17'`
 - Android: `cd Android && ./gradlew testDebugUnitTest` (add `bundleRelease` for a signed bundle).
 - Live Firebase tests (`LiveCloudTests`) only run with `TEST_RUNNER_SCW_LIVE=1`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
+
+- **Android unit tests**: `./gradlew testDebugUnitTest` on Ubuntu.
+- **iOS unit tests** and **iOS UI tests**: XcodeGen, then `xcodebuild test` on the newest iPhone simulator of a macOS 26 runner, signed ad hoc (no Apple account needed). Live Firebase tests are skipped.

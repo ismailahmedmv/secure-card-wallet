@@ -1,0 +1,421 @@
+import Foundation
+import SwiftUI
+import CryptoKit
+import AuthenticationServices
+import Observation
+import UIKit
+import GoogleSignIn
+
+// MARK: - Configuration (from GoogleService-Info.plist)
+
+enum AppConfig {
+    private static let plist: [String: Any] = {
+        guard let url = Bundle.main.url(forResource: "GoogleService-Info", withExtension: "plist"),
+              let data = try? Data(contentsOf: url),
+              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return [:] }
+        return dict
+    }()
+    static var firebaseAPIKey: String? { plist["API_KEY"] as? String }
+    static var googleClientID: String? { plist["CLIENT_ID"] as? String }
+    static let iCloudContainer = "iCloud.com.picad.securecardwallet"
+    static let driveScope = "https://www.googleapis.com/auth/drive.appdata"
+}
+
+// MARK: - Session
+
+struct AuthSession: Codable, Equatable {
+    var uid: String
+    var email: String
+    var provider: String          // "password", "apple.com", "google.com"
+    var idToken: String
+    var refreshToken: String
+    var expiresAt: Date
+
+    var providerName: String {
+        switch provider { case "apple.com": "Apple"; case "google.com": "Google"; default: "Email" }
+    }
+}
+
+enum AuthError: LocalizedError, Equatable {
+    case notConfigured, cancelled, invalidInput(String), server(String), network
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured: "Sign-in isn't configured in this build."
+        case .cancelled: "Sign-in was cancelled."
+        case .invalidInput(let m): m
+        case .network: "Couldn't reach the server. Check your connection and try again."
+        case .server(let code): Self.friendly(code)
+        }
+    }
+
+    static func friendly(_ code: String) -> String {
+        let c = code.components(separatedBy: " ").first ?? code
+        switch c {
+        case "EMAIL_EXISTS": return "An account with this email already exists. Sign in instead."
+        case "EMAIL_NOT_FOUND", "INVALID_PASSWORD", "INVALID_LOGIN_CREDENTIALS": return "Email or password is incorrect."
+        case "USER_DISABLED": return "This account has been disabled."
+        case "TOO_MANY_ATTEMPTS_TRY_LATER": return "Too many attempts. Please try again later."
+        case "WEAK_PASSWORD": return "Password must be at least 8 characters."
+        case "INVALID_EMAIL": return "Enter a valid email address."
+        case "CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED": return "For security, please sign out and sign in again first."
+        case "NEED_CONFIRMATION": return "This email already has an account with another sign-in method. Sign in that way, then add this method in Settings → Sign-in methods."
+        case "FEDERATED_USER_ID_ALREADY_LINKED": return "That account is already used by a different Secure Card Wallet account."
+        case "PROVIDER_ALREADY_LINKED": return "That sign-in method is already connected."
+        default: return "Something went wrong (\(c))."
+        }
+    }
+}
+
+enum Validation {
+    static func email(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard let at = t.firstIndex(of: "@"), at != t.startIndex else { return false }
+        let domain = t[t.index(after: at)...]
+        return domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".") && !t.contains(" ")
+    }
+    static func password(_ s: String) -> String? {
+        if s.count < 8 { return "Password must be at least 8 characters." }
+        if s.rangeOfCharacter(from: .letters) == nil || s.rangeOfCharacter(from: .decimalDigits) == nil { return "Use letters and numbers in your password." }
+        return nil
+    }
+}
+
+// MARK: - Firebase Auth REST
+
+struct FirebaseAuthREST {
+    let apiKey: String
+    var session: URLSession = .shared
+
+    private struct TokenResponse: Decodable {
+        let idToken: String?; let refreshToken: String?; let expiresIn: String?; let localId: String?; let email: String?
+        let needConfirmation: Bool?
+    }
+    private struct ErrorBody: Decodable { struct E: Decodable { let message: String }; let error: E }
+
+    private func post<T: Decodable>(_ path: String, _ body: [String: Any], host: String = "https://identitytoolkit.googleapis.com/v1/") async throws -> T {
+        var req = URLRequest(url: URL(string: "\(host)\(path)?key=\(apiKey)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await session.data(for: req) } catch { throw AuthError.network }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw AuthError.server((try? JSONDecoder().decode(ErrorBody.self, from: data))?.error.message ?? "HTTP_ERROR")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func makeSession(_ r: TokenResponse, provider: String, fallbackEmail: String = "") throws -> AuthSession {
+        if r.needConfirmation == true { throw AuthError.server("NEED_CONFIRMATION") }
+        guard let id = r.idToken, let rt = r.refreshToken, let uid = r.localId else { throw AuthError.server("NO_TOKEN") }
+        return AuthSession(uid: uid, email: r.email ?? fallbackEmail, provider: provider, idToken: id,
+                    refreshToken: rt, expiresAt: Date().addingTimeInterval(Double(r.expiresIn ?? "") ?? 3600))
+    }
+
+    func signUp(email: String, password: String) async throws -> AuthSession {
+        let r: TokenResponse = try await post("accounts:signUp", ["email": email, "password": password, "returnSecureToken": true])
+        return try makeSession(r, provider: "password", fallbackEmail: email)
+    }
+    func signIn(email: String, password: String) async throws -> AuthSession {
+        let r: TokenResponse = try await post("accounts:signInWithPassword", ["email": email, "password": password, "returnSecureToken": true])
+        return try makeSession(r, provider: "password", fallbackEmail: email)
+    }
+    /// Signs in with an identity provider. Pass `linkTo` (current Firebase ID token) to attach it to the signed-in account instead.
+    func signInWithIdp(provider: String, idToken: String, nonce: String? = nil, accessToken: String? = nil, linkTo: String? = nil) async throws -> AuthSession {
+        var post = "id_token=\(idToken)&providerId=\(provider)"
+        if let nonce { post += "&nonce=\(nonce)" }
+        if let accessToken { post += "&access_token=\(accessToken)" }
+        var body: [String: Any] = ["postBody": post, "requestUri": "http://localhost", "returnIdpCredential": true, "returnSecureToken": true]
+        if let linkTo { body["idToken"] = linkTo }
+        let r: TokenResponse = try await self.post("accounts:signInWithIdp", body)
+        return try makeSession(r, provider: provider)
+    }
+    /// Provider IDs linked to the account ("password", "google.com", "apple.com").
+    func providers(idToken: String) async throws -> (email: String, providers: [String]) {
+        struct P: Decodable { let providerId: String }
+        struct U: Decodable { let email: String?; let providerUserInfo: [P]?; let passwordHash: String? }
+        struct R: Decodable { let users: [U]? }
+        let r: R = try await post("accounts:lookup", ["idToken": idToken])
+        let u = r.users?.first
+        var ids = (u?.providerUserInfo ?? []).map(\.providerId)
+        if u?.passwordHash != nil && !ids.contains("password") { ids.append("password") }
+        return (u?.email ?? "", ids)
+    }
+    func linkPassword(idToken: String, email: String, password: String) async throws -> AuthSession {
+        let r: TokenResponse = try await post("accounts:update", ["idToken": idToken, "email": email, "password": password, "returnSecureToken": true])
+        return try makeSession(r, provider: "password", fallbackEmail: email)
+    }
+    func unlink(idToken: String, provider: String) async throws {
+        struct R: Decodable { let localId: String? }
+        let _: R = try await post("accounts:update", ["idToken": idToken, "deleteProvider": [provider]])
+    }
+    func sendPasswordReset(email: String) async throws {
+        struct R: Decodable { let email: String? }
+        let _: R = try await post("accounts:sendOobCode", ["requestType": "PASSWORD_RESET", "email": email])
+    }
+    func deleteAccount(idToken: String) async throws {
+        struct R: Decodable { let kind: String? }
+        let _: R = try await post("accounts:delete", ["idToken": idToken])
+    }
+    func refresh(_ s: AuthSession) async throws -> AuthSession {
+        var req = URLRequest(url: URL(string: "https://securetoken.googleapis.com/v1/token?key=\(apiKey)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        req.httpBody = Data("grant_type=refresh_token&refresh_token=\(s.refreshToken)".utf8)
+        struct R: Decodable { let id_token: String; let refresh_token: String; let expires_in: String }
+        let (data, resp) = try await session.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw AuthError.server("TOKEN_EXPIRED") }
+        let r = try JSONDecoder().decode(R.self, from: data)
+        var n = s; n.idToken = r.id_token; n.refreshToken = r.refresh_token
+        n.expiresAt = Date().addingTimeInterval(Double(r.expires_in) ?? 3600)
+        return n
+    }
+}
+
+// MARK: - Apple nonce
+
+enum AppleNonce {
+    static func random(length: Int = 32) -> String {
+        let chars = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
+        return String((0..<length).map { _ in chars[Int.random(in: 0..<chars.count)] })
+    }
+    static func sha256(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+}
+
+// MARK: - Google
+
+@MainActor enum GoogleAuth {
+    static func topViewController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        var vc = scene?.windows.first { $0.isKeyWindow }?.rootViewController ?? scene?.windows.first?.rootViewController
+        while let p = vc?.presentedViewController { vc = p }
+        return vc
+    }
+    static func configure() {
+        guard let id = AppConfig.googleClientID else { return }
+        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: id)
+    }
+    /// Signs in to Google (with Drive app-data scope) and returns (idToken, accessToken, email).
+    static func signIn(includeDrive: Bool = true) async throws -> (String, String, String) {
+        guard AppConfig.googleClientID != nil else { throw AuthError.notConfigured }
+        configure()
+        guard let vc = topViewController() else { throw AuthError.cancelled }
+        do {
+            let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: vc, hint: nil, additionalScopes: includeDrive ? [AppConfig.driveScope] : [])
+            guard let id = result.user.idToken?.tokenString else { throw AuthError.cancelled }
+            return (id, result.user.accessToken.tokenString, result.user.profile?.email ?? "")
+        } catch let e as AuthError { throw e } catch { throw AuthError.cancelled }
+    }
+    /// Access token with the Drive scope, asking the user to grant it if needed.
+    static func driveAccessToken(interactive: Bool) async throws -> String {
+        configure()
+        var user = GIDSignIn.sharedInstance.currentUser
+        if user == nil { user = try? await GIDSignIn.sharedInstance.restorePreviousSignIn() }
+        if user == nil {
+            guard interactive else { throw BackupError.notConnected }
+            _ = try await signIn(includeDrive: true)
+            user = GIDSignIn.sharedInstance.currentUser
+        }
+        guard var u = user else { throw BackupError.notConnected }
+        if !(u.grantedScopes ?? []).contains(AppConfig.driveScope) {
+            guard interactive, let vc = topViewController() else { throw BackupError.notConnected }
+            u = try await u.addScopes([AppConfig.driveScope], presenting: vc).user
+        }
+        let fresh = try await u.refreshTokensIfNeeded()
+        return fresh.accessToken.tokenString
+    }
+    static var connectedEmail: String? { GIDSignIn.sharedInstance.currentUser?.profile?.email }
+    static func signOut() { GIDSignIn.sharedInstance.signOut() }
+}
+
+// MARK: - Account store
+
+@Observable final class AccountStore {
+    private(set) var session: AuthSession?
+    var busy = false
+    var errorMessage: String?
+    /// The recovery code has been saved by the user (or restored) for this account.
+    private(set) var recoveryReady: Bool
+    private let mock: Bool
+    private let persist: Bool
+
+    var isSignedIn: Bool { session != nil }
+    var recoveryCode: String? { persist ? Keychain.get("recovery.code").flatMap { String(data: $0, encoding: .utf8) } : mockCode }
+    private var mockCode: String?
+
+    init(mock: Bool = false, signedIn: Bool = false) {
+        self.mock = mock
+        self.persist = !mock
+        if mock {
+            session = signedIn ? AuthSession(uid: "uitest", email: "tester@example.com", provider: "password", idToken: "t", refreshToken: "r", expiresAt: .distantFuture) : nil
+            mockCode = signedIn ? "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01" : nil
+            recoveryReady = signedIn
+        } else {
+            session = Keychain.get("auth.session").flatMap { try? JSONDecoder().decode(AuthSession.self, from: $0) }
+            recoveryReady = Keychain.get("recovery.code") != nil && UserDefaults.standard.bool(forKey: "recovery.confirmed")
+        }
+    }
+
+    private var api: FirebaseAuthREST? { AppConfig.firebaseAPIKey.map { FirebaseAuthREST(apiKey: $0) } }
+
+    @MainActor private func run(_ work: () async throws -> AuthSession) async {
+        busy = true; errorMessage = nil
+        defer { busy = false }
+        do { set(try await work()) }
+        catch AuthError.cancelled {}
+        catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+    }
+
+    private func set(_ s: AuthSession?) {
+        if let prev = session, let s, prev.uid != s.uid { clearRecovery() }
+        session = s
+        guard persist else { return }
+        if let s, let d = try? JSONEncoder().encode(s) { Keychain.set(d, for: "auth.session") } else { Keychain.delete("auth.session") }
+    }
+
+    @MainActor func email(signUp: Bool, email: String, password: String) async {
+        let e = email.trimmingCharacters(in: .whitespaces).lowercased()
+        guard Validation.email(e) else { errorMessage = AuthError.invalidInput("Enter a valid email address.").errorDescription; return }
+        if signUp, let p = Validation.password(password) { errorMessage = p; return }
+        if mock {
+            await run { AuthSession(uid: "mock-\(e)", email: e, provider: "password", idToken: "t", refreshToken: "r", expiresAt: .distantFuture) }
+            return
+        }
+        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return }
+        await run { signUp ? try await api.signUp(email: e, password: password) : try await api.signIn(email: e, password: password) }
+    }
+
+    @MainActor func resetPassword(email: String) async -> Bool {
+        guard let api, Validation.email(email) else { errorMessage = "Enter your email address first."; return false }
+        do { try await api.sendPasswordReset(email: email.trimmingCharacters(in: .whitespaces)); return true }
+        catch { errorMessage = (error as? LocalizedError)?.errorDescription; return false }
+    }
+
+    @MainActor func apple(_ result: Result<ASAuthorization, Error>, rawNonce: String) async {
+        switch result {
+        case .failure(let e):
+            if (e as? ASAuthorizationError)?.code != .canceled { errorMessage = e.localizedDescription }
+        case .success(let auth):
+            guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+                  let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else {
+                errorMessage = "Apple didn't return an identity token."; return
+            }
+            guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return }
+            await run { try await api.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce) }
+        }
+    }
+
+    @MainActor func google() async {
+        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return }
+        await run {
+            let (id, access, email) = try await GoogleAuth.signIn(includeDrive: true)
+            var s = try await api.signInWithIdp(provider: "google.com", idToken: id, accessToken: access)
+            if s.email.isEmpty { s.email = email }
+            return s
+        }
+    }
+
+    // MARK: Tokens & linked sign-in methods
+    var providers: [String] = []
+    var linkMessage: String?
+
+    @MainActor func freshToken() async throws -> String {
+        guard var s = session else { throw AuthError.notConfigured }
+        if mock { return s.idToken }
+        guard let api else { throw AuthError.notConfigured }
+        if s.expiresAt.timeIntervalSinceNow < 120 { s = try await api.refresh(s); set(s) }
+        return s.idToken
+    }
+
+    @MainActor func refreshProviders() async {
+        if mock { providers = [session?.provider ?? "password"]; return }
+        guard let api, let t = try? await freshToken(), let r = try? await api.providers(idToken: t) else { return }
+        providers = r.providers
+        if var s = session, s.email.isEmpty, !r.email.isEmpty { s.email = r.email; set(s) }
+    }
+
+    @MainActor private func linking(_ name: String, _ work: (String, FirebaseAuthREST) async throws -> AuthSession) async -> Bool {
+        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return false }
+        busy = true; errorMessage = nil; linkMessage = nil
+        defer { busy = false }
+        do {
+            let t = try await freshToken()
+            var n = try await work(t, api)
+            if let old = session, n.uid == old.uid { n.provider = old.provider; if n.email.isEmpty { n.email = old.email } }
+            set(n)
+            await refreshProviders()
+            linkMessage = "\(name) connected. You can now sign in with it on any device."
+            return true
+        } catch AuthError.cancelled { return false }
+        catch {
+            let m = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            errorMessage = m; linkMessage = m; return false
+        }
+    }
+
+    @MainActor func linkGoogle() async {
+        _ = await linking("Google") { t, api in
+            let (id, access, _) = try await GoogleAuth.signIn(includeDrive: true)
+            return try await api.signInWithIdp(provider: "google.com", idToken: id, accessToken: access, linkTo: t)
+        }
+    }
+
+    @MainActor func link(apple result: Result<ASAuthorization, Error>, rawNonce: String) async {
+        guard case .success(let auth) = result, let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+              let d = cred.identityToken, let token = String(data: d, encoding: .utf8) else { return }
+        _ = await linking("Apple") { t, api in try await api.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce, linkTo: t) }
+    }
+
+    @MainActor func linkPassword(email: String, password: String) async -> Bool {
+        let e = email.trimmingCharacters(in: .whitespaces).lowercased()
+        guard Validation.email(e) else { errorMessage = "Enter a valid email address."; return false }
+        if let p = Validation.password(password) { errorMessage = p; return false }
+        return await linking("Email & password") { t, api in try await api.linkPassword(idToken: t, email: e, password: password) }
+    }
+
+    @MainActor func unlink(_ provider: String) async {
+        guard providers.count > 1, let api else { return }
+        busy = true; defer { busy = false }
+        do {
+            try await api.unlink(idToken: try await freshToken(), provider: provider)
+            if provider == "google.com" { GoogleAuth.signOut() }
+            await refreshProviders()
+            if var s = session, s.provider == provider, let other = providers.first { s.provider = other; set(s) }
+            linkMessage = nil
+        } catch { linkMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
+    }
+
+    // Recovery code
+    func storeRecoveryCode(_ code: String, confirmed: Bool) {
+        let n = RecoveryCode.format(RecoveryCode.normalize(code))
+        if persist { Keychain.set(Data(n.utf8), for: "recovery.code"); UserDefaults.standard.set(confirmed, forKey: "recovery.confirmed") }
+        else { mockCode = n }
+        recoveryReady = confirmed
+    }
+    private func clearRecovery() {
+        if persist { Keychain.delete("recovery.code"); UserDefaults.standard.removeObject(forKey: "recovery.confirmed") }
+        mockCode = nil; recoveryReady = false
+    }
+
+    @MainActor func signOut() {
+        GoogleAuth.signOut()
+        clearRecovery()
+        set(nil)
+    }
+
+    @MainActor func deleteAccount() async -> Bool {
+        guard let s = session else { return false }
+        if mock { signOut(); return true }
+        guard let api else { return false }
+        busy = true; defer { busy = false }
+        do {
+            let fresh = try await api.refresh(s)
+            try await api.deleteAccount(idToken: fresh.idToken)
+            signOut(); return true
+        } catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return false }
+    }
+}

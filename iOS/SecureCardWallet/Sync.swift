@@ -1,0 +1,421 @@
+import Foundation
+import CryptoKit
+import Observation
+import SwiftUI
+import AuthenticationServices
+
+// MARK: - Platform-neutral item (shared with Android, see SYNC.md)
+
+struct PortableItem: Codable, Equatable {
+    var id: String
+    var kind: String
+    var title = "", number = "", holder = "", expiry = "", cvv = "", pin = "", login = "", secret = "", website = "", notes = ""
+    var colorIndex = 0
+    var favorite = false
+    var updated: Int64 = 0
+
+    init(_ i: VaultItem) {
+        id = i.id.uuidString.lowercased(); kind = i.kind.rawValue
+        title = i.title; number = i.number; holder = i.holder; expiry = i.expiry; cvv = i.cvv; pin = i.pin
+        login = i.login; secret = i.secret; website = i.website; notes = i.notes
+        colorIndex = i.colorIndex; favorite = i.favorite; updated = PortableItem.ms(i.updated)
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        func s(_ k: CodingKeys) -> String { (try? c.decodeIfPresent(String.self, forKey: k)) ?? "" }
+        id = s(.id); kind = s(.kind); title = s(.title); number = s(.number); holder = s(.holder); expiry = s(.expiry)
+        cvv = s(.cvv); pin = s(.pin); login = s(.login); secret = s(.secret); website = s(.website); notes = s(.notes)
+        colorIndex = (try? c.decodeIfPresent(Int.self, forKey: .colorIndex)) ?? 0
+        favorite = (try? c.decodeIfPresent(Bool.self, forKey: .favorite)) ?? false
+        updated = (try? c.decodeIfPresent(Int64.self, forKey: .updated)) ?? 0
+    }
+
+    var vaultItem: VaultItem? {
+        guard let uuid = UUID(uuidString: id), let k = ItemKind(rawValue: kind) else { return nil }
+        return VaultItem(id: uuid, kind: k, title: title, number: number, holder: holder, expiry: expiry, cvv: cvv, pin: pin,
+                         login: login, secret: secret, website: website, notes: notes, colorIndex: colorIndex, favorite: favorite,
+                         updated: Date(timeIntervalSince1970: Double(updated) / 1000))
+    }
+
+    static func ms(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+}
+
+// MARK: - Crypto
+
+enum SyncCrypto {
+    static let info = Data("securecardwallet-sync-v1".utf8)
+    static let checkPlain = Data("securecardwallet-sync-check".utf8)
+
+    static func key(code: String, salt: Data) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(RecoveryCode.normalize(code).utf8)), salt: salt, info: info, outputByteCount: 32)
+    }
+    static func seal(_ plain: Data, _ key: SymmetricKey) throws -> String { try AES.GCM.seal(plain, using: key).combined!.base64EncodedString() }
+    static func open(_ b64: String, _ key: SymmetricKey) throws -> Data {
+        guard let d = Data(base64Encoded: b64) else { throw BackupError.corrupt }
+        return try AES.GCM.open(try AES.GCM.SealedBox(combined: d), using: key)
+    }
+    static func randomSalt() -> Data {
+        var s = Data(count: 16); _ = s.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }; return s
+    }
+}
+
+// MARK: - Firestore REST (ID-token authenticated; rules restrict every path to its owner)
+
+struct FirestoreREST {
+    let token: String
+    static let base = "https://firestore.googleapis.com/v1/projects/card-wallet-c992e/databases/(default)/documents"
+
+    enum FSError: LocalizedError { case http(Int, String)
+        var errorDescription: String? { if case let .http(c, m) = self { return c == 403 ? "Sync isn't allowed for this account." : "Sync failed (\(c)). \(m)" }; return nil }
+    }
+
+    private func call(_ method: String, _ url: String, _ body: [String: Any]? = nil) async throws -> [String: Any]? {
+        var r = URLRequest(url: URL(string: url)!)
+        r.httpMethod = method
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body { r.setValue("application/json", forHTTPHeaderField: "Content-Type"); r.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        let (data, resp) = try await URLSession.shared.data(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 404 { return nil }
+        guard (200..<300).contains(code) else { throw FSError.http(code, String(data: data, encoding: .utf8)?.prefix(200).description ?? "") }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    func get(_ path: String) async throws -> [String: Any]? { try await call("GET", "\(Self.base)/\(path)")?["fields"] as? [String: Any] }
+    func set(_ path: String, _ fields: [String: Any]) async throws { _ = try await call("PATCH", "\(Self.base)/\(path)", ["fields": fields]) }
+    func delete(_ path: String) async throws { _ = try await call("DELETE", "\(Self.base)/\(path)") }
+    /// Returns (documentId, fields) for every document in a collection.
+    func list(_ path: String) async throws -> [(String, [String: Any])] {
+        var out: [(String, [String: Any])] = []; var page: String?
+        repeat {
+            var url = "\(Self.base)/\(path)?pageSize=300"
+            if let page { url += "&pageToken=\(page.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? page)" }
+            guard let r = try await call("GET", url) else { break }
+            for d in r["documents"] as? [[String: Any]] ?? [] {
+                if let name = d["name"] as? String { out.append((String(name.split(separator: "/").last ?? ""), d["fields"] as? [String: Any] ?? [:])) }
+            }
+            page = r["nextPageToken"] as? String
+        } while page != nil
+        return out
+    }
+
+    static func str(_ v: String) -> [String: Any] { ["stringValue": v] }
+    static func int(_ v: Int64) -> [String: Any] { ["integerValue": String(v)] }
+    static func bool(_ v: Bool) -> [String: Any] { ["booleanValue": v] }
+    static func str(_ f: [String: Any], _ k: String) -> String? { (f[k] as? [String: Any])?["stringValue"] as? String }
+    static func int(_ f: [String: Any], _ k: String) -> Int64 {
+        let v = (f[k] as? [String: Any])?["integerValue"]; return (v as? String).flatMap { Int64($0) } ?? (v as? Int64) ?? 0
+    }
+    static func bool(_ f: [String: Any], _ k: String) -> Bool { (f[k] as? [String: Any])?["booleanValue"] as? Bool ?? false }
+}
+
+// MARK: - Merge planning (pure, unit-tested)
+
+struct RemoteRecord: Equatable { var updated: Int64; var deleted: Bool; var box: String }
+
+struct SyncPlan: Equatable {
+    var applyLocal: [PortableItem] = []     // remote is newer → write locally
+    var removeLocal: [String] = []          // remote tombstone is newer → delete locally
+    var push: [PortableItem] = []           // local is newer → upload
+    var pushDeletes: [String: Int64] = [:]  // local tombstones to upload
+}
+
+enum SyncPlanner {
+    /// `decrypt` returns nil for records that can't be opened (skipped, never overwritten).
+    static func plan(local: [PortableItem], tombstones: [String: Int64], remote: [String: RemoteRecord],
+                     decrypt: (RemoteRecord) -> PortableItem?) -> SyncPlan {
+        var p = SyncPlan()
+        let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.updated >= b.updated ? a : b })
+        for (id, r) in remote {
+            let l = localByID[id]
+            if let t = tombstones[id] {
+                if r.updated > t && !r.deleted, let item = decrypt(r) { p.applyLocal.append(item) }   // edited elsewhere after we deleted
+                else if !r.deleted || r.updated < t { p.pushDeletes[id] = t }
+                continue
+            }
+            if r.deleted {
+                if let l, l.updated <= r.updated { p.removeLocal.append(id) }
+                else if let l { p.push.append(l) }
+                continue
+            }
+            if let l {
+                if r.updated > l.updated, let item = decrypt(r) { p.applyLocal.append(item) }
+                else if l.updated > r.updated { p.push.append(l) }
+            } else if let item = decrypt(r) { p.applyLocal.append(item) }
+        }
+        for l in local where remote[l.id] == nil { p.push.append(l) }
+        for (id, t) in tombstones where remote[id] == nil { p.pushDeletes[id] = t }
+        p.applyLocal.sort { $0.id < $1.id }; p.removeLocal.sort(); p.push.sort { $0.id < $1.id }
+        return p
+    }
+}
+
+// MARK: - Sync manager
+
+@Observable final class SyncManager {
+    var busy = false
+    var status: String?
+    var needsCode = false        // remote vault is locked with a different recovery code
+    var lastSync: Date? { didSet { UserDefaults.standard.set(lastSync, forKey: "sync.last") } }
+    private var pending: Task<Void, Never>?
+    let disabled: Bool
+
+    init(disabled: Bool = false) { self.disabled = disabled; lastSync = UserDefaults.standard.object(forKey: "sync.last") as? Date }
+
+    struct Meta { var salt: Data; var check: String }
+
+    static func meta(uid: String, fs: FirestoreREST) async throws -> Meta? {
+        guard let f = try await fs.get("vaults/\(uid)"), let s = FirestoreREST.str(f, "salt"), let salt = Data(base64Encoded: s),
+              let check = FirestoreREST.str(f, "check") else { return nil }
+        return Meta(salt: salt, check: check)
+    }
+    static func verify(code: String, meta: Meta) -> Bool {
+        (try? SyncCrypto.open(meta.check, SyncCrypto.key(code: code, salt: meta.salt))) == SyncCrypto.checkPlain
+    }
+
+    /// Does this account already have a synced vault (from another device)?
+    @MainActor func remoteMeta(account: AccountStore) async -> Meta? {
+        guard !disabled, let uid = account.session?.uid, let token = try? await account.freshToken() else { return nil }
+        return try? await Self.meta(uid: uid, fs: FirestoreREST(token: token))
+    }
+
+    func schedule(store: VaultStore, account: AccountStore, delay: Double = 1.5) {
+        guard !disabled else { return }
+        pending?.cancel()
+        pending = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self.syncNow(store: store, account: account)
+        }
+    }
+
+    @MainActor func syncNow(store: VaultStore, account: AccountStore) async {
+        guard !disabled, !busy, account.recoveryReady, let uid = account.session?.uid, let code = account.recoveryCode else { return }
+        busy = true; defer { busy = false }
+        do {
+            let fs = FirestoreREST(token: try await account.freshToken())
+            var meta = try await Self.meta(uid: uid, fs: fs)
+            if meta == nil {
+                let salt = SyncCrypto.randomSalt()
+                let check = try SyncCrypto.seal(SyncCrypto.checkPlain, SyncCrypto.key(code: code, salt: salt))
+                try await fs.set("vaults/\(uid)", ["salt": FirestoreREST.str(salt.base64EncodedString()), "check": FirestoreREST.str(check),
+                                                   "v": FirestoreREST.int(1), "updatedAt": FirestoreREST.int(PortableItem.ms(Date()))])
+                meta = Meta(salt: salt, check: check)
+            }
+            guard let meta, Self.verify(code: code, meta: meta) else {
+                needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return
+            }
+            needsCode = false
+            let key = SyncCrypto.key(code: code, salt: meta.salt)
+            var remote: [String: RemoteRecord] = [:]
+            for (id, f) in try await fs.list("vaults/\(uid)/items") {
+                remote[id] = RemoteRecord(updated: FirestoreREST.int(f, "updated"), deleted: FirestoreREST.bool(f, "deleted"), box: FirestoreREST.str(f, "box") ?? "")
+            }
+            let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote) { r in
+                (try? SyncCrypto.open(r.box, key)).flatMap { try? JSONDecoder().decode(PortableItem.self, from: $0) }
+            }
+            for item in plan.push {
+                let box = try SyncCrypto.seal(try JSONEncoder().encode(item), key)
+                try await fs.set("vaults/\(uid)/items/\(item.id)", ["box": FirestoreREST.str(box), "updated": FirestoreREST.int(item.updated), "deleted": FirestoreREST.bool(false)])
+            }
+            for (id, t) in plan.pushDeletes {
+                try await fs.set("vaults/\(uid)/items/\(id)", ["box": FirestoreREST.str(""), "updated": FirestoreREST.int(t), "deleted": FirestoreREST.bool(true)])
+            }
+            store.clearTombstones(Array(plan.pushDeletes.keys))
+            if !plan.applyLocal.isEmpty || !plan.removeLocal.isEmpty {
+                store.applySync(upserts: plan.applyLocal.compactMap(\.vaultItem), removing: Set(plan.removeLocal))
+            }
+            lastSync = Date()
+            let changes = plan.applyLocal.count + plan.removeLocal.count
+            status = changes > 0 ? "Synced — \(changes) change\(changes == 1 ? "" : "s") from your other devices." : nil
+        } catch {
+            status = "Sync will retry: " + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    /// Wipes the synced copy (used when deleting the account).
+    @MainActor func deleteRemote(account: AccountStore) async {
+        guard !disabled, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
+        let fs = FirestoreREST(token: token)
+        for (id, _) in (try? await fs.list("vaults/\(uid)/items")) ?? [] { try? await fs.delete("vaults/\(uid)/items/\(id)") }
+        try? await fs.delete("vaults/\(uid)")
+    }
+}
+
+// MARK: - Settings UI
+
+struct SyncSection: View {
+    @Environment(SyncManager.self) private var sync
+    @Environment(VaultStore.self) private var store
+    @Environment(AccountStore.self) private var account
+    @State private var enterCode = false
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                if sync.busy { ProgressView() } else { Text(sync.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet").foregroundStyle(.secondary) }
+            } label: { TileLabel("Sync across devices", systemImage: "arrow.triangle.2.circlepath.icloud.fill") }
+            Button { Task { await sync.syncNow(store: store, account: account) } } label: { TileLabel("Sync now", systemImage: "arrow.clockwise") }
+                .disabled(sync.busy).accessibilityIdentifier("syncNow")
+            if sync.needsCode {
+                Button { enterCode = true } label: { TileLabel("Enter recovery code", systemImage: "key.fill") }
+            }
+            if let s = sync.status { Text(s).font(.footnote).foregroundStyle(sync.needsCode ? .orange : .secondary) }
+        } header: { Text("Sync") } footer: {
+            Text("Your cards sync end-to-end encrypted between your iPhone, iPad, Mac and Android devices signed in to this account. Only your recovery code can unlock them.")
+        }
+        .sheet(isPresented: $enterCode) { SyncCodeSheet() }
+    }
+}
+
+struct SyncCodeSheet: View {
+    @Environment(SyncManager.self) private var sync
+    @Environment(VaultStore.self) private var store
+    @Environment(AccountStore.self) private var account
+    @Environment(\.dismiss) private var dismiss
+    @State private var code = ""
+    @State private var error: String?
+    @State private var checking = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $code).font(.body.monospaced())
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled().accessibilityIdentifier("syncCodeField")
+                } footer: { Text("Enter the recovery code from the device you set up first. This device will then use the same code.") }
+                if let error { Text(error).foregroundStyle(.orange) }
+            }
+            .navigationTitle("Recovery code").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Unlock") { Task { await unlock() } }.disabled(!RecoveryCode.isValid(code) || checking)
+                }
+            }
+        }
+    }
+
+    @MainActor private func unlock() async {
+        checking = true; defer { checking = false }
+        guard let meta = await sync.remoteMeta(account: account) else { error = "Couldn't reach the server. Try again."; return }
+        guard SyncManager.verify(code: code, meta: meta) else { error = "That code doesn't match your account."; return }
+        account.storeRecoveryCode(code, confirmed: true)
+        await sync.syncNow(store: store, account: account)
+        dismiss()
+    }
+}
+
+/// Shown during sign-in on a new device when the account already has a synced vault.
+struct RestoreFromSyncView: View {
+    @Environment(AccountStore.self) private var account
+    @Environment(SyncManager.self) private var sync
+    @Environment(VaultStore.self) private var store
+    let meta: SyncManager.Meta
+    var startFresh: () -> Void
+    @State private var code = ""
+    @State private var error: String?
+    @State private var confirmFresh = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Image(systemName: "arrow.triangle.2.circlepath.icloud.fill").font(.system(size: 40)).foregroundStyle(.cyan)
+                Text("Welcome back").font(.title.bold())
+                Text("Your wallet is synced from another device. Enter your recovery code to unlock it here.").foregroundStyle(.secondary)
+                TextField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $code)
+                    .font(.system(.body, design: .monospaced)).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .padding(14).appGlass(in: .rect(cornerRadius: 14)).accessibilityIdentifier("restoreCodeField")
+                if let error { Text(error).foregroundStyle(.orange).font(.footnote) }
+                Button {
+                    guard SyncManager.verify(code: code, meta: meta) else { error = "That code doesn't match your account."; return }
+                    account.storeRecoveryCode(code, confirmed: true)
+                    Task { await sync.syncNow(store: store, account: account) }
+                } label: { HStack { Spacer(); Text("Unlock").font(.headline); Spacer() }.frame(minHeight: 44) }
+                .buttonStyle(.glassProminent).disabled(!RecoveryCode.isValid(code))
+                Button("I lost my code — start fresh", role: .destructive) { confirmFresh = true }.font(.footnote)
+            }
+            .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .confirmationDialog("Start with an empty wallet? Items synced from your other devices can't be recovered without the code.", isPresented: $confirmFresh, titleVisibility: .visible) {
+            Button("Start fresh", role: .destructive) { Task { await sync.deleteRemote(account: account); startFresh() } }
+        }
+    }
+}
+
+// MARK: - Sign-in methods (account linking)
+
+struct SignInMethodsSection: View {
+    @Environment(AccountStore.self) private var account
+    @State private var nonce = AppleNonce.random()
+    @State private var addPassword = false
+    @State private var confirmRemove: String?
+
+    private let all: [(id: String, name: String, icon: String)] = [("apple.com", "Apple", "apple.logo"), ("google.com", "Google", "g.circle.fill"), ("password", "Email & password", "envelope.fill")]
+
+    var body: some View {
+        Section {
+            ForEach(all, id: \.id) { p in
+                let linked = account.providers.contains(p.id)
+                HStack {
+                    TileLabel(p.name, systemImage: p.icon)
+                    Spacer()
+                    if linked {
+                        if account.providers.count > 1 {
+                            Button("Remove", role: .destructive) { confirmRemove = p.id }.buttonStyle(.borderless).font(.callout)
+                        } else { Text("Connected").foregroundStyle(.secondary) }
+                    } else if p.id == "apple.com" {
+                        SignInWithAppleButton(.continue) { req in
+                            nonce = AppleNonce.random(); req.requestedScopes = [.email]; req.nonce = AppleNonce.sha256(nonce)
+                        } onCompletion: { r in Task { await account.link(apple: r, rawNonce: nonce) } }
+                        .signInWithAppleButtonStyle(.whiteOutline).frame(width: 140, height: 32)
+                    } else {
+                        Button("Add") { if p.id == "google.com" { Task { await account.linkGoogle() } } else { addPassword = true } }
+                            .buttonStyle(.borderless).accessibilityIdentifier("link.\(p.id)")
+                    }
+                }
+            }
+            if let m = account.linkMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
+        } header: { Text("Sign-in methods") } footer: {
+            Text("Connect more ways to sign in. They all open the same wallet, on any device.")
+        }
+        .task { await account.refreshProviders() }
+        .sheet(isPresented: $addPassword) { AddPasswordSheet() }
+        .confirmationDialog("Remove this sign-in method?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { if let id = confirmRemove { Task { await account.unlink(id) } } }
+        }
+    }
+}
+
+struct AddPasswordSheet: View {
+    @Environment(AccountStore.self) private var account
+    @Environment(\.dismiss) private var dismiss
+    @State private var email = ""
+    @State private var password = ""
+    @State private var confirm = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("New password", text: $password)
+                    SecureField("Confirm password", text: $confirm)
+                } footer: { Text("At least 8 characters with letters and numbers.") }
+                if let e = account.errorMessage { Text(e).foregroundStyle(.orange) }
+            }
+            .navigationTitle("Email & password").navigationBarTitleDisplayMode(.inline)
+            .onAppear { email = account.session?.email ?? ""; account.errorMessage = nil }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        guard password == confirm else { account.errorMessage = "Passwords don't match."; return }
+                        Task { if await account.linkPassword(email: email, password: password) { dismiss() } }
+                    }.disabled(password.isEmpty || account.busy)
+                }
+            }
+        }
+    }
+}

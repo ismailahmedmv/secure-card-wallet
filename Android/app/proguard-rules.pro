@@ -1,0 +1,3 @@
+-keep class com.picad.securecardwallet.** { *; }
+-keepattributes *Annotation*, InnerClasses
+-dontwarn com.google.android.gms.**

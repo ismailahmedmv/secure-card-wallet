@@ -1,0 +1,434 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct CardsView: View {
+    @Environment(VaultStore.self) private var store
+    @State private var segment: ItemKind = LaunchArgs.value("-segment") == "discount" ? .discountCard : .bankCard
+    @State private var adding: ItemKind?
+    @State private var query = ""
+    @State private var path: [VaultItem] = []
+
+    private var list: [VaultItem] {
+        store.items(of: segment).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.number.contains(query) }
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(spacing: 18) {
+                    Picker("Type", selection: $segment) {
+                        Text("Bank cards").tag(ItemKind.bankCard)
+                        Text("Discount cards").tag(ItemKind.discountCard)
+                    }.pickerStyle(.segmented)
+                    if list.isEmpty {
+                        ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
+                            .padding(.top, 60)
+                    }
+                    ForEach(list) { item in
+                        NavigationLink(value: item) { CardFace(item: item) }.buttonStyle(.plain)
+                    }
+                }
+                .padding()
+            }
+            .background(AppBackground())
+            .navigationTitle("My Cards")
+            .searchable(text: $query, prompt: "Search cards")
+            .navigationDestination(for: VaultItem.self) { ItemDetailView(itemID: $0.id) }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { adding = segment } label: { Image(systemName: "plus") }
+                        .accessibilityIdentifier("addButton").accessibilityLabel("Add card")
+                }
+            }
+            .sheet(item: $adding) { kind in ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
+        }
+        .onAppear {
+            if LaunchArgs.all.contains("-openFirst"), path.isEmpty, let f = store.items(of: segment).first { path = [f] }
+        }
+    }
+}
+
+struct ItemListView: View {
+    @Environment(VaultStore.self) private var store
+    let kind: ItemKind
+    @State private var query = ""
+    @State private var adding = false
+
+    private var list: [VaultItem] {
+        store.items(of: kind).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.login.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(list) { item in
+                    NavigationLink(value: item) { ItemRow(item: item) }.themedRow()
+                }
+                .onDelete { idx in let l = list; idx.forEach { store.delete(l[$0]) } }
+            }
+            .overlay {
+                if list.isEmpty {
+                    ContentUnavailableView(kind == .password ? "No passwords" : "No notes", systemImage: kind.symbol, description: Text("Tap + to add one."))
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(AppBackground())
+            .navigationTitle(kind == .password ? "Passwords" : "Notes")
+            .searchable(text: $query)
+            .navigationDestination(for: VaultItem.self) { ItemDetailView(itemID: $0.id) }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { adding = true } label: { Image(systemName: "plus") }.accessibilityIdentifier("addButton")
+                }
+            }
+            .sheet(isPresented: $adding) { ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
+        }
+    }
+}
+
+struct ItemRow: View {
+    let item: VaultItem
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(String(item.title.prefix(1)).uppercased()).font(.headline).foregroundStyle(.white)
+                .frame(width: 42, height: 42).background(Theme.gradient(item.colorIndex), in: .rect(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.headline)
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }.padding(.vertical, 4)
+    }
+    private var subtitle: String {
+        switch item.kind {
+        case .password: item.login.isEmpty ? item.website : item.login
+        case .note: item.notes.components(separatedBy: .newlines).first ?? ""
+        default: CardLogic.masked(item.number)
+        }
+    }
+}
+
+struct Field: Identifiable { let label: String; let value: String; let secret: Bool; var id: String { label } }
+
+struct ItemDetailView: View {
+    @Environment(VaultStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let itemID: UUID
+    @State private var flipped = false
+    @State private var reveal = false
+    @State private var editing = false
+    @State private var confirmDelete = false
+    @State private var toast: String?
+    @State private var sharing = false
+
+    var body: some View {
+        Group {
+            if let item = store.items.first(where: { $0.id == itemID }) {
+                content(item)
+            } else {
+                ContentUnavailableView("Item deleted", systemImage: "trash")
+            }
+        }
+        .background(AppBackground())
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast).font(.subheadline.weight(.medium)).padding(.horizontal, 18).padding(.vertical, 12)
+                    .glassEffect().padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    @ViewBuilder private func content(_ item: VaultItem) -> some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                if item.kind == .bankCard || item.kind == .discountCard {
+                    CardFace(item: item, flipped: flipped, reveal: reveal)
+                        .onTapGesture { withAnimation(.spring(duration: 0.6)) { flipped.toggle() } }
+                    GlassEffectContainer {
+                        HStack(spacing: 12) {
+                            if item.kind == .bankCard {
+                                Button { withAnimation(.spring(duration: 0.6)) { flipped.toggle() } } label: { Label("Flip", systemImage: "arrow.left.arrow.right") }
+                                    .buttonStyle(.glass)
+                            }
+                            Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
+                                .buttonStyle(.glass).accessibilityIdentifier("revealButton")
+                        }
+                    }
+                    if item.kind == .discountCard && !item.number.isEmpty {
+                        BarcodeView(text: item.number).frame(height: 90).padding().background(.white, in: .rect(cornerRadius: 16))
+                    }
+                } else {
+                    IconTile(symbol: item.kind.symbol, color: TileLabel.color(for: item.kind.symbol), size: 80)
+                    Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
+                        .buttonStyle(.glass).accessibilityIdentifier("revealButton")
+                }
+                let status = CardLogic.expiryStatus(item.expiry)
+                if item.kind == .bankCard && (status == .soon || status == .expired) {
+                    Label(status == .expired ? "This card has expired" : "This card expires soon", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding().glassEffect(.regular.tint(.orange.opacity(0.15)), in: .rect(cornerRadius: 18))
+                }
+                VStack(spacing: 0) {
+                    ForEach(fields(item)) { f in
+                        FieldRow(field: f, reveal: reveal) { copy(f.value, f.label) }
+                        if f.id != fields(item).last?.id { Divider().opacity(0.3) }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .appGlass(in: .rect(cornerRadius: 22))
+                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash").frame(maxWidth: .infinity) }
+                    .buttonStyle(.glass).tint(.red).padding(.top, 8)
+            }
+            .padding()
+        }
+        .navigationTitle(item.title).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button { sharing = true } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share").accessibilityIdentifier("shareButton") }
+            ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } }
+        }
+        .sheet(isPresented: $editing) { ItemEditor(item: item) }
+        .sheet(isPresented: $sharing) { ShareItemSheet(item: item) }
+        .confirmationDialog("Delete \"\(item.title)\"?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { store.delete(item); dismiss() }
+        }
+    }
+
+    private func fields(_ i: VaultItem) -> [Field] {
+        let all: [Field]
+        switch i.kind {
+        case .bankCard: all = [Field(label: "Card number", value: CardLogic.formatted(i.number), secret: true), Field(label: "Cardholder", value: i.holder, secret: false),
+                               Field(label: "Expiry", value: i.expiry, secret: false), Field(label: "CVV/CVC", value: i.cvv, secret: true),
+                               Field(label: "PIN", value: i.pin, secret: true), Field(label: "Notes", value: i.notes, secret: false)]
+        case .discountCard: all = [Field(label: "Card number", value: i.number, secret: false), Field(label: "Member", value: i.holder, secret: false), Field(label: "Notes", value: i.notes, secret: false)]
+        case .password: all = [Field(label: "Login", value: i.login, secret: false), Field(label: "Password", value: i.secret, secret: true),
+                               Field(label: "Website", value: i.website, secret: false), Field(label: "Notes", value: i.notes, secret: false)]
+        case .note: all = [Field(label: "Note", value: i.notes, secret: true)]
+        }
+        return all.filter { !$0.value.isEmpty }
+    }
+
+    private func copy(_ value: String, _ label: String) {
+        UIPasteboard.general.setItems([[UTType.plainText.identifier: value]], options: [.expirationDate: Date().addingTimeInterval(60), .localOnly: true])
+        withAnimation { toast = "\(label) copied · clears in 60s" }
+        Task { try? await Task.sleep(for: .seconds(2)); withAnimation { toast = nil } }
+    }
+}
+
+struct FieldRow: View {
+    let field: Field
+    let reveal: Bool
+    let onCopy: () -> Void
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(field.label).font(.caption).foregroundStyle(.secondary)
+                Text(field.secret && !reveal ? String(repeating: "•", count: min(max(field.value.count, 4), 16)) : field.value)
+                    .font(.body.monospaced()).textSelection(.enabled)
+            }
+            Spacer()
+            Button(action: onCopy) { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).accessibilityLabel("Copy \(field.label)")
+        }
+        .padding(.vertical, 12)
+    }
+}
+
+struct ItemEditor: View {
+    @Environment(VaultStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State var item: VaultItem
+    @State private var showGenerator = false
+
+    private var isNew: Bool { !store.items.contains { $0.id == item.id } }
+    private var validation: String? {
+        guard item.kind == .bankCard else { return nil }
+        let n = item.normalized
+        if !n.number.isEmpty && !CardLogic.luhnValid(n.number) { return "Card number looks invalid (checksum failed)" }
+        if CardLogic.expiryStatus(n.expiry) == .expired { return "This card has already expired" }
+        return nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if item.kind == .bankCard || item.kind == .discountCard {
+                    Section {
+                        CardFace(item: item.normalized, reveal: true).padding(.vertical, 6)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(0..<Theme.gradients.count, id: \.self) { i in
+                                    Circle().fill(Theme.gradient(i)).frame(width: 34, height: 34)
+                                        .overlay(Circle().stroke(.white, lineWidth: item.colorIndex == i ? 3 : 0))
+                                        .onTapGesture { withAnimation { item.colorIndex = i } }
+                                }
+                            }.padding(4)
+                        }
+                    }.listRowBackground(Color.clear)
+                    ScanControls(item: $item)
+                }
+                Section("Details") {
+                    TextField(item.kind == .password ? "Service name" : "Name", text: $item.title).accessibilityIdentifier("field.title")
+                    switch item.kind {
+                    case .bankCard:
+                        TextField("Card number", text: $item.number, prompt: Text("1234 5678 9012 3456"))
+                            .keyboardType(.numberPad).accessibilityIdentifier("field.number")
+                        TextField("Cardholder", text: $item.holder).textInputAutocapitalization(.characters)
+                        TextField("Expiry (MM/YY)", text: $item.expiry)
+                            .keyboardType(.numberPad).accessibilityIdentifier("field.expiry")
+                        TextField("CVV/CVC", text: $item.cvv).keyboardType(.numberPad)
+                        TextField("PIN", text: $item.pin).keyboardType(.numberPad)
+                    case .discountCard:
+                        TextField("Card / barcode number", text: $item.number).textInputAutocapitalization(.characters).accessibilityIdentifier("field.number")
+                        TextField("Member name", text: $item.holder)
+                    case .password:
+                        TextField("Login / email", text: $item.login).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
+                        HStack {
+                            TextField("Password", text: $item.secret).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .font(.body.monospaced()).accessibilityIdentifier("field.secret")
+                            Button { showGenerator = true } label: { Image(systemName: "wand.and.stars") }
+                                .buttonStyle(.borderless).accessibilityIdentifier("generateButton").accessibilityLabel("Generate password")
+                        }
+                        if !item.secret.isEmpty { StrengthBar(password: item.secret) }
+                        TextField("Website", text: $item.website).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    case .note:
+                        EmptyView()
+                    }
+                }
+                Section(item.kind == .note ? "Note" : "Notes") {
+                    TextField(item.kind == .note ? "Write something private…" : "Optional", text: $item.notes, axis: .vertical).lineLimit(3...12)
+                }
+                if let validation {
+                    Section { Label(validation, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                }
+                Section { Toggle("Favorite", isOn: $item.favorite) }
+            }
+            .scrollContentBackground(.hidden)
+            .background(AppBackground())
+            .navigationTitle(isNew ? "New \(item.kind.title)" : "Edit \(item.kind.title)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { store.upsert(item.normalized); dismiss() }
+                        .disabled(item.title.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .accessibilityIdentifier("saveButton")
+                }
+            }
+            .sheet(isPresented: $showGenerator) {
+                GeneratorView { item.secret = $0 }.presentationDetents([.medium, .large])
+            }
+        }
+    }
+
+    static func formatExpiry(_ v: String) -> String {
+        let d = String(CardLogic.digits(v).prefix(4))
+        return d.count > 2 ? String(d.prefix(2)) + "/" + String(d.dropFirst(2)) : d
+    }
+}
+
+struct GeneratorView: View {
+    var onUse: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var length = 16.0
+    @State private var upper = true
+    @State private var digits = true
+    @State private var symbols = true
+    @State private var password = PasswordGenerator.generate()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(password).font(.title3.monospaced()).textSelection(.enabled).accessibilityIdentifier("generatedPassword")
+                    StrengthBar(password: password)
+                }
+                Section("Options") {
+                    HStack { Text("Length \(Int(length))").monospacedDigit().frame(width: 100, alignment: .leading); Slider(value: $length, in: 8...40, step: 1) }
+                    Toggle("Uppercase (A-Z)", isOn: $upper)
+                    Toggle("Digits (0-9)", isOn: $digits)
+                    Toggle("Symbols (!@#)", isOn: $symbols)
+                }
+            }
+            .onChange(of: length) { regen() }
+            .onChange(of: upper) { regen() }
+            .onChange(of: digits) { regen() }
+            .onChange(of: symbols) { regen() }
+            .navigationTitle("Password Generator").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .principal) { Button { regen() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Regenerate") }
+                ToolbarItem(placement: .confirmationAction) { Button("Use") { onUse(password); dismiss() }.accessibilityIdentifier("usePassword") }
+            }
+        }
+    }
+    private func regen() { password = PasswordGenerator.generate(length: Int(length), uppercase: upper, digits: digits, symbols: symbols) }
+}
+
+struct SettingsView: View {
+    @Environment(VaultStore.self) private var store
+    @Environment(LockManager.self) private var lock
+    @AppStorage("bio") private var bio = true
+    @AppStorage("hideOnSwitch") private var privacyBlur = true
+    @State private var confirmErase = false
+    @State private var confirmPIN = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        IconTile(symbol: "lock.shield.fill", color: Color(hex: 0x0A64FF), size: 58)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Secure Card Wallet").font(.headline)
+                            Text("\(store.items.count) items · AES-256-GCM encrypted").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                AccountSection()
+                SharingSection()
+                Section("Security") {
+                    Toggle(isOn: $bio) { TileLabel("Sign in with Face ID", systemImage: "faceid") }
+                    Toggle(isOn: $privacyBlur) { TileLabel("Hide in App Switcher", systemImage: "eye.slash") }
+                    Button { confirmPIN = true } label: { TileLabel("Change PIN", systemImage: "circle.grid.3x3.fill") }
+                    Button { lock.lock() } label: { TileLabel("Lock now", systemImage: "lock.fill") }.accessibilityIdentifier("lockNow")
+                }
+                BackupSection()
+                Section("Appearance") {
+                    NavigationLink { ThemePicker() } label: { LabeledContent { Text(ThemeSettings.shared.style == .refined27 ? "iOS 27" : "iOS 26") } label: { TileLabel("Theme", systemImage: "paintbrush.fill") } }.accessibilityIdentifier("themeLink")
+                    NavigationLink { AppIconPicker() } label: { TileLabel("App Icon", systemImage: "app.badge.fill") }.accessibilityIdentifier("appIconLink")
+                }
+                Section("Vault") {
+                    ForEach(ItemKind.allCases) { k in LabeledContent { Text("\(store.items(of: k).count)") } label: { TileLabel(k.title + "s", systemImage: k.symbol) } }
+                    LabeledContent { Text("\(store.expiringCount)").foregroundStyle(store.expiringCount > 0 ? .orange : .secondary) } label: { TileLabel("Expiring / expired cards", systemImage: "calendar.badge.exclamationmark") }
+                }
+                Section("About security") {
+                    Text("Everything is encrypted on this device with AES-256-GCM. The key lives in the Keychain (this device only) and your PIN is salted and hashed. Backups are encrypted with your recovery code before they leave the device, so nobody else — including us — can read them.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section { Button(role: .destructive) { confirmErase = true } label: { TileLabel("Erase all data", systemImage: "trash") } }
+                Section { Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"))").font(.footnote).foregroundStyle(.secondary) }
+            }
+            .scrollContentBackground(.hidden)
+            .background(AppBackground())
+            .navigationTitle("Settings")
+            .confirmationDialog("Erase every card, password and note?", isPresented: $confirmErase, titleVisibility: .visible) {
+                Button("Erase everything", role: .destructive) { store.eraseAll() }
+            }
+            .confirmationDialog("You'll create a new PIN now.", isPresented: $confirmPIN, titleVisibility: .visible) {
+                Button("Change PIN") { lock.resetPIN(); lock.lock() }
+            }
+        }
+    }
+}
+
+extension VaultItem {
+    /// Canonical form applied on save: grouped card number, MM/YY expiry, trimmed title.
+    var normalized: VaultItem {
+        var c = self
+        c.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .bankCard {
+            c.number = CardLogic.formatted(String(CardLogic.digits(number).prefix(19)))
+            c.expiry = ItemEditor.formatExpiry(expiry)
+            c.cvv = String(CardLogic.digits(cvv).prefix(4))
+        }
+        return c
+    }
+}

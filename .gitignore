@@ -1,0 +1,34 @@
+# Secrets and signing
+keystore.properties
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+.env*
+
+# Firebase client config (kept out of git; see README)
+google-services.json
+GoogleService-Info.plist
+config/
+
+# Release artifacts
+*.aab
+*.apk
+*.ipa
+*.xcarchive
+release/
+
+# Build output
+build/
+.gradle/
+.kotlin/
+local.properties
+DerivedData/
+*.xcodeproj/
+xcuserdata/
+.firebase/
+node_modules/
+
+# OS
+.DS_Store

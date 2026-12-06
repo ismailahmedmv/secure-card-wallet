@@ -1,0 +1,168 @@
+import XCTest
+import CryptoKit
+@testable import SecureCardWallet
+
+final class SecureCardWalletTests: XCTestCase {
+    func testLuhn() {
+        XCTAssertTrue(CardLogic.luhnValid("4111 1111 1111 1111"))
+        XCTAssertTrue(CardLogic.luhnValid("378282246310005"))
+        XCTAssertTrue(CardLogic.luhnValid("5555555555554444"))
+        XCTAssertFalse(CardLogic.luhnValid("4111111111111112"))
+        XCTAssertFalse(CardLogic.luhnValid("123"))
+        XCTAssertFalse(CardLogic.luhnValid(""))
+    }
+    func testBrand() {
+        XCTAssertEqual(CardLogic.brand(for: "4111"), .visa)
+        XCTAssertEqual(CardLogic.brand(for: "5555 5555"), .mastercard)
+        XCTAssertEqual(CardLogic.brand(for: "2221000000000009"), .mastercard)
+        XCTAssertEqual(CardLogic.brand(for: "378282246310005"), .amex)
+        XCTAssertEqual(CardLogic.brand(for: "6011000990139424"), .discover)
+        XCTAssertEqual(CardLogic.brand(for: "9999"), .generic)
+        XCTAssertEqual(CardLogic.brand(for: ""), .generic)
+    }
+    func testFormatting() {
+        XCTAssertEqual(CardLogic.formatted("4111111111111111"), "4111 1111 1111 1111")
+        XCTAssertEqual(CardLogic.formatted("41 11-11"), "4111 11")
+        XCTAssertEqual(CardLogic.masked("4111111111111111"), "•••• •••• •••• 1111")
+        XCTAssertEqual(ItemEditor.formatExpiry("1229"), "12/29")
+        XCTAssertEqual(ItemEditor.formatExpiry("1"), "1")
+        XCTAssertEqual(ItemEditor.formatExpiry("12/2"), "12/2")
+    }
+    func testExpiry() {
+        let cal = Calendar(identifier: .gregorian)
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 1))!
+        XCTAssertEqual(CardLogic.expiryStatus("11/26", now: now, calendar: cal), .expired)
+        XCTAssertEqual(CardLogic.expiryStatus("12/26", now: now, calendar: cal), .soon)
+        XCTAssertEqual(CardLogic.expiryStatus("09/29", now: now, calendar: cal), .valid)
+        XCTAssertEqual(CardLogic.expiryStatus("13/29", now: now, calendar: cal), .unknown)
+        XCTAssertEqual(CardLogic.expiryStatus("abc", now: now, calendar: cal), .unknown)
+    }
+    func testGenerator() {
+        for _ in 0..<100 {
+            let p = PasswordGenerator.generate(length: 20)
+            XCTAssertEqual(p.count, 20)
+            XCTAssertTrue(p.contains(where: \.isUppercase))
+            XCTAssertTrue(p.contains(where: \.isLowercase))
+            XCTAssertTrue(p.contains(where: \.isNumber))
+            XCTAssertTrue(p.contains { PasswordGenerator.symbolSet.contains($0) })
+        }
+        let simple = PasswordGenerator.generate(length: 12, uppercase: false, digits: false, symbols: false)
+        XCTAssertEqual(simple.count, 12)
+        XCTAssertTrue(simple.allSatisfy(\.isLowercase))
+        XCTAssertNotEqual(PasswordGenerator.generate(), PasswordGenerator.generate())
+    }
+    func testStrength() {
+        XCTAssertEqual(PasswordGenerator.strength("abc"), 0)
+        XCTAssertLessThan(PasswordGenerator.strength("password"), 2)
+        XCTAssertEqual(PasswordGenerator.strength(PasswordGenerator.generate(length: 20)), 4)
+    }
+    func testCryptoRoundTrip() throws {
+        let c = VaultCrypto(key: SymmetricKey(size: .bits256))
+        let d = Data("4111 1111 1111 1111".utf8)
+        let sealed = try c.seal(d)
+        XCTAssertNotEqual(sealed, d)
+        XCTAssertNil(String(data: sealed, encoding: .utf8).flatMap { $0.contains("4111") ? $0 : nil })
+        XCTAssertEqual(try c.open(sealed), d)
+        XCTAssertThrowsError(try VaultCrypto(key: SymmetricKey(size: .bits256)).open(sealed))
+        var tampered = sealed; tampered[tampered.count - 1] ^= 0xFF
+        XCTAssertThrowsError(try c.open(tampered))
+    }
+    func testPINHash() {
+        let salt = PINHasher.newSalt()
+        XCTAssertEqual(PINHasher.hash("1234", salt: salt), PINHasher.hash("1234", salt: salt))
+        XCTAssertNotEqual(PINHasher.hash("1234", salt: salt), PINHasher.hash("1235", salt: salt))
+        XCTAssertNotEqual(PINHasher.hash("1234", salt: salt), PINHasher.hash("1234", salt: PINHasher.newSalt()))
+    }
+    func testLockManagerPIN() {
+        let l = LockManager()
+        l.setPIN("2468")
+        XCTAssertTrue(l.hasPIN)
+        XCTAssertFalse(l.verify("1111")); XCTAssertEqual(l.failedAttempts, 1)
+        XCTAssertTrue(l.verify("2468")); XCTAssertEqual(l.failedAttempts, 0)
+        l.resetPIN(); XCTAssertFalse(l.hasPIN)
+    }
+    func testStoreCRUD() {
+        let s = VaultStore(inMemory: true, seed: false)
+        XCTAssertTrue(s.items.isEmpty)
+        var i = VaultItem(kind: .password, title: "Test")
+        s.upsert(i); XCTAssertEqual(s.items.count, 1)
+        i.title = "Renamed"; s.upsert(i)
+        XCTAssertEqual(s.items.count, 1); XCTAssertEqual(s.items.first?.title, "Renamed")
+        s.upsert(VaultItem(kind: .password, title: "Alpha", favorite: false))
+        s.upsert(VaultItem(kind: .password, title: "Zeta", favorite: true))
+        XCTAssertEqual(s.items(of: .password).map(\.title), ["Zeta", "Alpha", "Renamed"])
+        s.delete(i); XCTAssertEqual(s.items.count, 2)
+        s.eraseAll(); XCTAssertTrue(s.items.isEmpty)
+    }
+    func testDemoDataValid() {
+        for c in VaultStore.demoItems where c.kind == .bankCard { XCTAssertTrue(CardLogic.luhnValid(c.number), c.title) }
+        XCTAssertEqual(VaultStore(inMemory: true, seed: true).items.count, VaultStore.demoItems.count)
+    }
+    func testCodable() throws {
+        let items = VaultStore.demoItems
+        let back = try JSONDecoder().decode([VaultItem].self, from: JSONEncoder().encode(items))
+        XCTAssertEqual(back, items)
+    }
+    func testNormalizeOnSave() {
+        let raw = VaultItem(kind: .bankCard, title: "  Visa ", number: "4111111111111111", expiry: "1230", cvv: "12a3")
+        let n = raw.normalized
+        XCTAssertEqual(n.title, "Visa"); XCTAssertEqual(n.number, "4111 1111 1111 1111"); XCTAssertEqual(n.expiry, "12/30"); XCTAssertEqual(n.cvv, "123")
+        let note = VaultItem(kind: .discountCard, title: "Gym", number: "GYM-1 2")
+        XCTAssertEqual(note.normalized.number, "GYM-1 2")
+    }
+    func testBarcode() { XCTAssertNotNil(BarcodeView.make("GYM-004512")) }
+
+    // MARK: Recovery code + backup
+    func testRecoveryCodeFormat() {
+        let c = RecoveryCode.generate()
+        XCTAssertEqual(c.count, 29)
+        XCTAssertEqual(c.split(separator: "-").count, 6)
+        XCTAssertTrue(RecoveryCode.isValid(c))
+        XCTAssertNotEqual(c, RecoveryCode.generate())
+        XCTAssertEqual(RecoveryCode.normalize("abcd-oil0 xyz"), "ABCD0110XYZ")
+        XCTAssertFalse(RecoveryCode.isValid("ABCD-EFGH"))
+    }
+    func testBackupRoundTripAndWrongCode() throws {
+        let code = RecoveryCode.generate()
+        let items = VaultStore.demoItems
+        let data = try BackupCrypto.seal(items: items, uid: "u1", code: code)
+        let env = try BackupCrypto.envelope(data)
+        XCTAssertEqual(env.uid, "u1"); XCTAssertEqual(env.itemCount, items.count)
+        XCTAssertFalse(String(data: data, encoding: .utf8)!.contains("4111"), "plaintext must not leak")
+        let p = try BackupCrypto.open(data, code: code.lowercased().replacingOccurrences(of: "-", with: " "))
+        XCTAssertEqual(p.items.map(\.id), items.map(\.id)); XCTAssertEqual(p.items.map(\.number), items.map(\.number))
+        XCTAssertThrowsError(try BackupCrypto.open(data, code: RecoveryCode.generate())) { XCTAssertEqual($0 as? BackupError, .wrongCode) }
+        XCTAssertThrowsError(try BackupCrypto.open(Data("nope".utf8), code: code)) { XCTAssertEqual($0 as? BackupError, .corrupt) }
+    }
+    func testMergeNewestWins() {
+        let store = VaultStore(inMemory: true)
+        var a = VaultItem(kind: .note, title: "A"); a.updated = Date(timeIntervalSince1970: 100)
+        store.items = [a]
+        var newer = a; newer.title = "A2"; newer.updated = Date(timeIntervalSince1970: 200)
+        var older = a; older.title = "A0"; older.updated = Date(timeIntervalSince1970: 50)
+        let b = VaultItem(kind: .note, title: "B")
+        XCTAssertEqual(store.merge([older]).1, 0)
+        let r = store.merge([newer, b])
+        XCTAssertEqual(r.0, 1); XCTAssertEqual(r.1, 1)
+        XCTAssertEqual(store.items.first { $0.id == a.id }?.title, "A2")
+    }
+    func testLocalProviderBackupAndRestore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let mgr = BackupManager(overrideProviders: [LocalBackupProvider(dir: dir)])
+        let code = RecoveryCode.generate()
+        await mgr.backupNow(items: VaultStore.demoItems, uid: "u2", code: code)
+        XCTAssertEqual(mgr.status, "Backed up to Test storage")
+        let found = await mgr.findExisting(uid: "u2")
+        XCTAssertEqual(found?.1.itemCount, VaultStore.demoItems.count)
+        let store = VaultStore(inMemory: true)
+        let r = try await mgr.restore(from: mgr.allProviders[0], uid: "u2", code: code, into: store)
+        XCTAssertEqual(r.0, VaultStore.demoItems.count)
+        let none = await mgr.findExisting(uid: "other")
+        XCTAssertNil(none)
+    }
+    func testValidation() {
+        XCTAssertTrue(Validation.email("a@b.co")); XCTAssertFalse(Validation.email("a@b")); XCTAssertFalse(Validation.email("@b.co"))
+        XCTAssertNotNil(Validation.password("short1")); XCTAssertNotNil(Validation.password("longpassword")); XCTAssertNil(Validation.password("longpass12"))
+        XCTAssertEqual(AuthError.server("EMAIL_EXISTS").errorDescription, "An account with this email already exists. Sign in instead.")
+    }
+}

@@ -1,0 +1,116 @@
+import SwiftUI
+import GoogleSignIn
+
+enum LaunchArgs {
+    static let all = ProcessInfo.processInfo.arguments
+    static var uiTest: Bool { all.contains("-uitest") }
+    static func value(_ k: String) -> String? { all.firstIndex(of: k).flatMap { $0 + 1 < all.count ? all[$0 + 1] : nil } }
+}
+
+@main
+struct SecureCardWalletApp: App {
+    @State private var store: VaultStore
+    @State private var lock: LockManager
+    @State private var account: AccountStore
+    @State private var backup: BackupManager
+    @State private var sync: SyncManager
+    @State private var shares: ShareCenter
+    @Environment(\.scenePhase) private var phase
+
+    init() {
+        let ui = LaunchArgs.uiTest
+        _store = State(initialValue: VaultStore(inMemory: ui, seed: ui && !LaunchArgs.all.contains("-empty")))
+        _account = State(initialValue: ui ? AccountStore(mock: true, signedIn: !LaunchArgs.all.contains("-signedOut")) : AccountStore())
+        var providers: [BackupProvider]? = nil
+        if ui {
+            if LaunchArgs.all.contains("-localBackup") {
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("scw-uitest-backup")
+                if LaunchArgs.all.contains("-cleanBackup") { try? FileManager.default.removeItem(at: dir) }
+                providers = [LocalBackupProvider(dir: dir)]
+            } else { providers = [] }
+        }
+        _backup = State(initialValue: BackupManager(overrideProviders: providers))
+        _sync = State(initialValue: SyncManager(disabled: ui))
+        _shares = State(initialValue: ShareCenter(disabled: ui))
+        if !ui { GoogleAuth.configure() }
+        let l = LockManager()
+        if LaunchArgs.all.contains("-resetPIN") { l.resetPIN() }
+        if LaunchArgs.all.contains("-skipLock") { l.isUnlocked = true }
+        _lock = State(initialValue: l)
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView().environment(store).environment(lock).environment(account).environment(backup).environment(sync).environment(shares)
+                .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
+        }
+        .onChange(of: phase) { _, p in
+            if p == .background && !LaunchArgs.all.contains("-skipLock") { lock.lock() }
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(LockManager.self) private var lock
+    @Environment(AccountStore.self) private var account
+    @Environment(VaultStore.self) private var store
+    @Environment(BackupManager.self) private var backup
+    @Environment(SyncManager.self) private var sync
+    @Environment(ShareCenter.self) private var shares
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("hideOnSwitch") private var privacyBlur = true
+    @Environment(\.colorScheme) private var systemScheme
+    private var effectiveScheme: ColorScheme { ThemeSettings.shared.mode.scheme ?? systemScheme }
+
+    var body: some View {
+        ZStack {
+            if !account.isSignedIn { WelcomeView().transition(.opacity) }
+            else if !account.recoveryReady { RecoveryFlowView().transition(.opacity) }
+            else if lock.isUnlocked { MainTabs().transition(.opacity) } else { LockView().transition(.opacity) }
+            if privacyBlur && phase == .background {
+                AppBackground().overlay(Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(.tint))
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: lock.isUnlocked)
+        .animation(.easeInOut(duration: 0.25), value: account.isSignedIn)
+        .animation(.easeInOut(duration: 0.25), value: account.recoveryReady)
+        .onChange(of: store.items) {
+            guard account.recoveryReady, let s = account.session, let code = account.recoveryCode else { return }
+            backup.scheduleAutoBackup(items: { store.items }, uid: s.uid, code: code)
+            sync.schedule(store: store, account: account)
+        }
+        .task(id: "\(phase == .active)-\(account.recoveryReady)-\(account.session?.uid ?? "")") {
+            // Pull changes from other devices while the app is open.
+            guard phase == .active, account.recoveryReady else { return }
+            while !Task.isCancelled {
+                await sync.syncNow(store: store, account: account)
+                await shares.refresh(account: account)
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .preferredColorScheme(ThemeSettings.shared.mode.scheme)
+        .tint(ThemeSettings.shared.accent(effectiveScheme))
+    }
+}
+
+struct MainTabs: View {
+    @State private var tab = Int(LaunchArgs.value("-tab") ?? "0") ?? 0
+    @Environment(LockManager.self) private var lock
+    @AppStorage("bio") private var bio = true
+    @AppStorage("bioAsked") private var bioAsked = false
+    @State private var askBio = false
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("Cards", systemImage: "creditcard.fill", value: 0) { CardsView() }
+            Tab("Passwords", systemImage: "key.fill", value: 1) { ItemListView(kind: .password) }
+            Tab("Notes", systemImage: "note.text", value: 2) { ItemListView(kind: .note) }
+            Tab("Settings", systemImage: "gearshape.fill", value: 3) { SettingsView() }
+        }
+
+        .task { if !bioAsked && !LaunchArgs.uiTest && lock.biometryAvailable { askBio = true } }
+        .alert("Sign in with Face ID?", isPresented: $askBio) {
+            Button("Enable") { bio = true; bioAsked = true }
+            Button("Not now", role: .cancel) { bio = false; bioAsked = true }
+        } message: { Text("Unlock Secure Card Wallet with a glance instead of typing your PIN. You can change this in Settings.") }
+    }
+}

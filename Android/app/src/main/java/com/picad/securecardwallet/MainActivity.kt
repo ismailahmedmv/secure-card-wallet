@@ -1,0 +1,80 @@
+package com.picad.securecardwallet
+
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.tasks.await
+import java.io.File
+
+class MainActivity : FragmentActivity(), GoogleAuthorizer {
+    private lateinit var store: VaultStore
+    private lateinit var lock: LockManager
+    private lateinit var account: AccountStore
+    private lateinit var backup: BackupManager
+    private lateinit var sync: SyncManager
+    private lateinit var shares: ShareCenter
+    private lateinit var theme: ThemeSettings
+    private var pending: CompletableDeferred<String?>? = null
+
+    private val consent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val token = runCatching { Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(res.data).accessToken }.getOrNull()
+        pending?.complete(token); pending = null
+    }
+
+    private fun request() = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(DRIVE_SCOPE), Scope("email"), Scope("profile"), Scope("openid"))).build()
+
+    override suspend fun accessToken(interactive: Boolean): String? {
+        val result = runCatching { Identity.getAuthorizationClient(this).authorize(request()).await() }.getOrNull() ?: return null
+        if (!result.hasResolution()) return result.accessToken
+        if (!interactive) return null
+        val d = CompletableDeferred<String?>(); pending = d
+        consent.launch(IntentSenderRequest.Builder(result.pendingIntent!!.intentSender).build())
+        return d.await()
+    }
+
+    override fun signOut() {
+        runCatching { Identity.getAuthorizationClient(this) }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (!packageName.endsWith(".qa")) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        val prefs = getSharedPreferences("scw", MODE_PRIVATE)
+        val sealer = AesGcm(KeystoreKey.getOrCreate())
+        store = VaultStore(File(filesDir, "vault.sealed"), sealer, prefs = prefs)
+        lock = LockManager(prefs)
+        account = AccountStore(prefs, SecurePrefs(prefs, sealer))
+        backup = BackupManager(prefs, DriveBackupProvider(this))
+        sync = SyncManager(prefs); shares = ShareCenter(); theme = ThemeSettings(prefs)
+        setContent { VaultApp(store, lock, account, backup, this, sync, shares, theme, onBiometric = ::biometric) }
+        if (account.recoveryReady && lock.hasPin && lock.biometricEnabled) biometric()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && pending == null) lock.lock()
+    }
+
+    private fun biometric() {
+        if (BiometricManager.from(this).canAuthenticate(BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) return
+        BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { lock.unlocked = true }
+        }).authenticate(
+            BiometricPrompt.PromptInfo.Builder().setTitle("Unlock Secure Card Wallet").setNegativeButtonText("Use PIN").setAllowedAuthenticators(BIOMETRIC_WEAK).build()
+        )
+    }
+}

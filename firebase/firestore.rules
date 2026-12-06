@@ -1,0 +1,42 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function emailHash() { return hashing.sha256(request.auth.token.email.lower()).toHexString().lower(); }
+
+    // Owner's sharing key pair. The private key is encrypted with a key derived from the owner's recovery code.
+    match /keys/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Public-key directory keyed by sha256(lowercased email). Lookup by exact email only; listing is impossible.
+    match /directory/{hash} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn() && request.auth.token.email != null && hash == emailHash()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'pub', 'updatedAt']);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Owner's end-to-end encrypted synced vault (meta doc + one doc per item). Server only sees ciphertext.
+    match /vaults/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+      match /items/{itemId} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.box is string && request.resource.data.box.size() < 60000;
+      }
+    }
+
+    // End-to-end encrypted shares. The server only ever sees ciphertext.
+    match /shares/{id} {
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid
+        && request.resource.data.to is string
+        && request.resource.data.mode in ['once', 'keep']
+        && request.resource.data.box is string && request.resource.data.box.size() < 40000;
+      allow get, list, delete: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow update: if false;
+    }
+  }
+}

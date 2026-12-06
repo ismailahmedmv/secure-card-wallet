@@ -1,0 +1,132 @@
+import SwiftUI
+import CoreImage.CIFilterBuiltins
+
+extension Color {
+    init(hex: UInt32) { self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255) }
+}
+
+enum Theme {
+    static let gradients: [[Color]] = [
+        [Color(hex: 0x2B5CFF), Color(hex: 0x0B1A5E)], [Color(hex: 0x0F2027), Color(hex: 0x2C5364)],
+        [Color(hex: 0x8E2DE2), Color(hex: 0x4A00E0)], [Color(hex: 0xF7971E), Color(hex: 0xD9475B)],
+        [Color(hex: 0x11998E), Color(hex: 0x1F7A4D)], [Color(hex: 0x3A3D44), Color(hex: 0x15161A)],
+        [Color(hex: 0xDA4453), Color(hex: 0x89216B)], [Color(hex: 0x00B4DB), Color(hex: 0x005C97)]
+    ]
+    static func gradient(_ i: Int) -> LinearGradient {
+        let n = gradients.count
+        return LinearGradient(colors: gradients[((i % n) + n) % n], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+struct CardFace: View {
+    let item: VaultItem
+    var flipped = false
+    var reveal = false
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
+
+    var body: some View {
+        ZStack {
+            front.opacity(flipped ? 0 : 1)
+            back.opacity(flipped ? 1 : 0).rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+        }
+        .rotation3DEffect(.degrees(flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+        .aspectRatio(1.586, contentMode: .fit)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var base: some View {
+        shape.fill(Theme.gradient(item.colorIndex))
+            .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.30), .clear, .white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(Circle().fill(.white.opacity(0.10)).frame(width: 280).offset(x: 150, y: -100))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.05), .white.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 16, y: 10)
+    }
+
+    private var isBank: Bool { item.kind == .bankCard }
+    private var status: ExpiryStatus { isBank ? CardLogic.expiryStatus(item.expiry) : .unknown }
+
+    private var front: some View {
+        base.overlay {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(item.title.isEmpty ? "New card" : item.title).font(.headline).lineLimit(1)
+                    if status == .soon || status == .expired {
+                        Text(status == .expired ? "EXPIRED" : "EXPIRES SOON").font(.caption2.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2).background(.orange.opacity(0.9), in: .capsule)
+                    }
+                    Spacer()
+                    Text(isBank ? CardLogic.brand(for: item.number).rawValue : "MEMBER")
+                        .font(.system(.headline, design: .rounded).weight(.heavy)).italic()
+                }
+                Spacer()
+                if isBank {
+                    RoundedRectangle(cornerRadius: 6).fill(LinearGradient(colors: [Color(hex: 0xF5D37A), Color(hex: 0xBF9532)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 44, height: 32)
+                } else {
+                    Image(systemName: "barcode").font(.system(size: 34))
+                }
+                Spacer()
+                Text(isBank && !reveal ? CardLogic.masked(item.number) : (isBank ? CardLogic.formatted(item.number) : item.number))
+                    .font(.system(size: 20, weight: .semibold, design: .monospaced)).minimumScaleFactor(0.5).lineLimit(1)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isBank ? "CARDHOLDER" : "MEMBER").font(.caption2).opacity(0.7)
+                        Text(item.holder.isEmpty ? "—" : item.holder.uppercased()).font(.footnote.weight(.semibold)).lineLimit(1)
+                    }
+                    Spacer()
+                    if isBank {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("EXPIRES").font(.caption2).opacity(0.7)
+                            Text(item.expiry.isEmpty ? "—" : item.expiry).font(.footnote.weight(.semibold))
+                        }
+                    }
+                }.padding(.top, 10)
+            }
+            .padding(20).foregroundStyle(.white)
+        }
+    }
+
+    private var back: some View {
+        base.overlay {
+            VStack(alignment: .leading, spacing: 14) {
+                Rectangle().fill(.black.opacity(0.75)).frame(height: 44).padding(.top, 24)
+                HStack {
+                    Spacer()
+                    Text("CVV  \(reveal ? (item.cvv.isEmpty ? "—" : item.cvv) : "•••")")
+                        .font(.system(.body, design: .monospaced).weight(.semibold)).foregroundStyle(.black)
+                        .padding(.horizontal, 12).padding(.vertical, 6).background(.white.opacity(0.9), in: .rect(cornerRadius: 6))
+                }.padding(.horizontal, 20)
+                if !item.pin.isEmpty {
+                    Text("PIN  \(reveal ? item.pin : "••••")").font(.system(.footnote, design: .monospaced)).foregroundStyle(.white).padding(.horizontal, 20)
+                }
+                Spacer()
+            }
+        }
+    }
+}
+
+struct BarcodeView: View {
+    let text: String
+    var body: some View {
+        if let img = Self.make(text) { Image(uiImage: img).interpolation(.none).resizable() } else { Text(text) }
+    }
+    static func make(_ s: String) -> UIImage? {
+        let f = CIFilter.code128BarcodeGenerator()
+        f.message = Data(s.utf8); f.quietSpace = 4
+        guard let out = f.outputImage, let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+struct StrengthBar: View {
+    let password: String
+    var body: some View {
+        let s = PasswordGenerator.strength(password)
+        let color: Color = [.red, .red, .orange, .yellow, .green][s]
+        HStack(spacing: 6) {
+            ForEach(0..<4, id: \.self) { i in Capsule().fill(i < s ? color : Color.white.opacity(0.15)).frame(height: 6) }
+            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).frame(width: 80, alignment: .trailing)
+        }
+    }
+}

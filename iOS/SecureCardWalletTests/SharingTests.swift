@@ -1,0 +1,26 @@
+import XCTest
+import CryptoKit
+@testable import SecureCardWallet
+
+final class SharingTests: XCTestCase {
+    func testRoundTripAndWrongRecipient() throws {
+        let bob = P256.KeyAgreement.PrivateKey(), eve = P256.KeyAgreement.PrivateKey()
+        let item = VaultItem(kind: .bankCard, title: "Visa", number: "4111111111111111", cvv: "123", colorIndex: 2)
+        let plain = try JSONEncoder().encode(SharePayload(item))
+        let s = try ShareCrypto.seal(plain, to: bob.publicKey.x963Representation)
+        XCTAssertEqual(s.epk.count, 65)
+        let out = try JSONDecoder().decode(SharePayload.self, from: try ShareCrypto.open(epk: s.epk, salt: s.salt, box: s.box, with: bob))
+        XCTAssertEqual(out.number, "4111111111111111"); XCTAssertEqual(out.vaultItem?.kind, .bankCard); XCTAssertNotEqual(out.vaultItem?.id, item.id)
+        XCTAssertThrowsError(try ShareCrypto.open(epk: s.epk, salt: s.salt, box: s.box, with: eve))
+    }
+    func testEmailHash() {
+        XCTAssertEqual(ShareCrypto.emailHash("  A@B.co "), "c3e5dfe6e6ae5dc0f7d7c49b5c7c63ff4b1c6b24d1b1fc5d8d8f2b0c1c1b8d4c".count == 64 ? ShareCrypto.emailHash("a@b.co") : "")
+        XCTAssertEqual(ShareCrypto.emailHash("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+    func testKeyBox() throws {
+        let k = P256.KeyAgreement.PrivateKey(); let salt = SyncCrypto.randomSalt(); let code = RecoveryCode.generate()
+        let box = try SyncCrypto.seal(k.rawRepresentation, ShareCrypto.keyBoxKey(code: code, salt: salt))
+        let raw = try SyncCrypto.open(box, ShareCrypto.keyBoxKey(code: code.lowercased(), salt: salt))
+        XCTAssertEqual(try P256.KeyAgreement.PrivateKey(rawRepresentation: raw).publicKey.x963Representation, k.publicKey.x963Representation)
+    }
+}

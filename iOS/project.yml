@@ -1,0 +1,79 @@
+name: SecureCardWallet
+options:
+  bundleIdPrefix: com.picad
+  deploymentTarget: { iOS: "26.0" }
+settings:
+  base:
+    DEVELOPMENT_TEAM: 28N8SZTF84
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "3"
+    PRODUCT_NAME: $(TARGET_NAME)
+    SDKROOT: iphoneos
+    SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ALWAYS_SEARCH_USER_PATHS: NO
+    CLANG_ENABLE_MODULES: YES
+    SWIFT_EMIT_LOC_STRINGS: YES
+  configs:
+    Debug:
+      ENABLE_TESTABILITY: YES
+      ONLY_ACTIVE_ARCH: YES
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+      DEBUG_INFORMATION_FORMAT: dwarf
+      GCC_OPTIMIZATION_LEVEL: "0"
+    Release:
+      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+      VALIDATE_PRODUCT: YES
+packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 8.0.0
+targets:
+  SecureCardWallet:
+    type: application
+    platform: iOS
+    sources:
+      - path: SecureCardWallet
+        excludes: ["Info.plist", "SecureCardWallet.entitlements"]
+    dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.picad.securecardwallet
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: SecureCardWallet/Info.plist
+        CODE_SIGN_ENTITLEMENTS: SecureCardWallet/SecureCardWallet.entitlements
+        INFOPLIST_KEY_CFBundleDisplayName: Secure Card Wallet
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
+        INFOPLIST_KEY_NSCameraUsageDescription: Secure Card Wallet uses the camera to scan card numbers and barcodes. Images never leave your device.
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Secure Card Wallet uses Face ID to unlock your encrypted vault.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Ocean AppIcon-Emerald AppIcon-Sunset AppIcon-Rose AppIcon-Graphite AppIcon-Aurora AppIcon-Gold"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+        WRAPPER_EXTENSION: app
+    scheme:
+      testTargets: [SecureCardWalletTests, SecureCardWalletUITests]
+  SecureCardWalletTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [SecureCardWalletTests]
+    dependencies: [{ target: SecureCardWallet }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.picad.securecardwallet.tests, BUNDLE_LOADER: "$(TEST_HOST)", TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SecureCardWallet.app/SecureCardWallet", LD_RUNPATH_SEARCH_PATHS: "$(inherited) @loader_path/Frameworks @executable_path/Frameworks" } }
+  SecureCardWalletUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SecureCardWalletUITests]
+    dependencies: [{ target: SecureCardWallet }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.picad.securecardwallet.uitests, TEST_TARGET_NAME: SecureCardWallet, LD_RUNPATH_SEARCH_PATHS: "$(inherited) @loader_path/Frameworks @executable_path/Frameworks" } }

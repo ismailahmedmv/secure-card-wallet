@@ -1,0 +1,6 @@
+<resources>
+    <color name="bg">#FF070B1C</color>
+    <style name="Theme.SecureCardWallet" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+</resources>

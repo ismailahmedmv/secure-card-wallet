@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>GIDClientID</key><string>813594186797-ap7606833tu6bfihqv3kcjq3785gu0rf.apps.googleusercontent.com</string>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>com.googleusercontent.apps.813594186797-ap7606833tu6bfihqv3kcjq3785gu0rf</string></array></dict></array>
+  <key>NSUbiquitousContainers</key><dict><key>iCloud.com.picad.securecardwallet</key><dict>
+    <key>NSUbiquitousContainerIsDocumentScopePublic</key><false/>
+    <key>NSUbiquitousContainerName</key><string>Secure Card Wallet</string>
+    <key>NSUbiquitousContainerSupportedFolderLevels</key><string>Any</string></dict></dict>
+  <key>NFCReaderUsageDescription</key><string>Secure Card Wallet reads the card number and expiry date from your contactless card so you don't have to type them.</string>
+  <key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key><array><string>325041592E5359532E4444463031</string><string>A0000000031010</string><string>A0000000032010</string><string>A0000000041010</string><string>A0000000043060</string><string>A00000002501</string><string>A0000001523010</string><string>A0000000651010</string><string>A000000333010101</string><string>A000000333010102</string><string>A0000000980840</string></array>
+</dict></plist>

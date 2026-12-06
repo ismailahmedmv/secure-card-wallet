@@ -546,8 +546,11 @@ struct ScanControls: View {
     }
 
     /// Explains a missing scan option, so iPad and Mac users know why there is only "Photo".
-    @MainActor static func hardwareHint(kind: ItemKind, isMac: Bool = DeviceCapabilities.isMac, canScanLive: Bool = DeviceCapabilities.canScanLive,
-                             cameraBlocked: Bool = DeviceCapabilities.cameraBlocked) -> String? {
+    @MainActor static func hardwareHint(kind: ItemKind, isMac: Bool? = nil, canScanLive: Bool? = nil, cameraBlocked: Bool? = nil) -> String? {
+        // Defaults are resolved here: default-argument expressions can't read main-actor state.
+        let isMac = isMac ?? DeviceCapabilities.isMac
+        let canScanLive = canScanLive ?? DeviceCapabilities.canScanLive
+        let cameraBlocked = cameraBlocked ?? DeviceCapabilities.cameraBlocked
         if isMac { return "Live camera scanning and contactless reading need an iPhone. Choose a photo of the card instead." }
         if cameraBlocked { return "Camera access is off. Turn it on in Settings › Secure Card Wallet to scan live, or choose a photo." }
         if !canScanLive { return "This device can't scan live. Choose a photo of the card instead." }

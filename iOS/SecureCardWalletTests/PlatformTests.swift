@@ -3,6 +3,7 @@ import LocalAuthentication
 @testable import SecureCardWallet
 
 /// Hardware gating for iPad and Mac ("Designed for iPad"), where NFC and live camera scanning don't exist.
+@MainActor
 final class PlatformTests: XCTestCase {
     func testBiometryNamesFollowTheSensor() {
         XCTAssertEqual(Biometry(.faceID).name, "Face ID")

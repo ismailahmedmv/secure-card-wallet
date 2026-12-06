@@ -388,7 +388,7 @@ struct LiveCardScanner: UIViewControllerRepresentable {
     let mode: Mode
     let onResult: (CardScanResult) -> Void
 
-    static var isAvailable: Bool { DeviceCapabilities.canScanLive }
+    @MainActor static var isAvailable: Bool { DeviceCapabilities.canScanLive }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let types: Set<DataScannerViewController.RecognizedDataType> = mode == .card ? [.text()] : [.barcode()]
@@ -546,7 +546,7 @@ struct ScanControls: View {
     }
 
     /// Explains a missing scan option, so iPad and Mac users know why there is only "Photo".
-    static func hardwareHint(kind: ItemKind, isMac: Bool = DeviceCapabilities.isMac, canScanLive: Bool = DeviceCapabilities.canScanLive,
+    @MainActor static func hardwareHint(kind: ItemKind, isMac: Bool = DeviceCapabilities.isMac, canScanLive: Bool = DeviceCapabilities.canScanLive,
                              cameraBlocked: Bool = DeviceCapabilities.cameraBlocked) -> String? {
         if isMac { return "Live camera scanning and contactless reading need an iPhone. Choose a photo of the card instead." }
         if cameraBlocked { return "Camera access is off. Turn it on in Settings › Secure Card Wallet to scan live, or choose a photo." }

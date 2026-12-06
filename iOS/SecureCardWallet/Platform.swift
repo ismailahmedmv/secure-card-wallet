@@ -18,10 +18,10 @@ enum DeviceCapabilities {
 
     /// Live text and barcode scanning through the camera. Not supported on Mac, on devices without a
     /// Neural Engine, or when camera access was denied.
-    static var canScanLive: Bool { !isMac && DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
+    @MainActor static var canScanLive: Bool { !isMac && DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
 
     /// Live scanning is supported but the user turned off camera access for the app.
-    static var cameraBlocked: Bool { !isMac && DataScannerViewController.isSupported && !DataScannerViewController.isAvailable }
+    @MainActor static var cameraBlocked: Bool { !isMac && DataScannerViewController.isSupported && !DataScannerViewController.isAvailable }
 
     /// Human-readable device name for backup metadata ("iPhone", "iPad" or "Mac").
     static var deviceName: String { isMac ? "Mac" : UIDevice.current.model }

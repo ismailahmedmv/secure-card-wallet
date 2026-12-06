@@ -19,6 +19,22 @@ final class SecureCardWalletUITests: XCTestCase {
             }
         }
     }
+    /// Secure fields can't be read back, but their value is one bullet per character.
+    /// The per-character `fill` re-taps when focus is lost, and a secure field wipes its text when typing
+    /// resumes after a re-focus, so here the whole text is typed in one go and retried until the length matches.
+    private func fillSecure(_ e: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        func focused() -> Bool { (e.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+        func length() -> Int { let v = (e.value as? String) ?? ""; return v == e.placeholderValue ? 0 : v.count }
+        for _ in 0..<4 {
+            for _ in 0..<5 where !focused() { e.tap(); usleep(500_000) }
+            let old = length()
+            if old > 0 { e.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old)) }
+            e.typeText(text)
+            usleep(300_000)
+            if length() == text.count { return }
+        }
+        XCTFail("secure field never held \(text.count) characters (has \(length()))", file: file, line: line)
+    }
     private func enter(_ pin: String, _ app: XCUIApplication) { for d in pin { app.buttons["key.\(d)"].tap() } }
 
     func testCreatePINThenAddBankCard() {
@@ -101,9 +117,19 @@ final class SecureCardWalletUITests: XCTestCase {
         app.buttons["emailButton"].tap()
         let email = app.textFields["field.email"]; XCTAssertTrue(email.waitForExistence(timeout: 4))
         fill(email, "new.user@example.com")
-        let pw = app.secureTextFields["field.password"]; fill(pw, "goodpass123")
-        let pw2 = app.secureTextFields["field.password2"]; fill(pw2, "goodpass123")
-        app.buttons["emailSubmit"].tap()
+        for _ in 0..<2 where (email.value as? String) != "new.user@example.com" {
+            let typed = (email.value as? String) ?? ""
+            if (email.value(forKey: "hasKeyboardFocus") as? Bool) != true { email.tap(); usleep(500_000) }
+            email.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count))
+            fill(email, "new.user@example.com")
+        }
+        XCTAssertEqual(email.value as? String, "new.user@example.com", "every character of the email must be captured")
+        let pw = app.secureTextFields["field.password"]; fillSecure(pw, "goodpass123")
+        let pw2 = app.secureTextFields["field.password2"]; fillSecure(pw2, "goodpass123")
+        let submit = app.buttons["emailSubmit"]
+        XCTAssertFalse(app.staticTexts["Passwords don't match."].exists)
+        XCTAssertTrue(submit.isEnabled, "both passwords must be filled and match")
+        submit.tap()
         let codeEl = app.descendants(matching: .any)["recoveryCode"].firstMatch
         XCTAssertTrue(codeEl.waitForExistence(timeout: 10))
         let v = (codeEl.value as? String) ?? ""; let code = v.count == 29 ? v : codeEl.label

@@ -60,4 +60,61 @@ final class LiveCloudTests: XCTestCase {
         try await fb.delete("keys/\(b.uid)"); try await fb.delete("directory/\(ShareCrypto.emailHash(b.email))")
         try await api.deleteAccount(idToken: a.idToken); try await api.deleteAccount(idToken: b.idToken)
     }
+
+    /// Account deletion when the sign-in is older than Firebase's 5-minute window (the App Review bug).
+    /// Firebase must refuse with CREDENTIAL_TOO_OLD_LOGIN_AGAIN and nothing may be deleted; after confirming the
+    /// password again the account, its synced vault and its sharing data are all removed.
+    /// Waits about 5.5 minutes, so it also needs TEST_RUNNER_SCW_LIVE_STALE=1.
+    @MainActor func testDeleteAccountWithStaleSignInLive() async throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["SCW_LIVE"] == "1" && env["SCW_LIVE_STALE"] == "1", "stale-sign-in live test disabled")
+        let api = FirebaseAuthREST(apiKey: AppConfig.firebaseAPIKey!)
+        let email = "scw-qa-delete-\(Int(Date().timeIntervalSince1970))@example.com", pw = "LiveTest123"
+        let account = AccountStore(), sync = SyncManager(), shares = ShareCenter()
+        await account.email(signUp: true, email: email, password: pw)
+        let s = try XCTUnwrap(account.session, account.errorMessage ?? "sign-up failed")
+        let fs = FirestoreREST(token: s.idToken)
+
+        // Data that deletion must remove: vault meta + item, sharing key, directory entry, a sent share.
+        let key = P256.KeyAgreement.PrivateKey()
+        try await fs.set("vaults/\(s.uid)", ["v": FirestoreREST.int(1)])
+        try await fs.set("vaults/\(s.uid)/items/i1", ["box": FirestoreREST.str("x"), "updated": FirestoreREST.int(1), "deleted": FirestoreREST.bool(false)])
+        try await fs.set("keys/\(s.uid)", ["pub": b64(key.publicKey.x963Representation), "updatedAt": FirestoreREST.int(1)])
+        try await fs.set("directory/\(ShareCrypto.emailHash(email))", ["uid": FirestoreREST.str(s.uid), "pub": b64(key.publicKey.x963Representation), "updatedAt": FirestoreREST.int(1)])
+        try await fs.create("shares", ["from": FirestoreREST.str(s.uid), "to": FirestoreREST.str(s.uid), "mode": FirestoreREST.str("once"), "box": FirestoreREST.str("x")])
+
+        try await Task.sleep(for: .seconds(330))
+
+        // 1. Stale sign-in: refused, re-auth requested, nothing deleted.
+        let refused = await account.deleteAccount()
+        XCTAssertNil(refused)
+        XCTAssertTrue(account.needsReauth, "expected a re-auth request, got: \(account.errorMessage ?? "nil")")
+        XCTAssertNotNil(account.session, "must stay signed in")
+        let check = FirestoreREST(token: try await account.freshToken())
+        let itemsLeft = try await check.list("vaults/\(s.uid)/items"); XCTAssertEqual(itemsLeft.count, 1)
+        let keyLeft = try await check.get("keys/\(s.uid)"); XCTAssertNotNil(keyLeft)
+
+        // 2. Wrong password: refused, still nothing deleted.
+        let wrong = await account.reauthenticate(password: "nope-\(pw)")
+        XCTAssertFalse(wrong); XCTAssertNotNil(account.errorMessage)
+
+        // 3. Confirm password, delete account, then the data with the pre-deletion token.
+        let ok = await account.reauthenticate(password: pw); XCTAssertTrue(ok)
+        let deleted = await account.deleteAccount()
+        let gone = try XCTUnwrap(deleted, account.errorMessage ?? "delete failed")
+        XCTAssertNil(account.session)
+        await sync.deleteRemote(uid: gone.uid, token: gone.token)
+        await shares.deleteAll(uid: gone.uid, email: gone.email, token: gone.token)
+
+        // Account is gone from Firebase Auth.
+        do { _ = try await api.signIn(email: email, password: pw); XCTFail("account still exists") }
+        catch AuthError.server(let code) { XCTAssertTrue(code.hasPrefix("EMAIL_NOT_FOUND") || code.hasPrefix("INVALID_LOGIN_CREDENTIALS"), code) }
+        // Data is gone (reads still succeed with the token, so empty means deleted, not denied).
+        let after = FirestoreREST(token: gone.token)
+        let items = try await after.list("vaults/\(gone.uid)/items"); XCTAssertEqual(items.count, 0)
+        let meta = try await after.get("vaults/\(gone.uid)"); XCTAssertNil(meta)
+        let k = try await after.get("keys/\(gone.uid)"); XCTAssertNil(k)
+        let d = try await after.get("directory/\(ShareCrypto.emailHash(email))"); XCTAssertNil(d)
+        let sent = try await after.query("shares", "from", gone.uid); XCTAssertEqual(sent.count, 0)
+    }
 }

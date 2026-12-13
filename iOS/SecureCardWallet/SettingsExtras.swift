@@ -1,5 +1,6 @@
 import SwiftUI
 import LocalAuthentication
+import AuthenticationServices
 
 struct AccountSection: View {
     @Environment(AccountStore.self) private var account
@@ -7,8 +8,10 @@ struct AccountSection: View {
     @Environment(LockManager.self) private var lock
     @Environment(BackupManager.self) private var backup
     @Environment(SyncManager.self) private var sync
+    @Environment(ShareCenter.self) private var shares
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
+    @State private var deleting = false
 
     var body: some View {
         Section("Account") {
@@ -17,7 +20,9 @@ struct AccountSection: View {
             }
             Button { confirmSignOut = true } label: { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right") }
                 .accessibilityIdentifier("signOut")
-            Button(role: .destructive) { confirmDelete = true } label: { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark") }
+            Button(role: .destructive) { confirmDelete = true } label: {
+                HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark"); Spacer(); if deleting { ProgressView() } }
+            }.disabled(deleting).accessibilityIdentifier("deleteAccount")
             if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
         }
         SignInMethodsSection()
@@ -32,15 +37,23 @@ struct AccountSection: View {
             }
         }
         .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete account", role: .destructive) {
-                Task {
-                    guard let uid = account.session?.uid else { return }
-                    await backup.deleteAll(uid: uid)
-                    await sync.deleteRemote(account: account)
-                    if await account.deleteAccount() { store.eraseAll(); lock.resetPIN(); lock.lock() }
-                }
-            }
+            Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
         }
+        .sheet(isPresented: Binding(get: { account.needsReauth }, set: { if !$0 { account.needsReauth = false } })) {
+            ReauthSheet { Task { await deleteAccount() } }
+        }
+    }
+
+    /// Deletes the account first, so a refusal (for example a sign-in that is too old) leaves every backup and
+    /// synced item untouched. Then removes the synced vault, sharing data and backups, and wipes this device.
+    @MainActor private func deleteAccount() async {
+        guard !deleting, let uid = account.session?.uid else { return }
+        deleting = true; defer { deleting = false }
+        guard let gone = await account.deleteAccount() else { return }   // needsReauth or errorMessage is set
+        await sync.deleteRemote(uid: gone.uid, token: gone.token)
+        await shares.deleteAll(uid: gone.uid, email: gone.email, token: gone.token)
+        await backup.deleteAll(uid: uid)
+        store.eraseAll(); lock.resetPIN(); lock.lock()
     }
     @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); lock.lock() }
 }
@@ -116,4 +129,48 @@ struct RestoreSheet: View {
             message = "Restored \(added + updated) items (\(added) new)."
         } catch { message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
     }
+}
+
+/// Asks the person to confirm their sign-in again before the account is deleted.
+struct ReauthSheet: View {
+    @Environment(AccountStore.self) private var account
+    @Environment(\.dismiss) private var dismiss
+    var onConfirmed: () -> Void
+    @State private var password = ""
+    @State private var nonce = AppleNonce.random()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("For your security, confirm it's you to delete \(account.session?.email.isEmpty == false ? account.session!.email : "this account"). Nothing has been deleted yet.")
+                        .font(.callout)
+                }
+                if account.providers.contains("password") || account.providers.isEmpty && account.session?.provider == "password" {
+                    Section("Password") {
+                        SecureField("Password", text: $password).textContentType(.password).accessibilityIdentifier("reauthPassword")
+                        Button("Confirm and delete account", role: .destructive) { Task { if await account.reauthenticate(password: password) { done() } } }
+                            .disabled(password.isEmpty || account.busy).accessibilityIdentifier("reauthConfirm")
+                    }
+                }
+                if account.providers.contains("google.com") || account.session?.provider == "google.com" {
+                    Section { Button { Task { if await account.reauthenticateGoogle() { done() } } } label: { TileLabel("Confirm with Google", systemImage: "g.circle.fill") } }
+                }
+                if account.providers.contains("apple.com") || account.session?.provider == "apple.com" {
+                    Section {
+                        SignInWithAppleButton(.continue) { req in
+                            nonce = AppleNonce.random(); req.requestedScopes = []; req.nonce = AppleNonce.sha256(nonce)
+                        } onCompletion: { r in Task { if await account.reauthenticate(apple: r, rawNonce: nonce) { done() } } }
+                        .frame(height: 44)
+                    }
+                }
+                if account.busy { ProgressView() }
+                if let e = account.errorMessage { Text(e).foregroundStyle(.orange).accessibilityIdentifier("reauthError") }
+            }
+            .navigationTitle("Confirm it's you").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task { account.errorMessage = nil; await account.refreshProviders() }
+        }
+    }
+    private func done() { dismiss(); onConfirmed() }
 }

@@ -407,15 +407,65 @@ enum AppleNonce {
         set(nil)
     }
 
-    @MainActor func deleteAccount() async -> Bool {
-        guard let s = session else { return false }
-        if mock { signOut(); return true }
-        guard let api else { return false }
+    static let reauthCodes = ["CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED", "USER_TOKEN_EXPIRED", "INVALID_ID_TOKEN"]
+    /// Set when Firebase refuses a sensitive change because the last sign-in is too old (over about 5 minutes).
+    var needsReauth = false
+
+    /// Confirms the signed-in person again (Firebase asks for this before deleting an account).
+    /// Only succeeds for the same account; nothing on this device changes otherwise.
+    @MainActor private func reauthenticate(_ work: (FirebaseAuthREST) async throws -> AuthSession) async -> Bool {
+        guard let old = session else { return false }
+        if mock { needsReauth = false; return true }
+        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return false }
+        busy = true; errorMessage = nil
+        defer { busy = false }
+        do {
+            var n = try await work(api)
+            guard n.uid == old.uid else {
+                errorMessage = "That's a different account. Confirm with the sign-in you use for \(old.email.isEmpty ? "this wallet" : old.email)."
+                return false
+            }
+            n.provider = old.provider; if n.email.isEmpty { n.email = old.email }
+            set(n); needsReauth = false
+            return true
+        } catch AuthError.cancelled { return false }
+        catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return false }
+    }
+    @MainActor func reauthenticate(password: String) async -> Bool {
+        let e = session?.email ?? ""
+        return await reauthenticate { try await $0.signIn(email: e, password: password) }
+    }
+    @MainActor func reauthenticateGoogle() async -> Bool {
+        await reauthenticate { api in
+            let (id, access, _) = try await GoogleAuth.signIn(includeDrive: false)
+            return try await api.signInWithIdp(provider: "google.com", idToken: id, accessToken: access)
+        }
+    }
+    @MainActor func reauthenticate(apple result: Result<ASAuthorization, Error>, rawNonce: String) async -> Bool {
+        guard case .success(let auth) = result, let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+              let d = cred.identityToken, let token = String(data: d, encoding: .utf8) else { return false }
+        return await reauthenticate { try await $0.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce) }
+    }
+
+    /// Deletes the Firebase account. Nothing else is touched if this fails.
+    /// On success returns the account's uid, email and an ID token that stays valid for about an hour,
+    /// so the caller can still remove the account's synced data and shares.
+    @MainActor func deleteAccount() async -> (uid: String, email: String, token: String)? {
+        guard let s = session else { return nil }
+        errorMessage = nil
+        if mock { signOut(); return (s.uid, s.email, s.idToken) }
+        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return nil }
         busy = true; defer { busy = false }
         do {
             let fresh = try await api.refresh(s)
+            set(fresh)
             try await api.deleteAccount(idToken: fresh.idToken)
-            signOut(); return true
-        } catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return false }
+            signOut()
+            return (fresh.uid, fresh.email, fresh.idToken)
+        } catch AuthError.server(let code) where Self.reauthCodes.contains(where: code.hasPrefix) {
+            needsReauth = true; return nil
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return nil
+        }
     }
 }

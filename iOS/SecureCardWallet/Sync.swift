@@ -237,6 +237,11 @@ enum SyncPlanner {
     /// Wipes the synced copy (used when deleting the account).
     @MainActor func deleteRemote(account: AccountStore) async {
         guard !disabled, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
+        await deleteRemote(uid: uid, token: token)
+    }
+    /// Same, with an explicit token: used after the account itself is deleted, when there is no session left.
+    func deleteRemote(uid: String, token: String) async {
+        guard !disabled else { return }
         let fs = FirestoreREST(token: token)
         for (id, _) in (try? await fs.list("vaults/\(uid)/items")) ?? [] { try? await fs.delete("vaults/\(uid)/items/\(id)") }
         try? await fs.delete("vaults/\(uid)")

@@ -19,7 +19,8 @@ import java.util.Base64
 const val FIREBASE_API_KEY = "AIzaSyA-0EHDIAMe-uF0coZ7SvsBBigyfrZF1EE"
 const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
 
-class AuthException(msg: String) : Exception(msg)
+/** [code] is Firebase's error code (e.g. CREDENTIAL_TOO_OLD_LOGIN_AGAIN) when there is one. */
+class AuthException(msg: String, val code: String = "") : Exception(msg)
 
 object Http {
     data class Resp(val code: Int, val body: String)
@@ -48,14 +49,14 @@ object FirebaseAuthRest {
         code.startsWith("NEED_CONFIRMATION") -> "This email already has an account with another sign-in method. Sign in that way, then add this method in Settings → Sign-in methods."
         code.startsWith("FEDERATED_USER_ID_ALREADY_LINKED") || code.startsWith("CREDENTIAL_TOO_OLD") && false -> "That account is already connected to a different wallet."
         code.startsWith("PROVIDER_ALREADY_LINKED") -> "This sign-in method is already connected."
-        code.startsWith("CREDENTIAL_TOO_OLD") || code.startsWith("TOKEN_EXPIRED") -> "For security, sign out and sign in again, then retry."
+        code.startsWith("CREDENTIAL_TOO_OLD") || code.startsWith("TOKEN_EXPIRED") -> "For your security, confirm it's you and try again."
         else -> "Something went wrong ($code)."
     }
     suspend fun post(endpoint: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val r = try { Http.call("POST", "$BASE$endpoint?key=$FIREBASE_API_KEY", body.toString().toByteArray(), mapOf("Content-Type" to "application/json")) }
         catch (e: Exception) { throw AuthException("No connection. Check your internet and try again.") }
         val j = runCatching { JSONObject(r.body) }.getOrDefault(JSONObject())
-        if (r.code >= 400) throw AuthException(friendly(j.optJSONObject("error")?.optString("message") ?: "HTTP ${r.code}"))
+        if (r.code >= 400) { val code = j.optJSONObject("error")?.optString("message") ?: "HTTP ${r.code}"; throw AuthException(friendly(code), code) }
         j
     }
     private fun session(j: JSONObject, provider: String): Session {
@@ -85,7 +86,7 @@ object FirebaseAuthRest {
     suspend fun refresh(refresh: String): Pair<String, String> = withContext(Dispatchers.IO) {
         val r = Http.call("POST", "https://securetoken.googleapis.com/v1/token?key=$FIREBASE_API_KEY",
             "grant_type=refresh_token&refresh_token=$refresh".toByteArray(), mapOf("Content-Type" to "application/x-www-form-urlencoded"))
-        if (r.code >= 400) throw AuthException("Session expired. Please sign in again.")
+        if (r.code >= 400) throw AuthException("Session expired. Please sign in again.", "TOKEN_EXPIRED")
         val j = JSONObject(r.body); j.getString("id_token") to j.getString("refresh_token")
     }
 }
@@ -163,7 +164,51 @@ class AccountStore(private val prefs: SharedPreferences, private val secure: Sec
         secure.put("auth.session", null); secure.put("recovery.code", null)
         prefs.edit().remove("recovery.confirmed").remove("drive.on").apply()
     }
-    suspend fun deleteAccount() { freshToken()?.let { FirebaseAuthRest.delete(it) }; signOut() }
+
+    /**
+     * Deletes the Firebase account only, and signs out. Throws [AuthException] and changes nothing if Firebase refuses
+     * (for example CREDENTIAL_TOO_OLD_LOGIN_AGAIN when the last sign-in is over about 5 minutes old).
+     * Returns a token that stays valid for about an hour, so the caller can still remove the account's data.
+     */
+    suspend fun deleteAuthAccount(): AccountDeletion.Deleted {
+        val s = session ?: throw AuthException("Sign in again to delete your account.", "NO_SESSION")
+        val (id, rt) = FirebaseAuthRest.refresh(s.refreshToken)
+        saveSession(s.copy(idToken = id, refreshToken = rt, issued = System.currentTimeMillis()))
+        FirebaseAuthRest.delete(id)
+        signOut()
+        return AccountDeletion.Deleted(s.uid, s.email, id)
+    }
+
+    /** Confirms the signed-in person again. Only the same account is accepted; returns an error message or null. */
+    private suspend fun reauthenticate(work: suspend () -> Session): String? {
+        val old = session ?: return "Sign in again to delete your account."
+        busy = true
+        return try {
+            val n = work()
+            if (n.uid != old.uid) "That's a different account. Confirm with the sign-in you use for ${old.email.ifBlank { "this wallet" }}."
+            else { saveSession(n.copy(provider = old.provider, email = n.email.ifBlank { old.email })); null }
+        } catch (e: Exception) { e.message ?: "Couldn't confirm it's you." } finally { busy = false }
+    }
+    suspend fun reauthenticatePassword(pw: String): String? = reauthenticate { FirebaseAuthRest.signIn(session?.email ?: "", pw) }
+    suspend fun reauthenticateGoogle(google: GoogleAuthorizer): String? = reauthenticate {
+        val access = google.accessToken(true) ?: throw AuthException("Google sign-in was cancelled."); FirebaseAuthRest.signInGoogle(access) }
+}
+
+/** Order of an account deletion: the Firebase account first, then its data. A refusal leaves everything untouched. */
+object AccountDeletion {
+    data class Deleted(val uid: String, val email: String, val token: String)
+    sealed class Outcome { object Done : Outcome(); object NeedsReauth : Outcome(); data class Failed(val message: String) : Outcome() }
+    private val reauthCodes = listOf("CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED", "USER_TOKEN_EXPIRED", "INVALID_ID_TOKEN")
+    fun needsReauth(code: String) = reauthCodes.any { code.startsWith(it) }
+
+    suspend fun run(deleteAuth: suspend () -> Deleted, removeData: suspend (Deleted) -> Unit, wipeLocal: () -> Unit): Outcome {
+        val gone = try { deleteAuth() }
+            catch (e: AuthException) { return if (needsReauth(e.code)) Outcome.NeedsReauth else Outcome.Failed(e.message ?: "Couldn't delete your account.") }
+            catch (e: Exception) { return Outcome.Failed(e.message ?: "Couldn't delete your account.") }
+        runCatching { removeData(gone) }   // the account is gone either way; best effort for its data
+        wipeLocal()
+        return Outcome.Done
+    }
 }
 
 /** Launcher icon variants backed by activity-aliases in the manifest. */

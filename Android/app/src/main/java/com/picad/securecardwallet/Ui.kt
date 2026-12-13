@@ -515,7 +515,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
                 Spacer(Modifier.width(14.dp))
                 Column { Text("Secure Card Wallet", fontWeight = FontWeight.SemiBold); Text("${store.items.size} items · AES-256-GCM encrypted", color = White.copy(alpha = 0.6f), fontSize = 13.sp) }
             }
-            AccountSettings(account, backup, store, google, lock, sync, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
+            AccountSettings(account, backup, store, google, lock, sync, shares, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SignInMethods(account, google, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SharingSettings(shares, account, store, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SyncSettings(sync, store, account, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })

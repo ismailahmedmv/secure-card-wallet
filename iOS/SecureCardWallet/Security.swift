@@ -49,18 +49,32 @@ enum PINHasher {
 
 @Observable final class LockManager {
     var isUnlocked = false
-    var failedAttempts = 0
+    /// Wrong PINs in a row. Kept across launches, so closing the app doesn't reset the wait below.
+    private(set) var failedAttempts = UserDefaults.standard.integer(forKey: "pin.failed") {
+        didSet { UserDefaults.standard.set(failedAttempts, forKey: "pin.failed") }
+    }
+    private(set) var lockedUntil = UserDefaults.standard.object(forKey: "pin.lockedUntil") as? Date {
+        didSet { UserDefaults.standard.set(lockedUntil, forKey: "pin.lockedUntil") }
+    }
     var hasPIN: Bool { Keychain.get("pin.hash") != nil }
+
+    /// A 4-digit PIN has only 10,000 values, so after 5 wrong tries each further miss makes the person wait:
+    /// 30 s, then doubling up to an hour.
+    static func lockout(afterFailures n: Int) -> TimeInterval { n < 5 ? 0 : min(30 * pow(2, Double(n - 5)), 3600) }
+    func secondsLeft(now: Date = Date()) -> Int { max(0, Int((lockedUntil?.timeIntervalSince(now) ?? 0).rounded(.up))) }
 
     func setPIN(_ pin: String) {
         let salt = PINHasher.newSalt()
         Keychain.set(salt, for: "pin.salt")
         Keychain.set(PINHasher.hash(pin, salt: salt), for: "pin.hash")
+        failedAttempts = 0; lockedUntil = nil
     }
     func verify(_ pin: String) -> Bool {
-        guard let s = Keychain.get("pin.salt"), let h = Keychain.get("pin.hash") else { return false }
+        guard secondsLeft() == 0, let s = Keychain.get("pin.salt"), let h = Keychain.get("pin.hash") else { return false }
         let ok = PINHasher.hash(pin, salt: s) == h
         failedAttempts = ok ? 0 : failedAttempts + 1
+        let wait = Self.lockout(afterFailures: failedAttempts)
+        lockedUntil = wait > 0 ? Date().addingTimeInterval(wait) : nil
         return ok
     }
     func resetPIN() { Keychain.delete("pin.salt"); Keychain.delete("pin.hash") }
@@ -74,7 +88,7 @@ enum PINHasher {
     func unlockWithBiometrics() async {
         let c = LAContext()
         if (try? await c.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your vault")) == true {
-            await MainActor.run { self.isUnlocked = true }
+            await MainActor.run { self.isUnlocked = true; self.failedAttempts = 0; self.lockedUntil = nil }
         }
     }
 }

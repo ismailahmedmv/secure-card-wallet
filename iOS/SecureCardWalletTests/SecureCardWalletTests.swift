@@ -165,4 +165,28 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertNotNil(Validation.password("short1")); XCTAssertNotNil(Validation.password("longpassword")); XCTAssertNil(Validation.password("longpass12"))
         XCTAssertEqual(AuthError.server("EMAIL_EXISTS").errorDescription, "An account with this email already exists. Sign in instead.")
     }
+
+    // MARK: PIN lockout and erase
+
+    func testPINLockoutSchedule() {
+        XCTAssertEqual(LockManager.lockout(afterFailures: 4), 0)
+        XCTAssertEqual(LockManager.lockout(afterFailures: 5), 30)
+        XCTAssertEqual(LockManager.lockout(afterFailures: 6), 60)
+        XCTAssertEqual(LockManager.lockout(afterFailures: 20), 3600)
+    }
+
+    func testDeleteAllLeavesTombstonesSoSyncPropagatesTheErase() {
+        let store = VaultStore(inMemory: true)
+        let a = VaultItem(kind: .note, title: "A"), b = VaultItem(kind: .password, title: "B")
+        store.upsert(a); store.upsert(b)
+        store.deleteAll()
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(Set(store.tombstones.keys).isSuperset(of: [a.id.uuidString.lowercased(), b.id.uuidString.lowercased()]))
+        // The next sync must delete the remote copies rather than pull them back.
+        let remote = [a, b].map { RemoteRecord(updated: PortableItem.ms($0.updated), deleted: false, box: "x") }
+        let plan = SyncPlanner.plan(local: [], tombstones: store.tombstones.filter { k, _ in [a, b].contains { $0.id.uuidString.lowercased() == k } },
+                                    remote: Dictionary(uniqueKeysWithValues: zip([a, b].map { $0.id.uuidString.lowercased() }, remote))) { _ in nil }
+        XCTAssertTrue(plan.applyLocal.isEmpty)
+        XCTAssertEqual(plan.pushDeletes.count, 2)
+    }
 }

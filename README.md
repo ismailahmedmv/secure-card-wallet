@@ -27,4 +27,4 @@ See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
 
 ## CI
 
-`.github/workflows/ci.yml` runs the Android unit tests on Linux, and only when started by hand (Actions tab, Run workflow), so it doesn't use GitHub minutes on its own. iOS tests run on the Mac with `scripts/test.sh ios`.
+There's no automatic CI, to save GitHub Actions minutes. Run `scripts/test.sh` on the Mac before each release. GitHub Actions will hold only the Windows build once it exists.

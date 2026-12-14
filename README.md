@@ -19,7 +19,7 @@ These files are kept out of git and must be placed by hand:
 
 ## Build and test
 
-- Everything CI runs: `scripts/test.sh` (Android anywhere; iOS too when run on a Mac). Pass `android`, `ios`, `ios-unit` or `ios-ui` to run one part.
+- Every test: `scripts/test.sh` (Android anywhere; iOS too when run on a Mac). Pass `android`, `ios`, `ios-unit` or `ios-ui` to run one part.
 - Release files: `scripts/release.sh android` (signed `.aab`) or `scripts/release.sh ios` (archive and upload to TestFlight with the App Store Connect API key).
 - Live Firebase tests (`LiveCloudTests`) only run with `TEST_RUNNER_SCW_LIVE=1`.
 
@@ -27,7 +27,4 @@ See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request, on pushes to `main`, and once a month (to catch runner and toolchain changes early). It calls `scripts/test.sh`:
-
-- **Android unit tests**: `./gradlew testDebugUnitTest` on Ubuntu.
-- **iOS unit tests** and **iOS UI tests**: XcodeGen, then `xcodebuild test` on the newest iPhone simulator of a macOS 26 runner, signed ad hoc (no Apple account needed). Live Firebase tests are skipped.
+`.github/workflows/ci.yml` runs the Android unit tests on Linux, and only when started by hand (Actions tab, Run workflow), so it doesn't use GitHub minutes on its own. iOS tests run on the Mac with `scripts/test.sh ios`.

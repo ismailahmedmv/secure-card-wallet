@@ -9,7 +9,7 @@ Secure Card Wallet is built to need about one short session a year. This page sa
 - **No paid services, servers or expiring keys.** Firebase is on the free Spark plan. The site is on Firebase Hosting under the free `web.app` domain, so there's no domain to renew. The Firebase web API key doesn't expire.
 - **Stores do the signing and updating.** Play App Signing, App Store and (later) the Microsoft Store sign what users install, so there are no code-signing certificates to renew.
 - **One Apple binary covers iPhone, iPad and Mac.** Mac ships as "Designed for iPad" (the same build on Apple silicon Macs), not Mac Catalyst, so there's no separate Mac target to keep up.
-- **CI runs every month** on GitHub's newest runners (`.github/workflows/ci.yml`). If a new Xcode or tool update breaks something, you get a failed-run email well before a store deadline.
+- **Builds and tests run on the Mac, not on paid CI.** `scripts/test.sh` runs everything. The GitHub workflow (`.github/workflows/ci.yml`) only runs the Android tests on Linux, and only when started by hand from the Actions tab, so it uses no GitHub minutes unless you ask.
 
 ## Yearly checklist
 
@@ -29,13 +29,13 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 2. **Update libraries, on purpose.** Bump each version in `Android/app/build.gradle.kts` to its newest stable release, and Google Sign-In's `exactVersion` in `iOS/project.yml`. Skip any that need code changes unless the old one stops working.
 3. **Raise the targets.** Android: `compileSdk` and `targetSdk`. Read Google's "behavior changes" page for that Android version first.
 4. **Bump versions.** Android: `versionCode` +1 and `versionName`. iOS: `CURRENT_PROJECT_VERSION` +1 (and `MARKETING_VERSION` if it's a new release).
-5. **Test.** `scripts/test.sh` runs everything CI runs. Push to a branch and let CI pass too.
+5. **Test.** On the Mac, `scripts/test.sh` runs the Android and iOS tests. If you also want a GitHub check, start the CI workflow by hand from the Actions tab.
 6. **Build and upload.** `scripts/release.sh android` makes the signed `.aab`. `scripts/release.sh ios` archives and uploads to TestFlight with the App Store Connect API key.
 7. **Release.** Internal testing first, then production, in Play Console and App Store Connect.
 
 ## Keeping iOS package versions exact
 
-Google Sign-In is pinned, but the small packages it pulls in still follow version ranges. To lock those too, download the `ios-Package.resolved` artifact from a green CI run and commit it as `iOS/Package.resolved`. `scripts/test.sh` then copies it into the generated project before each build. Refresh it whenever you bump Google Sign-In.
+Google Sign-In is pinned, but the small packages it pulls in still follow version ranges. The first time `scripts/test.sh ios` runs on the Mac without an `iOS/Package.resolved`, it saves one. Commit that file to lock those versions too. After that, the script copies it into the generated project before each build. When you bump Google Sign-In, delete the file, run the tests and commit the new one.
 
 ## Every few years
 
@@ -44,4 +44,4 @@ Google Sign-In is pinned, but the small packages it pulls in still follow versio
 
 ## What needs whom
 
-Most of the above can be done from any computer except the iOS build and upload, which need the Mac. Store submissions, new terms and paid account renewals need the account owner.
+The Android build can run on any computer with JDK 17. The iOS tests, build and upload need the Mac. Store submissions, new terms and paid account renewals need the account owner.

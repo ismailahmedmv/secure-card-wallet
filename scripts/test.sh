@@ -66,6 +66,12 @@ ios() {
     -resultBundlePath "$bundle" \
     DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
     | tee "$results/xcodebuild-${1:-all}.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)'
+  # First run after a Google Sign-In bump: save the exact package versions so they can be committed.
+  local resolved=SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+  if [ ! -f Package.resolved ] && [ -f "$resolved" ]; then
+    cp "$resolved" Package.resolved
+    echo "Saved iOS/Package.resolved. Commit it to lock the iOS package versions."
+  fi
 }
 
 case "$what" in

@@ -17,9 +17,10 @@ Run these before a major release goes to TestFlight / a Play testing track, and 
 
 ## Crash reporting (Sentry)
 
+- Sentry org "delevance" (US region): projects `cardwallet-apple` (iPhone, iPad, Mac) and `cardwallet-android`. In each project's Security & Privacy settings, keep "Prevent storing of IP addresses" and the default data scrubber on.
 - Off unless a DSN is set: `SENTRY_DSN` in `iOS/project.yml`, `SENTRY_DSN` buildConfigField in `Android/app/build.gradle.kts`. A DSN can only send reports, so it's fine in the repo.
 - Off in Debug builds, UI tests, and when the user turns off Settings → Send crash reports (on by default).
 - Reports carry no breadcrumbs, screenshots, view hierarchy, user, IP or network data, and error messages are scrubbed of numbers, emails, URLs and keys. SwiftLint blocks adding extra data to reports.
 - iOS symbols: upload the dSYMs after each archive so stack traces have file and line:
-  `sentry-cli debug-files upload --org <org> --project secure-card-wallet <archive>.xcarchive/dSYMs` (token in `~/.sentryclirc`, never in the repo).
+  `sentry-cli debug-files upload --org delevance --project cardwallet-apple <archive>.xcarchive/dSYMs` (token in `~/.sentryclirc`, never in the repo).
 - Android: app classes aren't renamed by R8 and line numbers are kept, so traces read fine without a mapping upload.

@@ -20,7 +20,7 @@ android {
         versionCode = 3
         versionName = "1.1.0"
         // Sentry DSN for crash reports (send-only, safe to commit). Empty = reporting off.
-        buildConfigField("String", "SENTRY_DSN", "\"\"")
+        buildConfigField("String", "SENTRY_DSN", "\"https://0e25efb749c6c089f066fd34ba7e510e@o4512606591647744.ingest.us.sentry.io/4512606595252224\"")
     }
     signingConfigs {
         create("release") {

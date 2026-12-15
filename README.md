@@ -22,3 +22,10 @@ These files are kept out of git and must be placed by hand:
 - iOS: `cd iOS && xcodegen generate && xcodebuild test -project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination 'platform=iOS Simulator,name=iPhone 17'`
 - Android: `cd Android && ./gradlew testDebugUnitTest` (add `bundleRelease` for a signed bundle).
 - Live Firebase tests (`LiveCloudTests`) only run with `TEST_RUNNER_SCW_LIVE=1`.
+
+## Crash reports, release checks, remote switches
+
+- Crash reporting uses Sentry, with strict privacy settings. See "Crash reporting" in `RELEASE-CHECKS.md`.
+- Before every major release, run the checks in `RELEASE-CHECKS.md` (`scripts/check.sh`, `scripts/store-health.py`).
+- `site/public/switches.json` can turn sync or sharing off for everyone without a new build.
+- What the stores are told about data: `docs/STORE-PRIVACY.md`.

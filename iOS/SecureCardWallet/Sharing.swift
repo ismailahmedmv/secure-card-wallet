@@ -117,11 +117,13 @@ struct Share: Identifiable, Equatable {
     var sent: [Share] = []
     var busy = false
     var message: String?
-    let disabled: Bool
+    private let offForTests: Bool
+    /// Off in UI tests, or for everyone when the remote "sharing" switch is off.
+    var disabled: Bool { offForTests || !RemoteSwitches.sharing }
     private var keyCache: (uid: String, key: P256.KeyAgreement.PrivateKey)?
     private var published: String?
 
-    init(disabled: Bool = false) { self.disabled = disabled }
+    init(disabled: Bool = false) { offForTests = disabled }
 
     /// Loads (or creates) this account's sharing key pair and publishes the public key in the directory.
     @MainActor private func myKey(_ account: AccountStore, _ fs: FirestoreREST) async throws -> P256.KeyAgreement.PrivateKey {
@@ -151,6 +153,7 @@ struct Share: Identifiable, Equatable {
 
     @MainActor func send(_ item: VaultItem, to email: String, once: Bool, account: AccountStore) async -> Bool {
         busy = true; message = nil; defer { busy = false }
+        guard !disabled else { message = "Sharing is paused for maintenance. Please try again later."; return false }
         do {
             guard let me = account.session else { throw ShareError.notReady }
             let fs = FirestoreREST(token: try await account.freshToken())

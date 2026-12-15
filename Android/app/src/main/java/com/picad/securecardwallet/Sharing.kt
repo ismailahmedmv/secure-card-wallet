@@ -102,7 +102,9 @@ private fun Firestore.Companion.query(token: String, collection: String, field: 
     return (0 until arr.length()).mapNotNull { arr.getJSONObject(it).optJSONObject("document") }.map { it.getString("name").substringAfterLast('/') to (it.optJSONObject("fields") ?: JSONObject()) }
 }
 
-class ShareCenter(val disabled: Boolean = false) {
+class ShareCenter(private val offForTests: Boolean = false) {
+    /** Off in tests, or for everyone when the remote "sharing" switch is off. */
+    val disabled get() = offForTests || !RemoteSwitches.sharing
     var inbox by mutableStateOf(listOf<Share>()); private set
     var sent by mutableStateOf(listOf<Share>()); private set
     var busy by mutableStateOf(false); private set
@@ -133,6 +135,7 @@ class ShareCenter(val disabled: Boolean = false) {
     }
 
     suspend fun send(item: VaultItem, email: String, once: Boolean, account: AccountStore): Boolean {
+        if (disabled) { message = "Sharing is paused for maintenance. Please try again later."; return false }
         busy = true; message = null
         return try {
             val me = account.session ?: throw SyncException("Sign in first."); val t = account.freshToken() ?: throw SyncException("Sign in again.")

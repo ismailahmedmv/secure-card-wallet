@@ -57,13 +57,15 @@ enum ShareCrypto {
 }
 
 enum ShareError: LocalizedError {
-    case noUser, selfShare, notReady, unreadable, unconfirmed
+    case noUser, selfShare, notReady, unreadable, unconfirmed, otherCode, noEmail
     var errorDescription: String? {
         switch self {
         case .noUser: "No Secure Card Wallet user with that email. Ask them to update the app, open Settings and confirm their email if asked."
         case .unconfirmed: "Confirm your email address first."
         case .selfShare: "That's your own account."
         case .notReady: "Sign in and set up your recovery code first."
+        case .otherCode: "Enter the recovery code from your other device first, in Settings → Sync."
+        case .noEmail: "Sharing needs an email address. Add one in Settings → Sign-in methods."
         case .unreadable: "This share couldn't be opened. Ask the sender to share it again."
         }
     }
@@ -121,35 +123,44 @@ struct Share: Identifiable, Equatable {
     /// Sharing needs a confirmed email, so nobody can pose as someone else's address.
     private(set) var needsConfirmation = false
     let disabled: Bool
-    private var keyCache: (uid: String, key: P256.KeyAgreement.PrivateKey)?
+    private var keyCache: (uid: String, code: String, key: P256.KeyAgreement.PrivateKey)?
     private var published: String?
+    /// Received shares this device is done with. They stay out of the inbox even if deleting them has to wait for a connection.
+    private var finished: Set<String> = []
 
     init(disabled: Bool = false) { self.disabled = disabled }
+
+    /// A new key pair replaces the old one on every device, so only the account's own recovery code may make one.
+    /// A device still holding a different code (sync asks for the right one) must leave the existing pair alone.
+    static func mayCreateKey(code: String, vault: SyncManager.Meta?) -> Bool { vault.map { SyncManager.verify(code: code, meta: $0) } ?? true }
 
     /// Loads (or creates) this account's sharing key pair and publishes the public key in the directory.
     @MainActor private func myKey(_ account: AccountStore, _ fs: FirestoreREST) async throws -> P256.KeyAgreement.PrivateKey {
         guard let uid = account.session?.uid, let code = account.recoveryCode, account.recoveryReady else { throw ShareError.notReady }
         let key: P256.KeyAgreement.PrivateKey
-        if let c = keyCache, c.uid == uid { key = c.key }
+        if let c = keyCache, c.uid == uid, c.code == code { key = c.key }
         else if let f = try await fs.get("keys/\(uid)"), let salt = FirestoreREST.str(f, "salt").flatMap({ Data(base64Encoded: $0) }),
                 let box = FirestoreREST.str(f, "box"), let raw = try? SyncCrypto.open(box, ShareCrypto.keyBoxKey(code: code, salt: salt)),
                 let k = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) {
             key = k
         } else {
+            let vault = try await SyncManager.meta(uid: uid, fs: fs)
+            guard Self.mayCreateKey(code: code, vault: vault) else { throw ShareError.otherCode }
             key = P256.KeyAgreement.PrivateKey(); let salt = SyncCrypto.randomSalt()
             try await fs.set("keys/\(uid)", ["pub": FirestoreREST.str(key.publicKey.x963Representation.base64EncodedString()),
                                             "salt": FirestoreREST.str(salt.base64EncodedString()),
                                             "box": FirestoreREST.str(try SyncCrypto.seal(key.rawRepresentation, ShareCrypto.keyBoxKey(code: code, salt: salt))),
                                             "updatedAt": FirestoreREST.int(PortableItem.ms(Date()))])
         }
-        keyCache = (uid, key)
+        keyCache = (uid, code, key)
+        let pub = key.publicKey.x963Representation.base64EncodedString()
         let email = account.session?.email ?? ""
         let confirmed = IDToken.emailConfirmed(fs.token)
         needsConfirmation = !email.isEmpty && !confirmed
-        if !email.isEmpty, confirmed, published != uid + email,
+        if !email.isEmpty, confirmed, published != uid + email + pub,
            (try? await fs.set("directory/\(ShareCrypto.emailHash(email))", ["uid": FirestoreREST.str(uid),
-                "pub": FirestoreREST.str(key.publicKey.x963Representation.base64EncodedString()), "updatedAt": FirestoreREST.int(PortableItem.ms(Date()))])) != nil {
-            published = uid + email
+                "pub": FirestoreREST.str(pub), "updatedAt": FirestoreREST.int(PortableItem.ms(Date()))])) != nil {
+            published = uid + email + pub
         }
         return key
     }
@@ -157,7 +168,9 @@ struct Share: Identifiable, Equatable {
     @MainActor func send(_ item: VaultItem, to email: String, once: Bool, account: AccountStore) async -> Bool {
         busy = true; message = nil; defer { busy = false }
         do {
+            if account.session?.email.isEmpty == true { await account.refreshProviders() }
             guard let me = account.session else { throw ShareError.notReady }
+            guard !me.email.isEmpty else { throw ShareError.noEmail }
             let fs = FirestoreREST(token: try await account.freshToken())
             _ = try await myKey(account, fs)
             guard !needsConfirmation else { throw ShareError.unconfirmed }
@@ -193,8 +206,8 @@ struct Share: Identifiable, Equatable {
         let now = PortableItem.ms(Date())
         if let rows = try? await fs.query("shares", "to", uid) {
             var keep: [Share] = []
-            for (id, f) in rows { let s = Share(id: id, f: f); if s.expiresAt < now { try? await fs.delete("shares/\(id)") } else { keep.append(s) } }
-            inbox = keep.sorted { $0.createdAt > $1.createdAt }
+            for (id, f) in rows { let s = Share(id: id, f: f); if s.expiresAt < now || finished.contains(id) { try? await fs.delete("shares/\(id)") } else { keep.append(s) } }
+            inbox = keep.filter { !finished.contains($0.id) }.sorted { $0.createdAt > $1.createdAt }
         }
         if let rows = try? await fs.query("shares", "from", uid) {
             sent = rows.map { Share(id: $0.0, f: $0.1) }.filter { $0.expiresAt >= now }.sorted { $0.createdAt > $1.createdAt }
@@ -210,10 +223,20 @@ struct Share: Identifiable, Equatable {
         return p
     }
 
+    /// Deletes a share. A received one leaves the inbox at once, so it can't be opened again meanwhile.
     @MainActor func remove(_ s: Share, account: AccountStore) async {
-        guard let t = try? await account.freshToken() else { return }
-        try? await FirestoreREST(token: t).delete("shares/\(s.id)")
-        inbox.removeAll { $0.id == s.id }; sent.removeAll { $0.id == s.id }
+        if s.to == account.session?.uid { finished.insert(s.id); inbox.removeAll { $0.id == s.id } }
+        guard let t = try? await account.freshToken(), (try? await FirestoreREST(token: t).delete("shares/\(s.id)")) != nil else { return }
+        sent.removeAll { $0.id == s.id }
+    }
+
+    /// "Start fresh": the old key pair can't be opened without the lost code, so remove it and stop others from sending to it.
+    @MainActor func removeKeys(account: AccountStore) async {
+        guard !disabled, let s = account.session, let t = try? await account.freshToken() else { return }
+        let fs = FirestoreREST(token: t)
+        if !s.email.isEmpty { try? await fs.delete("directory/\(ShareCrypto.emailHash(s.email))") }
+        try? await fs.delete("keys/\(s.uid)")
+        keyCache = nil; published = nil
     }
 }
 
@@ -381,7 +404,7 @@ struct ReceivedShareView: View {
                         Label("One-time view — this disappears when you close it.", systemImage: "eye.trianglebadge.exclamationmark").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Button {
-                            store.upsert(item); Task { await shares.remove(share, account: account); dismiss() }
+                            store.upsert(item); Task { await shares.remove(share, account: account) }; dismiss()
                         } label: { Label("Save to my wallet", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 36) }
                             .buttonStyle(.glassProminent).accessibilityIdentifier("saveShare")
                     }
@@ -396,7 +419,8 @@ struct ReceivedShareView: View {
         .task {
             do { payload = try await shares.open(share, account: account) } catch { self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
         }
-        .onDisappear { if share.once { Task { await shares.remove(share, account: account) } } }
+        // A one-time share that never opened stays, to try again.
+        .onDisappear { if share.once, payload?.vaultItem != nil { Task { await shares.remove(share, account: account) } } }
     }
 
     private func rows(_ i: VaultItem) -> [(String, String, Bool)] {

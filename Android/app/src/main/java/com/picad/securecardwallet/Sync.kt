@@ -235,7 +235,7 @@ fun SyncCodeDialog(sync: SyncManager, store: VaultStore, account: AccountStore, 
 }
 
 @Composable
-fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, account: AccountStore, store: VaultStore, onFresh: () -> Unit) {
+fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, shares: ShareCenter, account: AccountStore, store: VaultStore, onFresh: () -> Unit) {
     var code by remember { mutableStateOf("") }; var error by remember { mutableStateOf<String?>(null) }; var confirmFresh by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     AppBackground {
@@ -255,7 +255,7 @@ fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, account: Ac
     }
     if (confirmFresh) AlertDialog(onDismissRequest = { confirmFresh = false }, title = { Text("Start with an empty wallet?") },
         text = { Text("Items synced from your other devices can't be recovered without the code.") },
-        confirmButton = { TextButton(onClick = { confirmFresh = false; scope.launch { sync.deleteRemote(account); onFresh() } }) { Text("Start fresh", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = { confirmFresh = false; scope.launch { shares.removeKeys(account); sync.deleteRemote(account); onFresh() } }) { Text("Start fresh", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { confirmFresh = false }) { Text("Cancel") } })
 }
 

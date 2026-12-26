@@ -33,4 +33,10 @@ final class SharingTests: XCTestCase {
         XCTAssertFalse(IDToken.emailConfirmed(token(#"{"email":"a@b.co"}"#)))
         XCTAssertFalse(IDToken.emailConfirmed("t"))
     }
+    func testOnlyTheAccountsOwnCodeMayReplaceTheKeyPair() throws {
+        let salt = SyncCrypto.randomSalt(), code = RecoveryCode.generate()
+        let vault = SyncManager.Meta(salt: salt, check: try SyncCrypto.seal(SyncCrypto.checkPlain, SyncCrypto.key(code: code, salt: salt)))
+        XCTAssertTrue(ShareCenter.mayCreateKey(code: code, vault: nil)); XCTAssertTrue(ShareCenter.mayCreateKey(code: code, vault: vault))
+        XCTAssertFalse(ShareCenter.mayCreateKey(code: RecoveryCode.generate(), vault: vault))
+    }
 }

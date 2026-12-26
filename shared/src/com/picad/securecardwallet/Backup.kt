@@ -120,6 +120,13 @@ class BackupManager(private val prefs: Prefs, val drive: BackupProvider) {
     /** Null only when there is no backup. Throws when that can't be checked. */
     suspend fun findExisting(uid: String): ByteArray? = drive.download(uid)
 
+    /** Every backup except "Back up now". A device that just joined a synced wallet waits for its items first, so its almost empty wallet
+     *  can't replace a fuller backup. */
+    suspend fun autoBackup(store: VaultStore, account: AccountStore, sync: SyncManager): Boolean {
+        if (sync.awaitsFirstSync(account)) { status = "Automatic backup starts after the first sync on this device."; return false }
+        return backupNow(store, account)
+    }
+
     suspend fun backupNow(store: VaultStore, account: AccountStore): Boolean {
         val s = account.session ?: return false; val code = account.recoveryCode ?: return false
         if (!driveOn) { status = "Turn on Google Drive backup first."; return false }

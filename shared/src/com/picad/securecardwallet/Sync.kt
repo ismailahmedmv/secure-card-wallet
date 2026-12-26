@@ -140,8 +140,23 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
     var status by mutableStateOf<String?>(null)
     var needsCode by mutableStateOf(false)
     var lastSync by mutableLongStateOf(prefs.getLong("sync.last", 0L)); private set
+    /** The account whose synced wallet this device joined without having finished a sync yet. */
+    private var joining by mutableStateOf(prefs.getString("sync.joining", null))
+    private fun saveJoining(uid: String?) { joining = uid; prefs.edit().run { if (uid == null) remove("sync.joining") else putString("sync.joining", uid) }.apply() }
+
+    /** True while this device is still missing the items of the synced wallet it joined. */
+    fun awaitsFirstSync(account: AccountStore) = joining != null && joining == account.session?.uid
+    /** Why those items aren't here yet, when sync is switched off for everyone. */
+    fun pausedNote(account: AccountStore) = if (!RemoteSwitches.sync && awaitsFirstSync(account)) "$PAUSED Your items will appear when it's back." else null
+    /** Uses the synced wallet's own code on this device. The first sync then brings its items. */
+    fun join(code: String, account: AccountStore) {
+        saveJoining(account.session?.uid)   // first, so a crash in between can't lose it
+        account.storeRecoveryCode(RecoveryCode.normalize(code).chunked(4).joinToString("-"), true)
+        needsCode = false
+    }
 
     companion object {
+        const val PAUSED = "Sync is paused for maintenance."
         fun meta(uid: String, fs: Firestore): Meta? {
             val f = fs.get("vaults/$uid") ?: return null
             // Damaged isn't the same as missing: "missing" makes a new vault key.
@@ -155,7 +170,7 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
     suspend fun remoteMeta(account: AccountStore): Meta? {
         if (offForTests) return null   // also checked while sync is switched off: "no vault" would make a new recovery code
         val uid = account.session?.uid ?: return null; val t = account.freshToken() ?: throw SyncException("Couldn't reach your account.")
-        return withContext(Dispatchers.IO) { meta(uid, Firestore(t)) }
+        return withContext(Dispatchers.IO) { meta(uid, Firestore(t)) }.also { if (it == null && joining == uid) saveJoining(null) }
     }
 
     /** Switches this device to the synced vault's code. Returns what to tell the person, or null when it worked. */
@@ -163,16 +178,18 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
         val m = try { remoteMeta(account) } catch (e: CancellationException) { throw e } catch (e: Exception) { return "Couldn't reach the server. Try again." }
         if (m == null) return "This account has no synced vault any more. Close this and choose Sync now."
         if (!verify(code, m)) return "That code doesn't match your account."
-        account.storeRecoveryCode(RecoveryCode.normalize(code).chunked(4).joinToString("-"), true); syncNow(store, account)
+        join(code, account); syncNow(store, account)
         return null
     }
 
     /** True when everything on this device is now also on the server. */
     suspend fun syncNow(store: VaultStore, account: AccountStore): Boolean {
-        if (disabled || busy || !account.recoveryReady) return false
+        if (offForTests || busy || !account.recoveryReady) return false
         val uid = account.session?.uid ?: return false; val code = account.recoveryCode ?: return false
         busy = true
         try {
+            if (disabled) withContext(Dispatchers.IO) { RemoteSwitches.refresh() }   // it may be back on
+            if (disabled) { status = null; return false }
             val token = account.freshToken() ?: throw SyncException("Sign in again to sync.")
             val local = store.items.map(PortableItem::of); val tombs = store.tombstones.toMap(); val restored = store.restored
             val result = withContext(Dispatchers.IO) {
@@ -197,6 +214,7 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
             needsCode = false
             store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored, result.push)
             if (result.applyLocal.isNotEmpty() || result.removeLocal.isNotEmpty()) store.applySync(result.applyLocal.mapNotNull { it.toVaultItem() }, result.removeLocal.toSet())
+            if (joining == uid) saveJoining(null)
             lastSync = System.currentTimeMillis(); prefs.edit().putLong("sync.last", lastSync).apply()
             val n = result.applyLocal.size + result.removeLocal.size
             status = if (n > 0) "Synced — $n change${if (n == 1) "" else "s"} from your other devices." else null
@@ -217,6 +235,7 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
             fs.list("vaults/$uid/items").forEach { (id, _) -> fs.delete("vaults/$uid/items/$id") }
             fs.delete("vaults/$uid")
         }
+        if (joining == uid) saveJoining(null)
     }
     /** Keeps sync from running during [work], so it can't put back what is being deleted. */
     suspend fun <T> paused(work: suspend () -> T): T {
@@ -241,6 +260,7 @@ fun SyncSettings(sync: SyncManager, store: VaultStore, account: AccountStore,
         }, null)
         row(Icons.Rounded.Sync, "Sync now", ink, {}) { scope.launch { sync.syncNow(store, account) } }
         if (sync.needsCode) row(Icons.Rounded.Key, "Enter recovery code", ink, {}) { enter = true }
+        if (!RemoteSwitches.sync) Text(sync.pausedNote(account) ?: SyncManager.PAUSED, fontSize = 12.sp, color = Color(0xFFFF9500), modifier = Modifier.testTag("syncPaused"))
         sync.status?.let { Text(it, fontSize = 12.sp, color = if (sync.needsCode) Color(0xFFFF9500) else ink.copy(alpha = 0.6f)) }
         Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.",
             fontSize = 12.sp, color = ink.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 8.dp))
@@ -277,7 +297,7 @@ fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, shares: Sha
             error?.let { Text(it, color = Color(0xFFFF9500)) }
             PrimaryButton("Unlock", light = true, enabled = RecoveryCode.isValid(code)) {
                 if (!SyncManager.verify(code, meta)) error = "That code doesn't match your account."
-                else { account.storeRecoveryCode(RecoveryCode.normalize(code).chunked(4).joinToString("-"), true); scope.launch { sync.syncNow(store, account) } }
+                else { sync.join(code, account); scope.launch { sync.syncNow(store, account) } }
             }
             TextButton(onClick = { confirmFresh = true }, modifier = Modifier.fillMaxWidth()) { Text("I lost my code — start fresh", color = Color(0xFFFF6B6B)) }
         }

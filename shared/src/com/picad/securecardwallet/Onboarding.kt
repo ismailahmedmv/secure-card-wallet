@@ -244,7 +244,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     fun signOut() { store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
     fun backUpAndSignOut() { if (leaving) return; leaving = true; scope.launch {
         while (sync.busy) delay(100)
-        val synced = sync.syncNow(store, account); val backedUp = backup.driveOn && backup.backupNow(store, account)
+        val synced = sync.syncNow(store, account); val backedUp = backup.driveOn && backup.autoBackup(store, account, sync)
         leaving = false
         if (synced || backedUp || store.items.isEmpty()) signOut() else unsaved = true } }
     section("Account") {
@@ -258,7 +258,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
             row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { Switch(backup.driveOn, { on ->
                 if (!on) backup.setDrive(false) else scope.launch {
                     val connected = try { google.accessToken(true) != null } catch (e: AuthException) { backup.status = e.message ?: ""; return@launch }
-                    if (connected) { backup.setDrive(true); backup.backupNow(store, account) } else backup.status = "Google Drive wasn't connected."
+                    if (connected) { backup.setDrive(true); backup.autoBackup(store, account, sync) } else backup.status = "Google Drive wasn't connected."
                 } }, modifier = Modifier.testTag("toggle.drive")) }, null)
             row(Icons.Rounded.CloudUpload, if (backup.busy) "Backing up…" else "Back up now", LocalContentColor.current, {}) { scope.launch { backup.backupNow(store, account) } }
             row(Icons.Rounded.CloudDownload, "Restore from backup", LocalContentColor.current, {}) {

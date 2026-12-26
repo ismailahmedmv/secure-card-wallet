@@ -1,5 +1,8 @@
 package com.picad.securecardwallet
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -16,19 +19,20 @@ object RemoteSwitches {
     const val URL_STRING = "https://card-wallet-c992e.web.app/switches.json"
     val known = listOf("sync", "sharing")
     @Volatile private var prefs: Prefs? = null
+    private var changes by mutableIntStateOf(0)   // read with every value, so an open screen notices a new one
 
     val sync get() = value("sync")
     val sharing get() = value("sharing")
 
     fun init(p: Prefs) { prefs = p }
-    fun value(key: String, p: Prefs? = prefs) = p?.getBoolean("switch.$key", true) ?: true
+    fun value(key: String, p: Prefs? = prefs) = changes.let { p?.getBoolean("switch.$key", true) ?: true }
 
     /** Stores the known switches found in the file. Unknown keys and non-true/false values are ignored. */
     fun apply(json: String, p: Prefs? = prefs) {
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return
         val edit = p?.edit() ?: return
         for (k in known) (o.opt(k) as? Boolean)?.let { edit.putBoolean("switch.$k", it) }
-        edit.apply()
+        edit.apply(); changes++
     }
 
     /** Blocking; call off the main thread. */

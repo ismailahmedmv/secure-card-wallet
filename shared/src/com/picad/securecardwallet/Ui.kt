@@ -69,7 +69,7 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
                     if (notice) AlertDialog(onDismissRequest = { notice = false }, title = { Text("Saved items couldn't be opened") },
                         text = { Text("The app couldn't read the items saved on this device, so it's getting them back from sync. Changes that hadn't synced may be missing. The old file is kept until you sign out or erase your data.") },
                         confirmButton = { TextButton(onClick = { notice = false }) { Text("OK") } })
-                    LaunchedEffect(store.items) { if (backup.driveOn) { kotlinx.coroutines.delay(4000); backup.backupNow(store, account) } }
+                    LaunchedEffect(store.items, sync.awaitsFirstSync(account)) { if (backup.driveOn) { kotlinx.coroutines.delay(4000); backup.autoBackup(store, account, sync) } }
                     LaunchedEffect(store.items, "sync") { kotlinx.coroutines.delay(1500); sync.syncNow(store, account) }
                     // Every check reads the whole vault, and Firestore's free plan allows 50,000 reads a day for all users together.
                     // Opening the app, any change here and "Sync now" also sync at once.
@@ -162,6 +162,7 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
     var editing by remember { mutableStateOf<VaultItem?>(null) }
     val detail = detailId?.let { id -> store.items.find { it.id == id } }
     val e = editing
+    val note = sync.pausedNote(account)
     val newItem: (ItemKind) -> Unit = { editing = VaultItem(kind = it, colorIndex = Random.nextInt(CardGradients.size)) }
 
     if (e != null) {
@@ -184,9 +185,9 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
         }) { pad ->
             Box(Modifier.padding(pad)) {
                 when (tab) {
-                    0 -> CardsScreen(store, onOpen = { detailId = it.id }, onAdd = newItem)
-                    1 -> ListScreen(store, ItemKind.PASSWORD, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.PASSWORD) })
-                    2 -> ListScreen(store, ItemKind.NOTE, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.NOTE) })
+                    0 -> CardsScreen(store, note, onOpen = { detailId = it.id }, onAdd = newItem)
+                    1 -> ListScreen(store, ItemKind.PASSWORD, note, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.PASSWORD) })
+                    2 -> ListScreen(store, ItemKind.NOTE, note, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.NOTE) })
                     else -> SettingsScreen(store, lock, account, backup, google, sync, shares)
                 }
             }
@@ -213,6 +214,15 @@ private fun SearchField(q: String, onChange: (String) -> Unit) {
         leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
 }
 
+/** Explains why a wallet that was just joined is still missing its items. */
+@Composable
+private fun SyncNote(text: String) {
+    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.CloudOff, null, tint = Color(0xFFFF9500)); Spacer(Modifier.width(12.dp))
+        Text(text, modifier = Modifier.testTag("syncNote"))
+    }
+}
+
 @Composable
 private fun Empty(title: String, sub: String) {
     Column(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -221,7 +231,7 @@ private fun Empty(title: String, sub: String) {
 }
 
 @Composable
-fun CardsScreen(store: VaultStore, onOpen: (VaultItem) -> Unit, onAdd: (ItemKind) -> Unit) {
+fun CardsScreen(store: VaultStore, note: String?, onOpen: (VaultItem) -> Unit, onAdd: (ItemKind) -> Unit) {
     var kind by rememberSaveable { mutableStateOf(ItemKind.BANK_CARD) }
     var q by rememberSaveable { mutableStateOf("") }
     val list = store.itemsOf(kind).filter { q.isBlank() || it.title.contains(q, true) || it.number.contains(q) }
@@ -234,7 +244,8 @@ fun CardsScreen(store: VaultStore, onOpen: (VaultItem) -> Unit, onAdd: (ItemKind
             }
         }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (list.isEmpty()) item { Empty("No cards yet", "Tap + to add your first card.") }
+            if (note != null) item { SyncNote(note) }
+            else if (list.isEmpty()) item { Empty("No cards yet", "Tap + to add your first card.") }
             items(list, key = { it.id }) { CardFace(it, Modifier.clickable { onOpen(it) }) }
         }
     }
@@ -470,14 +481,15 @@ fun GeneratorDialog(onDismiss: () -> Unit, onUse: (String) -> Unit) {
 }
 
 @Composable
-fun ListScreen(store: VaultStore, kind: ItemKind, onOpen: (VaultItem) -> Unit, onAdd: () -> Unit) {
+fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, onOpen: (VaultItem) -> Unit, onAdd: () -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
     val list = store.itemsOf(kind).filter { q.isBlank() || it.title.contains(q, true) || it.login.contains(q, true) }
     Column(Modifier.fillMaxSize()) {
         Header(if (kind == ItemKind.PASSWORD) "Passwords" else "Notes") { AddButton(onAdd) }
         SearchField(q) { q = it }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (list.isEmpty()) item { Empty(if (kind == ItemKind.PASSWORD) "No passwords" else "No notes", "Tap + to add one.") }
+            if (note != null) item { SyncNote(note) }
+            else if (list.isEmpty()) item { Empty(if (kind == ItemKind.PASSWORD) "No passwords" else "No notes", "Tap + to add one.") }
             items(list, key = { it.id }) { item ->
                 Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).clickable { onOpen(item) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(cardBrush(item.colorIndex)), contentAlignment = Alignment.Center) {

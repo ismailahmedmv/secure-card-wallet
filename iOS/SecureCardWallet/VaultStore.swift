@@ -4,16 +4,23 @@ import Observation
 @Observable final class VaultStore {
     var items: [VaultItem] = []
     /// Deleted item ids (lowercased) → deletion time in ms, until the deletion has been synced.
-    private(set) var tombstones: [String: Int64] = (UserDefaults.standard.dictionary(forKey: "sync.tombstones") as? [String: Int64]) ?? [:]
-    private let crypto: VaultCrypto?
+    private(set) var tombstones: [String: Int64] = [:]
+    /// Ids (lowercased) of items a restore brought back, until a sync has kept them.
+    private(set) var restored: Set<String> = []
+    /// The key or the vault file can't be read right now, for example because the device is locked. Nothing is saved until `retryLoad()` works.
+    private(set) var unavailable = false
+    private var crypto: VaultCrypto?
     private let fileURL: URL?
+    private let loadKey: () -> VaultCrypto?
 
-    init(inMemory: Bool = false, seed: Bool = false) {
+    /// `dir` and `loadKey` are only set by tests.
+    init(inMemory: Bool = false, seed: Bool = false, dir: URL? = nil,
+         loadKey: @escaping () -> VaultCrypto? = { VaultCrypto.loadOrCreateKey().map(VaultCrypto.init(key:)) }) {
+        self.loadKey = loadKey
         if inMemory {
-            crypto = nil; fileURL = nil
+            fileURL = nil
         } else {
-            crypto = VaultCrypto(key: VaultCrypto.loadOrCreateKey())
-            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let dir = dir ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             fileURL = dir.appendingPathComponent("vault.sealed")
         }
@@ -56,28 +63,69 @@ import Observation
         saveTombstones(); save()
     }
     func clearTombstones(_ ids: [String]) { guard !ids.isEmpty else { return }; ids.forEach { tombstones.removeValue(forKey: $0) }; saveTombstones() }
-    private func saveTombstones() { if fileURL != nil { UserDefaults.standard.set(tombstones, forKey: "sync.tombstones") } }
+    private func saveTombstones() {
+        if unavailable { return }
+        restored.formIntersection(items.map { $0.id.uuidString.lowercased() })   // only matters while the item is here
+        if fileURL != nil { UserDefaults.standard.set(tombstones, forKey: "sync.tombstones"); UserDefaults.standard.set(Array(restored), forKey: "sync.restored") }
+    }
+    /// After a sync: the restored items it handled are ordinary again, with the time they were uploaded with.
+    func clearRestored(_ ids: Set<String>, uploaded: [PortableItem]) {
+        guard !ids.isEmpty else { return }
+        for p in uploaded where ids.contains(p.id) {
+            if let idx = items.firstIndex(where: { $0.id.uuidString.lowercased() == p.id }), PortableItem.ms(items[idx].updated) < p.updated {
+                items[idx].updated = Date(timeIntervalSince1970: Double(p.updated) / 1000)
+            }
+        }
+        restored.subtract(ids); saveTombstones(); save()
+    }
 
     /// Merge restored items by id; the newest `updated` wins. Returns (added, updated).
+    /// Backups store dates as milliseconds (a Double), so a restored date can differ from the original
+    /// by a rounding error. Compare at millisecond precision so an unchanged item never counts as newer.
+    static func millis(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+
     @discardableResult func merge(_ incoming: [VaultItem]) -> (Int, Int) {
+        // Items that aren't here are being brought back: forget that they were deleted, and have the next sync keep them.
+        let back = Set(incoming.map { $0.id.uuidString.lowercased() }).subtracting(items.map { $0.id.uuidString.lowercased() })
+        back.forEach { tombstones.removeValue(forKey: $0) }; restored.formUnion(back)
         var added = 0, updated = 0
         for it in incoming {
             if let idx = items.firstIndex(where: { $0.id == it.id }) {
-                if it.updated > items[idx].updated { items[idx] = it; updated += 1 }
+                if Self.millis(it.updated) > Self.millis(items[idx].updated) { items[idx] = it; updated += 1 }
             } else { items.append(it); added += 1 }
         }
-        save()
+        saveTombstones(); save()
         return (added, updated)
     }
 
+    /// Tries again to read a vault that was unavailable.
+    func retryLoad() { if unavailable { load() } }
+
+    /// Only "no key yet" and "no file yet" mean an empty vault. After any other failure nothing may be saved over what is there.
     private func load() {
-        guard let fileURL, let crypto, let data = try? Data(contentsOf: fileURL),
-              let plain = try? crypto.open(data),
-              let decoded = try? JSONDecoder().decode([VaultItem].self, from: plain) else { return }
-        items = decoded
+        guard let fileURL else { return }
+        unavailable = true
+        if crypto == nil { crypto = loadKey() }
+        guard let crypto else { return }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            if let plain = try? crypto.open(data), let decoded = try? JSONDecoder().decode([VaultItem].self, from: plain) { items = decoded }
+            else { try FileManager.default.moveItem(at: fileURL, to: Self.unusedName(for: fileURL)) }   // not readable with this key: keep it
+        }
+        catch CocoaError.fileReadNoSuchFile {}   // nothing saved yet
+        catch { return }
+        tombstones = (UserDefaults.standard.dictionary(forKey: "sync.tombstones") as? [String: Int64]) ?? [:]
+        restored = Set(UserDefaults.standard.stringArray(forKey: "sync.restored") ?? [])
+        unavailable = false
+    }
+    /// vault.sealed.unreadable, or vault.sealed.unreadable-2 and so on if an earlier one is still there.
+    private static func unusedName(for url: URL) -> URL {
+        var to = url.appendingPathExtension("unreadable"), n = 1
+        while FileManager.default.fileExists(atPath: to.path) { n += 1; to = url.appendingPathExtension("unreadable-\(n)") }
+        return to
     }
     private func save() {
-        guard let fileURL, let crypto else { return }
+        guard let fileURL, let crypto, !unavailable else { return }
         do {
             let plain = try JSONEncoder().encode(items)
             try crypto.seal(plain).write(to: fileURL, options: [.atomic, .completeFileProtection])

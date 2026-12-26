@@ -115,7 +115,8 @@ struct RecoveryFlowView: View {
     @Environment(BackupManager.self) private var backup
     @State private var phase: Phase = .checking
     @Environment(SyncManager.self) private var sync
-    enum Phase { case checking, create, restore(String, Date, Int), synced(SyncManager.Meta) }
+    @State private var attempt = 0
+    enum Phase { case checking, unreachable, create, restore(String, Date, Int), synced(SyncManager.Meta) }
 
     var body: some View {
         ZStack {
@@ -123,6 +124,14 @@ struct RecoveryFlowView: View {
             switch phase {
             case .checking:
                 VStack(spacing: 14) { ProgressView(); Text("Looking for your backup…").foregroundStyle(.secondary) }
+            case .unreachable:
+                VStack(spacing: 0) {
+                    RetryView(symbol: "wifi.exclamationmark", title: "Couldn't reach the server",
+                              message: "We need to check if your wallet is already synced before setting up this device. Check your connection and try again.") {
+                        phase = .checking; attempt += 1
+                    }
+                    Button("Sign out") { account.signOut() }.font(.footnote)   // trying again can't help if this sign-in no longer works
+                }
             case .create:
                 RecoveryCreateView()
             case .restore(let provider, let date, let count):
@@ -131,9 +140,13 @@ struct RecoveryFlowView: View {
                 RestoreFromSyncView(meta: meta) { phase = .create }
             }
         }
-        .task {
+        .task(id: attempt) {
             guard let uid = account.session?.uid else { return }
-            if let meta = await sync.remoteMeta(account: account) { phase = .synced(meta); return }
+            switch await sync.lookUpRemote(account: account) {
+            case .found(let meta): phase = .synced(meta); return
+            case .failed: phase = .unreachable; return   // don't offer a new code: there may be a synced wallet that uses another one
+            case .none: break
+            }
             if let (p, env) = await backup.findExisting(uid: uid) { phase = .restore(p.name, env.createdAt, env.itemCount) }
             else { phase = .create }
         }

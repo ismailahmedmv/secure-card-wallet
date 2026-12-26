@@ -65,7 +65,14 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            if !account.isSignedIn { WelcomeView().transition(.opacity) }
+            if store.unavailable {
+                ZStack {
+                    AppBackground()
+                    RetryView(symbol: "lock.shield.fill", title: "Can't open your wallet",
+                              message: "Nothing has been changed. Make sure your device is unlocked, then try again.") { retry() }
+                }.transition(.opacity)
+            }
+            else if !account.isSignedIn { WelcomeView().transition(.opacity) }
             else if !account.recoveryReady { RecoveryFlowView().transition(.opacity) }
             else if lock.isUnlocked { MainTabs().transition(.opacity) } else { LockView().transition(.opacity) }
             if privacyBlur && phase == .background {
@@ -75,6 +82,8 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: lock.isUnlocked)
         .animation(.easeInOut(duration: 0.25), value: account.isSignedIn)
         .animation(.easeInOut(duration: 0.25), value: account.recoveryReady)
+        .animation(.easeInOut(duration: 0.25), value: store.unavailable)
+        .onChange(of: phase, initial: true) { retry() }
         .onChange(of: store.items) {
             guard account.recoveryReady, let s = account.session, let code = account.recoveryCode else { return }
             backup.scheduleAutoBackup(items: { store.items }, uid: s.uid, code: code)
@@ -91,6 +100,32 @@ struct RootView: View {
         }
         .preferredColorScheme(ThemeSettings.shared.mode.scheme)
         .tint(ThemeSettings.shared.accent(effectiveScheme))
+    }
+
+    /// iOS can start the app while the device is locked. The wallet and the saved sign-in are then read again once the app is opened.
+    private func retry() {
+        guard store.unavailable else { return }
+        store.retryLoad()
+        if !store.unavailable { account.reload() }
+    }
+}
+
+/// A short message with a "Try again" button.
+struct RetryView: View {
+    let symbol: String
+    let title: String
+    let message: String
+    var retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: symbol).font(.system(size: 40)).foregroundStyle(.tint)
+            Text(title).font(.title2.bold())
+            Text(message).foregroundStyle(.secondary)
+            Button { retry() } label: { Text("Try again").font(.headline).frame(maxWidth: .infinity, minHeight: 44) }
+                .buttonStyle(.glassProminent).accessibilityIdentifier("tryAgain")
+        }
+        .multilineTextAlignment(.center).padding(28).frame(maxWidth: 520)
     }
 }
 

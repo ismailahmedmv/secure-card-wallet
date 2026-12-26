@@ -9,30 +9,52 @@ enum Keychain {
     private static func base(_ key: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]
     }
-    static func set(_ data: Data, for key: String) {
+    /// Replaces the value. Returns whether it was stored.
+    @discardableResult static func set(_ data: Data, for key: String) -> Bool {
         SecItemDelete(base(key) as CFDictionary)
+        return add(data, for: key)
+    }
+    /// Stores a value only if there is none yet. Returns whether it was stored.
+    static func add(_ data: Data, for key: String) -> Bool {
         var q = base(key)
         q[kSecValueData as String] = data
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
-    static func get(_ key: String) -> Data? {
+    /// `unavailable` doesn't mean there is no value: it can't be read right now, for example because the device is locked.
+    enum Lookup: Equatable {
+        case found(Data), notFound, unavailable
+        init(_ status: OSStatus, _ data: Data?) {
+            switch status {
+            case errSecSuccess: self = data.map(Lookup.found) ?? .unavailable
+            case errSecItemNotFound: self = .notFound
+            default: self = .unavailable
+            }
+        }
+    }
+    static func lookup(_ key: String) -> Lookup {
         var q = base(key)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
-        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return Lookup(status, out as? Data)
     }
+    static func get(_ key: String) -> Data? { if case .found(let d) = lookup(key) { return d }; return nil }
     static func delete(_ key: String) { SecItemDelete(base(key) as CFDictionary) }
 }
 
 struct VaultCrypto {
     let key: SymmetricKey
-    static func loadOrCreateKey() -> SymmetricKey {
-        if let d = Keychain.get("vault.key") { return SymmetricKey(data: d) }
-        let k = SymmetricKey(size: .bits256)
-        Keychain.set(k.withUnsafeBytes { Data($0) }, for: "vault.key")
-        return k
+    /// nil when the key can't be read, or a new one can't be stored, right now. A new key is only made when there is none. (Only tests pass arguments.)
+    static func loadOrCreateKey(_ saved: Keychain.Lookup = Keychain.lookup("vault.key"), store: (Data) -> Bool = { Keychain.add($0, for: "vault.key") }) -> SymmetricKey? {
+        switch saved {
+        case .found(let d): return SymmetricKey(data: d)
+        case .unavailable: return nil
+        case .notFound:
+            let k = SymmetricKey(size: .bits256)
+            return store(k.withUnsafeBytes { Data($0) }) ? k : nil
+        }
     }
     func seal(_ data: Data) throws -> Data { try AES.GCM.seal(data, using: key).combined! }
     func open(_ data: Data) throws -> Data { try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: key) }

@@ -1,6 +1,7 @@
 package com.picad.securecardwallet
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -9,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -67,26 +69,35 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (!packageName.endsWith(".qa")) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        val prefs = getSharedPreferences("scw", MODE_PRIVATE)
+        val prefs = AndroidPrefs(getSharedPreferences("scw", MODE_PRIVATE))
         val sealer = AesGcm(KeystoreKey.getOrCreate())
         store = VaultStore(File(filesDir, "vault.sealed"), sealer, prefs = prefs)
-        lock = LockManager(prefs)
+        lock = LockManager(prefs, SystemClock::elapsedRealtime)
         account = AccountStore(prefs, SecurePrefs(prefs, sealer))
         backup = BackupManager(prefs, DriveBackupProvider(this))
         sync = SyncManager(prefs); shares = ShareCenter(); theme = ThemeSettings(prefs)
-        setContent { VaultApp(store, lock, account, backup, this, sync, shares, theme, onBiometric = ::biometric) }
+        val platform = AndroidPlatform(this)
+        setContent {
+            CompositionLocalProvider(LocalPlatform provides platform) { VaultApp(store, lock, account, backup, this, sync, shares, theme, onBiometric = ::biometric) }
+        }
+        if (savedInstanceState == null) deleteScanPhoto(this)
         if (account.recoveryReady && lock.hasPin && lock.biometricEnabled) biometric()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (ScanVisit.expired) { ScanVisit.end(); deleteScanPhoto(this); lock.lock() }
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && pending == null) lock.lock()
+        if (!isChangingConfigurations && pending == null && !ScanVisit.open) lock.lock()
     }
 
     private fun biometric() {
         if (BiometricManager.from(this).canAuthenticate(BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) return
         BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { lock.unlocked = true }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { lock.unlockedByBiometrics() }
         }).authenticate(
             BiometricPrompt.PromptInfo.Builder().setTitle("Unlock Secure Card Wallet").setNegativeButtonText("Use PIN").setAllowedAuthenticators(BIOMETRIC_WEAK).build()
         )

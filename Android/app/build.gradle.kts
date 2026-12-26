@@ -50,6 +50,11 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true; buildConfig = true }
+    // Logic and screens shared with the Windows app (../Windows).
+    sourceSets {
+        getByName("main").java.srcDir("../../shared/src")
+        getByName("test").java.srcDir("../../shared/test")
+    }
     // Android Lint (run by scripts/check.sh). Old findings live in lint-baseline.xml,
     // so only new problems fail; accessibility and security checks are errors.
     lint {

@@ -32,4 +32,4 @@ Keep: data is encrypted in transit (**Yes**); users can request deletion (**Yes*
 
 ## Microsoft Store (when the Windows app ships)
 
-Privacy policy URL is the same page. The Windows build must use the same Sentry settings and `CrashScrubber`.
+Privacy policy URL is the same page. The Windows app sends no crash reports. If that is added, it must use the same Sentry settings and `CrashScrubber`.

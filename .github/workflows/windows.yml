@@ -1,0 +1,88 @@
+# Builds the Windows app as a self-signed copy for our own PCs, or as an unsigned package for the Store. Started by hand
+# only, and skipped while the repository is private, so it never uses paid minutes.
+name: Windows package
+
+on:
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: "Package/Identity/Name from Partner Center (empty = repo variable MSIX_IDENTITY_NAME, or our own name)"
+        required: false
+        type: string
+      publisher:
+        description: "Package/Identity/Publisher, starts with CN= (empty = repo variable MSIX_PUBLISHER, or our own name)"
+        required: false
+        type: string
+      publisher_display_name:
+        description: "Publisher display name (empty = repo variable MSIX_PUBLISHER_DISPLAY_NAME)"
+        required: false
+        type: string
+      signed_copy:
+        description: "Self-signed copy, to install on our own PCs. Untick for the unsigned Store package"
+        required: false
+        type: boolean
+        default: true
+
+  # From the Tests workflow, which has no Store values.
+  workflow_call:
+    inputs:
+      signed_copy:
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The wrapper is started through Java because the project has no gradlew.bat.
+      - name: Test and build the app
+        run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain test createDistributable --no-daemon --stacktrace
+
+      # The self-signed certificate's private key can't be exported, and check-signed-copy.ps1 deletes it.
+      - name: Make the package
+        env:
+          SIGNED_COPY: ${{ inputs.signed_copy }}
+          IDENTITY_NAME: ${{ inputs.identity_name || vars.MSIX_IDENTITY_NAME || 'PICAD.SecureCardWallet' }}
+          PUBLISHER: ${{ inputs.publisher || vars.MSIX_PUBLISHER || 'CN=PICAD PVT LTD' }}
+          PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || vars.MSIX_PUBLISHER_DISPLAY_NAME || 'PICAD PVT LTD' }}
+        run: ./packaging/make-msix.ps1 -IdentityName $env:IDENTITY_NAME -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME -TestSign:($env:SIGNED_COPY -eq 'true')
+
+      # Windows PowerShell, because the app package commands don't work in every PowerShell 7.
+      - name: Install the signed copy and open it
+        if: ${{ inputs.signed_copy }}
+        shell: powershell
+        run: ./packaging/check-signed-copy.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SecureCardWallet-msix
+          path: |
+            Windows/build/msix/*.msix
+            Windows/build/msix/*.cer
+            Windows/build/msix/INSTALL.txt
+          if-no-files-found: error
+          retention-days: 90   # the longest GitHub allows
+          compression-level: 0

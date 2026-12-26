@@ -8,7 +8,7 @@ class App : Application() {
         super.onCreate()
         val prefs = getSharedPreferences("scw", MODE_PRIVATE)
         CrashReporting.start(this, prefs)
-        RemoteSwitches.init(prefs)
+        RemoteSwitches.init(AndroidPrefs(prefs))
         Thread { RemoteSwitches.refresh() }.start()
     }
 }

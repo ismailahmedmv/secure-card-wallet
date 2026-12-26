@@ -26,10 +26,11 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 ## The yearly update, step by step
 
 1. **Update tools.** Install the newest stable Xcode on the Mac. In `Android/`, update the Gradle wrapper (`./gradlew wrapper --gradle-version <latest>`) and the plugin versions in `Android/build.gradle.kts` to the newest stable releases that support the new target SDK.
-2. **Update libraries, on purpose.** Bump each version in `Android/app/build.gradle.kts` to its newest stable release, and Google Sign-In's `exactVersion` in `iOS/project.yml`. Skip any that need code changes unless the old one stops working.
+2. **Update libraries, on purpose.** Bump each version in `Android/app/build.gradle.kts` and `Windows/build.gradle.kts` to its newest stable release (both compile `shared/`, so keep Kotlin and Compose in step), and Google Sign-In's `exactVersion` in `iOS/project.yml`. Skip any that need code changes unless the old one stops working.
 3. **Raise the targets.** Android: `compileSdk` and `targetSdk`. Read Google's "behavior changes" page for that Android version first.
 4. **Bump versions.** Android: `versionCode` +1 and `versionName`. iOS: `CURRENT_PROJECT_VERSION` +1 (and `MARKETING_VERSION` if it's a new release).
 5. **Test.** On GitHub, open Actions, choose Tests, then Run workflow. `scripts/test.sh` runs the same tests on a computer.
+   For Windows, run the Windows package workflow, which tests first.
 6. **Build and upload.** `scripts/release.sh android` makes the signed `.aab`. `scripts/release.sh ios` archives and uploads to TestFlight with the App Store Connect API key.
 7. **Release.** Internal testing first, then production, in Play Console and App Store Connect.
 

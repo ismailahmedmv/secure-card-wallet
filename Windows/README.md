@@ -1,0 +1,72 @@
+# Secure Card Wallet for Windows
+
+The Windows version of Secure Card Wallet: a Compose Desktop (Kotlin/JVM) app for Windows 10 version 2004 and later, 64-bit. It is made for the Microsoft Store.
+
+The vault logic, sync, sharing, backup and most screens are in `../shared`. The Android app compiles the same files, so a change there affects both apps: run both sets of tests. This folder holds only what is specific to Windows.
+
+## Test and build
+
+You need JDK 21. The app folder and package can only be made on Windows; the tests also run on macOS and Linux.
+
+On Windows, from this folder (there is no `gradlew.bat`, so Java starts the wrapper):
+
+```powershell
+java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain test createDistributable
+```
+
+On macOS or Linux: `./gradlew test`
+
+The finished app folder is `build/compose/binaries/main/app/SecureCardWallet`.
+
+## Make the Store package
+
+Needs the Windows SDK.
+
+```powershell
+.\packaging\make-msix.ps1 -IdentityName "<Name>" -Publisher "<CN=...>" -PublisherDisplayName "PICAD PVT LTD"
+```
+
+- Copy the three values exactly from Partner Center > Product management > Product identity. Without them the script uses placeholders, which the Store rejects.
+- The version comes from `appVersion` in `build.gradle.kts`, with `.0` added. Raise it for every Store upload.
+- The package is written to `build/msix`. It is unsigned on purpose: the Store signs it, so there is no certificate to keep or renew.
+- To try it on your own PC, add `-TestSign`. The script makes a self-signed certificate and prints the install commands. Don't upload the `-test.msix` file.
+
+The **Windows package** workflow in GitHub Actions does the same. It only runs when started by hand, only while the repository is public, and keeps the package for 5 days. Give it the identity values when you start it, or save them as the repository variables `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER` and `MSIX_PUBLISHER_DISPLAY_NAME`. GitHub shows the start button once the workflow file is on the default branch.
+
+`store-listing.md` has the draft text for the Store page.
+
+## Google sign-in and Drive backup
+
+Set these in `gradle.properties`, from a Google Cloud OAuth client of type "Desktop app":
+
+- `scw.google.clientId`
+- `scw.google.clientSecret` (Google doesn't treat it as a secret for desktop apps)
+
+While the ID is empty, the app hides Google sign-in and Drive backup.
+
+## Not in the first version
+
+- Windows Hello (the vault opens with the PIN)
+- Adding a card by camera, photo or NFC
+- Choosing the app icon
+
+## Check on a real Windows PC before release
+
+Use the installed test package, not only the app folder: Windows treats the two differently.
+
+- [ ] It installs and opens from the Start menu, with a sharp icon in Start, the taskbar and Alt+Tab
+- [ ] Email: create an account, sign in, reset the password
+- [ ] Google sign-in, including cancelling it
+- [ ] Sync with a phone, in both directions, including edits and deletions
+- [ ] Sharing with a phone, in both directions: one-time view, saved copy, revoke
+- [ ] Drive backup, then restore on a clean install with the recovery code
+- [ ] A copied secret isn't in clipboard history (Win+V), and is cleared after 60 seconds
+- [ ] Screenshots and screen recording don't show the vault (Snipping Tool, Print Screen, a screen share)
+- [ ] After several wrong PINs, the wait is still there when the app or the PC restarts
+- [ ] It locks when minimised and when left idle
+- [ ] Opening it a second time doesn't start a second copy
+- [ ] Deleting the account removes the account, synced vault, Drive backup and local data
+- [ ] Uninstalling removes local data: reinstall, and the old vault is gone. Look for leftovers in `%APPDATA%`, `%LOCALAPPDATA%` and the user folder
+- [ ] Text and icons are sharp at 100%, 150% and 200% scaling, and when moved between screens
+- [ ] Everything can be used with only the keyboard, and the focused control is easy to see
+- [ ] Light, dark and automatic themes

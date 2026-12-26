@@ -115,7 +115,7 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
                 Spacer(Modifier.height(18.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                if (!setup && lock.biometricEnabled && LocalPlatform.current.hasBiometrics) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(76.dp))
+                if (!setup && lock.biometricEnabled && LocalPlatform.current.hasBiometrics) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(LocalPlatform.current.pinKeySize))
                 Key("0") { tap("0") }
                 KeyIcon(Icons.AutoMirrored.Rounded.Backspace, "Delete") { entry = entry.dropLast(1) }
             }
@@ -126,14 +126,14 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
 
 @Composable
 private fun Key(label: String, onClick: () -> Unit) {
-    Box(Modifier.size(76.dp).glass(CircleShape).clickable(onClick = onClick).testTag("key.$label"), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(LocalPlatform.current.pinKeySize).glass(CircleShape).clickable(onClick = onClick).testTag("key.$label"), contentAlignment = Alignment.Center) {
         Text(label, fontSize = 30.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 @Composable
 private fun KeyIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
-    Box(Modifier.size(76.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Icon(icon, desc, Modifier.size(28.dp)) }
+    Box(Modifier.size(LocalPlatform.current.pinKeySize).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Icon(icon, desc, Modifier.size(28.dp)) }
 }
 
 @Composable
@@ -231,19 +231,20 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
     Box(
         modifier.fillMaxWidth().aspectRatio(1.586f)
             .graphicsLayer { rotationY = rotation; cameraDistance = 12 * density }
-            .shadow(16.dp, shape).clip(shape).background(cardBrush(item.colorIndex))
+            .shadow(LocalPlatform.current.cardShadow, shape).clip(shape).background(cardBrush(item.colorIndex))
             .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.Transparent, Color.White.copy(alpha = 0.06f))))
             .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.7f), Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.35f))), shape)
     ) { CompositionLocalProvider(LocalContentColor provides Color.White) {
         if (rotation <= 90f) {
             Column(Modifier.fillMaxSize().padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.title.ifEmpty { "New card" }, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                    if (status == ExpiryStatus.SOON || status == ExpiryStatus.EXPIRED) {
-                        Text(if (status == ExpiryStatus.EXPIRED) "EXPIRED" else "EXPIRES SOON", fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(Color(0xE6FF9500)).padding(horizontal = 6.dp, vertical = 2.dp))
+                    Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(item.title.ifEmpty { "New card" }, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        if (status == ExpiryStatus.SOON || status == ExpiryStatus.EXPIRED) {
+                            Text(if (status == ExpiryStatus.EXPIRED) "EXPIRED" else "EXPIRES SOON", fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(Color(0xE6FF9500)).padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
                     Text(if (bank) CardLogic.brand(item.number) else "MEMBER", fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic)
                 }
                 Spacer(Modifier.weight(1f))

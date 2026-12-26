@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /** The key-value settings store. Same shape as Android's SharedPreferences, so both platforms share the code that uses it. */
 interface Prefs {
@@ -32,6 +33,8 @@ interface Platform {
     val hasBiometrics: Boolean get() = false
     val canShareText: Boolean get() = false
     val maxContentWidth: Dp get() = Dp.Unspecified
+    val pinKeySize: Dp get() = 76.dp
+    val cardShadow: Dp get() = 16.dp
     /** Completes "encrypted using a key …" in Settings. */
     val keyStorage: String
     val appVersion: String

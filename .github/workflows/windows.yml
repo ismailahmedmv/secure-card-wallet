@@ -1,0 +1,64 @@
+# Builds the Microsoft Store package. Started by hand only, and skipped while the
+# repository is private, so it never uses paid minutes.
+name: Windows package
+
+on:
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: "Package/Identity/Name from Partner Center (empty = repo variable MSIX_IDENTITY_NAME)"
+        required: false
+        type: string
+      publisher:
+        description: "Package/Identity/Publisher, starts with CN= (empty = repo variable MSIX_PUBLISHER)"
+        required: false
+        type: string
+      publisher_display_name:
+        description: "Publisher display name (empty = repo variable MSIX_PUBLISHER_DISPLAY_NAME)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The wrapper is started through Java because the project has no gradlew.bat.
+      - name: Test and build the app
+        run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain test createDistributable --no-daemon --stacktrace
+
+      - name: Make the unsigned package
+        env:
+          IDENTITY_NAME: ${{ inputs.identity_name || vars.MSIX_IDENTITY_NAME || 'PLACEHOLDER.SecureCardWallet' }}
+          PUBLISHER: ${{ inputs.publisher || vars.MSIX_PUBLISHER || 'CN=00000000-0000-0000-0000-000000000000' }}
+          PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || vars.MSIX_PUBLISHER_DISPLAY_NAME || 'PICAD PVT LTD' }}
+        run: ./packaging/make-msix.ps1 -IdentityName $env:IDENTITY_NAME -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SecureCardWallet-msix-unsigned
+          path: Windows/build/msix/*.msix
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0

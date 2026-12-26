@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,11 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 private val Dim: Color @Composable @ReadOnlyComposable get() = LocalContentColor.current.copy(alpha = 0.65f)
+
+/** Enter on a physical keyboard submits the form. Goes on the fields, before they use the key up themselves. */
+private fun Modifier.onEnter(action: () -> Unit) = onPreviewKeyEvent {
+    (it.key == Key.Enter || it.key == Key.NumPadEnter) && it.type == KeyEventType.KeyDown && run { action(); true }
+}
 
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, light: Boolean = false, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
@@ -77,29 +83,31 @@ fun EmailAuthScreen(account: AccountStore, onBack: () -> Unit) {
     var email by remember { mutableStateOf("") }; var pw by remember { mutableStateOf("") }; var pw2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }; var info by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    fun submit() {
+        if (busy) return
+        error = null; info = null
+        when {
+            !Validation.email(email) -> error = "Enter a valid email address."
+            create && !Validation.password(pw) -> error = "Password needs 8+ characters with letters and numbers."
+            create && pw != pw2 -> error = "Passwords don't match."
+            else -> { busy = true; scope.launch {
+                try { account.saveSession(if (create) FirebaseAuthRest.signUp(email.trim(), pw) else FirebaseAuthRest.signIn(email.trim(), pw)) }
+                catch (e: Exception) { error = e.message } finally { busy = false } } }
+        }
+    }
     LocalPlatform.current.BackHandler(onBack)
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("‹ Back") }
             Text(if (create) "Create account" else "Sign in", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth().testTag("field.email"))
-            OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("field.password"))
+            OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth().onEnter(::submit).testTag("field.email"))
+            OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().onEnter(::submit).testTag("field.password"))
             if (create) {
-                OutlinedTextField(pw2, { pw2 = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(pw2, { pw2 = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().onEnter(::submit))
                 Text("At least 8 characters with letters and numbers.", fontSize = 12.sp, color = Dim)
             }
             error?.let { Text(it, color = Color(0xFFFF6B6B)) }; info?.let { Text(it, color = Color(0xFF34C759)) }
-            PrimaryButton(if (busy) "Please wait…" else if (create) "Create account" else "Sign in", enabled = !busy, light = true) {
-                error = null; info = null
-                when {
-                    !Validation.email(email) -> error = "Enter a valid email address."
-                    create && !Validation.password(pw) -> error = "Password needs 8+ characters with letters and numbers."
-                    create && pw != pw2 -> error = "Passwords don't match."
-                    else -> { busy = true; scope.launch {
-                        try { account.saveSession(if (create) FirebaseAuthRest.signUp(email.trim(), pw) else FirebaseAuthRest.signIn(email.trim(), pw)) }
-                        catch (e: Exception) { error = e.message } finally { busy = false } } }
-                }
-            }
+            PrimaryButton(if (busy) "Please wait…" else if (create) "Create account" else "Sign in", enabled = !busy, light = true, onClick = ::submit)
             TextButton(onClick = { create = !create; error = null }, modifier = Modifier.fillMaxWidth()) { Text(if (create) "Already have an account? Sign in" else "New here? Create an account") }
             if (!create) TextButton(onClick = {
                 if (!Validation.email(email)) { error = "Enter your email first." } else scope.launch {
@@ -211,18 +219,23 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", Color(0xFFFF6B6B), {}) { if (!deleting) confirmDelete = true }
         deleteError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFFA94D), modifier = Modifier.padding(bottom = 8.dp).testTag("deleteError")) }
     }
-    section("Encrypted backup") {
-        row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { Switch(backup.driveOn, { on ->
-            if (!on) backup.setDrive(false) else scope.launch {
-                if (google.accessToken(true) != null) { backup.setDrive(true); backup.backupNow(store, account) } else backup.status = "Google Drive wasn't connected."
-            } }, modifier = Modifier.testTag("toggle.drive")) }, null)
-        row(Icons.Rounded.CloudUpload, if (backup.busy) "Backing up…" else "Back up now", LocalContentColor.current, {}) { scope.launch { backup.backupNow(store, account) } }
-        row(Icons.Rounded.CloudDownload, "Restore from backup", LocalContentColor.current, {}) {
-            scope.launch { restoreMsg = try { backup.restore(store, account) } catch (e: Exception) { e.message } }
+    section(if (google.available) "Encrypted backup" else "Recovery") {
+        if (google.available) {
+            row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { Switch(backup.driveOn, { on ->
+                if (!on) backup.setDrive(false) else scope.launch {
+                    val connected = try { google.accessToken(true) != null } catch (e: AuthException) { backup.status = e.message ?: ""; return@launch }
+                    if (connected) { backup.setDrive(true); backup.backupNow(store, account) } else backup.status = "Google Drive wasn't connected."
+                } }, modifier = Modifier.testTag("toggle.drive")) }, null)
+            row(Icons.Rounded.CloudUpload, if (backup.busy) "Backing up…" else "Back up now", LocalContentColor.current, {}) { scope.launch { backup.backupNow(store, account) } }
+            row(Icons.Rounded.CloudDownload, "Restore from backup", LocalContentColor.current, {}) {
+                scope.launch { restoreMsg = try { backup.restore(store, account) } catch (e: Exception) { e.message } }
+            }
         }
         row(Icons.Rounded.Key, "View recovery code", LocalContentColor.current, {}) { showCode = true }
-        val last = if (backup.lastBackup > 0) "Last backup " + platform.relativeTime(backup.lastBackup) else "Not backed up yet"
-        Text(backup.status.ifBlank { last }, fontSize = 12.sp, color = Dim, modifier = Modifier.padding(bottom = 8.dp).testTag("backupStatus"))
+        if (google.available) {
+            val last = if (backup.lastBackup > 0) "Last backup " + platform.relativeTime(backup.lastBackup) else "Not backed up yet"
+            Text(backup.status.ifBlank { last }, fontSize = 12.sp, color = Dim, modifier = Modifier.padding(bottom = 8.dp).testTag("backupStatus"))
+        }
     }
     section("Appearance") {
         row(Icons.Rounded.Contrast, "Theme", LocalContentColor.current, { Text(LocalThemeSettings.current.style.title.substringBefore(" ") + " " + LocalThemeSettings.current.style.title.split(" ")[1] + " · " + LocalThemeSettings.current.mode.title, color = Dim, fontSize = 13.sp) }) { themePicker = true }

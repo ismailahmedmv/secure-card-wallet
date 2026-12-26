@@ -8,6 +8,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -71,7 +73,8 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
         val f = file ?: return; val s = sealer ?: return
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeBytes(s.seal(json.encodeToString(ser, items).encodeToByteArray()))
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        // One step, so a crash can't leave the vault missing (renameTo can't replace a file on Windows).
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 }
 

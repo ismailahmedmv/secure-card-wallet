@@ -129,7 +129,7 @@ struct TileLabel: View {
     }
     static func color(for s: String) -> Color {
         let map: [(String, UInt32)] = [
-            ("faceid", 0x34C759), ("eye", 0x5856D6), ("circle.grid", 0x8E8E93), ("lock", 0x0A84FF), ("app.badge", 0xFF2D55),
+            ("faceid", 0x34C759), ("touchid", 0xFF375F), ("opticid", 0x34C759), ("eye", 0x5856D6), ("circle.grid", 0x8E8E93), ("lock", 0x0A84FF), ("app.badge", 0xFF2D55),
             ("paintbrush", 0xAF52DE), ("icloud", 0x0A84FF), ("externaldrive", 0x34A853), ("arrow.up", 0x30B0C7), ("arrow.down", 0x5AC8FA),
             ("key", 0xFF9F0A), ("person.crop.circle.badge.xmark", 0xFF3B30), ("person", 0x636366), ("rectangle.portrait", 0x8E8E93), ("trash", 0xFF3B30), ("arrow.triangle", 0x32ADE6),
             ("arrow.clockwise", 0x0A84FF), ("apple", 0x000000), ("g.circle", 0xEA4335), ("envelope", 0x0A84FF), ("creditcard", 0x0A64FF),

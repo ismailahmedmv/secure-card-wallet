@@ -359,13 +359,23 @@ final class StubCloud {
     var queries: [String] = []   // the bodies of all queries
     var items: [String] { docs.keys.filter { $0.contains("/items/") } }
 
+    /// The shares that a query for one field asks for.
+    private func shares(matching body: Data) -> [[String: Any]] {
+        let query = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["structuredQuery"] as? [String: Any]
+        guard let filter = (query?["where"] as? [String: Any])?["fieldFilter"] as? [String: Any],
+              let field = (filter["field"] as? [String: Any])?["fieldPath"] as? String, let value = (filter["value"] as? [String: Any])?["stringValue"] as? String else { return [] }
+        return docs.filter { $0.key.hasPrefix("shares/") && FirestoreREST.str($0.value, field) == value }.map { ["document": ["name": $0.key, "fields": $0.value] as [String: Any]] }
+    }
+
     func answer(_ request: URLRequest, _ body: Data) -> (Int, String)? {
         if offline { return nil }
         let method = request.httpMethod ?? "GET", url = request.url!.path
         func json(_ o: Any) -> (Int, String) { (200, String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)) }
-        if url.hasSuffix(":runQuery") { queries.append(String(decoding: body, as: UTF8.self)); return json(find(body).map { ["document": ["name": $0.key, "fields": $0.value] as [String: Any]] }) }
+        if url.hasSuffix(":runQuery") { queries.append(String(decoding: body, as: UTF8.self)); return json(shares(matching: body)) }
         let path = url.components(separatedBy: "/documents/").last ?? ""
         if refuse(method, path) { return (403, "{}") }
+        // Like the server's rules, which look at the document that is to be deleted.
+        if method == "DELETE", docs[path] == nil, path.hasPrefix("directory/") || path.hasPrefix("shares/") { return (403, "{}") }
         switch method {
         case "PATCH": docs[path] = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["fields"] as? [String: Any]; return (200, "{}")
         case "DELETE": docs[path] = nil; return (200, "{}")
@@ -374,12 +384,5 @@ final class StubCloud {
             beforeList()
             return json(["documents": docs.filter { $0.key.hasPrefix(path + "/") }.map { ["name": $0.key, "fields": $0.value] as [String: Any] }])
         }
-    }
-    /// The documents for a query that asks for one field with a given text.
-    private func find(_ query: Data) -> [String: [String: Any]] {
-        guard let q = ((try? JSONSerialization.jsonObject(with: query)) as? [String: Any])?["structuredQuery"] as? [String: Any],
-              let collection = (q["from"] as? [[String: Any]])?.first?["collectionId"] as? String, let filter = (q["where"] as? [String: Any])?["fieldFilter"] as? [String: Any],
-              let field = (filter["field"] as? [String: Any])?["fieldPath"] as? String, let text = (filter["value"] as? [String: Any])?["stringValue"] as? String else { return [:] }
-        return docs.filter { $0.key.hasPrefix(collection + "/") && FirestoreREST.str($0.value, field) == text }
     }
 }

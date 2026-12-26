@@ -76,7 +76,7 @@ final class SecureCardWalletTests: XCTestCase {
     func testChangingThePINAsksForTheCurrentOneFirst() {
         let l = LockManager(); l.setPIN("2468"); defer { l.resetPIN() }
         var c = PINChange()
-        func enter(_ pin: String) -> Bool { c.enter(pin, verify: { l.verify($0) }, save: { l.setPIN($0) }) }
+        func enter(_ pin: String) -> Bool { c.enter(pin, verify: { l.verify($0) }, wait: { l.secondsLeft() }, save: { l.setPIN($0) }) }
         XCTAssertFalse(enter("1111")); XCTAssertEqual(c.step, .current); XCTAssertEqual(c.message, "Incorrect PIN")
         XCTAssertEqual(l.failedAttempts, 1)   // counts like a wrong PIN on the lock screen
         XCTAssertFalse(enter("2468")); XCTAssertEqual(c.step, .new); XCTAssertEqual(c.message, ""); XCTAssertEqual(l.failedAttempts, 0)
@@ -85,6 +85,11 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertTrue(l.verify("2468"))       // the old PIN works until the new one is saved
         XCTAssertFalse(enter("1357")); XCTAssertTrue(enter("1357"))
         XCTAssertFalse(l.verify("2468")); XCTAssertTrue(l.verify("1357"))
+
+        c = PINChange()
+        for _ in 1...5 { XCTAssertFalse(enter("1111")) }
+        XCTAssertTrue(c.message.hasPrefix("Too many attempts. Try again in"), c.message)
+        XCTAssertFalse(enter("1357")); XCTAssertEqual(c.step, .current); XCTAssertTrue(c.message.hasPrefix("Too many attempts"), c.message)   // not even the right PIN while waiting
     }
     func testPINFieldKeepsFourDigits() {
         XCTAssertEqual(PINChange.digits(""), ""); XCTAssertEqual(PINChange.digits("12"), "12"); XCTAssertEqual(PINChange.digits("1 2a3-45"), "1234")
@@ -163,6 +168,19 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertEqual(r.0, 1); XCTAssertEqual(r.1, 1)
         XCTAssertEqual(store.items.first { $0.id == a.id }?.title, "A2")
     }
+    func testMergeIgnoresMillisecondRoundTripNoise() throws {
+        // Sub-millisecond timestamps, like Date() produces, must not look newer after a backup round trip.
+        let items = (0..<50).map { i -> VaultItem in
+            var it = VaultItem(kind: .note, title: "N\(i)")
+            it.updated = Date(timeIntervalSince1970: 1_796_000_000 + Double(i) * 0.000_123_7 + 0.000_000_3)
+            return it
+        }
+        let restored = try JSONDecoder.backup.decode([VaultItem].self, from: JSONEncoder.backup.encode(items))
+        let store = VaultStore(inMemory: true)
+        store.items = items
+        let r = store.merge(restored)
+        XCTAssertEqual(r.0, 0); XCTAssertEqual(r.1, 0)
+    }
     func testLocalProviderBackupAndRestore() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let mgr = BackupManager(overrideProviders: [LocalBackupProvider(dir: dir)])
@@ -192,5 +210,43 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertTrue(Validation.email("a@b.co")); XCTAssertFalse(Validation.email("a@b")); XCTAssertFalse(Validation.email("@b.co"))
         XCTAssertNotNil(Validation.password("short1")); XCTAssertNotNil(Validation.password("longpassword")); XCTAssertNil(Validation.password("longpass12"))
         XCTAssertEqual(AuthError.server("EMAIL_EXISTS").errorDescription, "An account with this email already exists. Sign in instead.")
+    }
+
+    // MARK: PIN lockout and erase
+
+    func testPINLockoutSchedule() {
+        XCTAssertEqual(LockManager.lockout(afterFailures: 4), 0)
+        XCTAssertEqual(LockManager.lockout(afterFailures: 5), 30)
+        XCTAssertEqual(LockManager.lockout(afterFailures: 6), 60)
+        XCTAssertEqual(LockManager.lockout(afterFailures: 20), 3600)
+    }
+
+    func testPINWaitSurvivesRelaunchAndRestart() {
+        let l = LockManager(); l.setPIN("2468"); defer { l.setPIN("2468"); l.resetPIN() }
+        for _ in 0..<6 { _ = l.verify("1111", uptime: 1_000 + 31 * Double(l.failedAttempts)) }
+        let start = 1_000 + 31 * 5.0
+        XCTAssertEqual(l.failedAttempts, 6)
+        XCTAssertFalse(l.verify("2468", uptime: start + 59)); XCTAssertEqual(l.failedAttempts, 6)   // still waiting, not counted
+        XCTAssertEqual(LockManager().secondsLeft(uptime: start + 10), 50)   // relaunch
+        for k in ["pin.failed", "pin.wait", "pin.waitStart"] { XCTAssertNotNil(Keychain.get(k), k) }   // beside the PIN, so a reinstall keeps them
+        let restarted = LockManager()
+        XCTAssertEqual(restarted.secondsLeft(uptime: 5), 60)                // phone restarted: the wait starts again
+        XCTAssertTrue(restarted.verify("2468", uptime: 65)); XCTAssertEqual(restarted.failedAttempts, 0)
+        XCTAssertEqual(LockManager().secondsLeft(uptime: 66), 0)
+    }
+
+    func testDeleteAllLeavesTombstonesSoSyncPropagatesTheErase() {
+        let store = VaultStore(inMemory: true)
+        let a = VaultItem(kind: .note, title: "A"), b = VaultItem(kind: .password, title: "B")
+        store.upsert(a); store.upsert(b)
+        store.deleteAll()
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(Set(store.tombstones.keys).isSuperset(of: [a.id.uuidString.lowercased(), b.id.uuidString.lowercased()]))
+        // The next sync must delete the remote copies rather than pull them back.
+        let remote = [a, b].map { RemoteRecord(updated: PortableItem.ms($0.updated), deleted: false, box: "x") }
+        let plan = SyncPlanner.plan(local: [], tombstones: store.tombstones.filter { k, _ in [a, b].contains { $0.id.uuidString.lowercased() == k } },
+                                    remote: Dictionary(uniqueKeysWithValues: zip([a, b].map { $0.id.uuidString.lowercased() }, remote))) { _ in nil }
+        XCTAssertTrue(plan.applyLocal.isEmpty)
+        XCTAssertEqual(plan.pushDeletes.count, 2)
     }
 }

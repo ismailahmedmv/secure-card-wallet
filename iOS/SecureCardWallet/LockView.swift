@@ -39,7 +39,7 @@ struct LockView: View {
                         key("0")
                         Button { if !entry.isEmpty { entry.removeLast() } } label: {
                             Image(systemName: "delete.left").font(.title2).frame(width: 76, height: 76).contentShape(Circle())
-                        }.buttonStyle(.plain).foregroundStyle(.primary).accessibilityIdentifier("key.delete")
+                        }.buttonStyle(.plain).foregroundStyle(.primary).keyboardShortcut(.delete, modifiers: []).accessibilityIdentifier("key.delete")
                     }
                 }
             }
@@ -59,13 +59,19 @@ struct LockView: View {
         }
         .buttonStyle(.plain).foregroundStyle(.primary)
         .appGlass(in: .circle, interactive: true)
+        .keyboardShortcut(KeyEquivalent(Character(d)), modifiers: [])   // type the PIN on a Mac or iPad keyboard
         .accessibilityIdentifier("key.\(d)")
     }
 
     private func tap(_ d: String) {
+        if !settingUp, lock.secondsLeft() > 0 { message = Self.waitMessage(lock.secondsLeft()); entry = ""; return }
         guard entry.count < 4 else { return }
         entry += d
         if entry.count == 4 { submit() }
+    }
+
+    static func waitMessage(_ seconds: Int) -> String {
+        "Too many attempts. Try again in " + (seconds < 60 ? "\(seconds) s" : "\((seconds + 59) / 60) min") + "."
     }
 
     private func submit() {
@@ -77,7 +83,8 @@ struct LockView: View {
         } else if lock.verify(entry) {
             lock.isUnlocked = true
         } else {
-            message = lock.failedAttempts >= 3 ? "Incorrect PIN (\(lock.failedAttempts) attempts)" : "Incorrect PIN"
+            let wait = lock.secondsLeft()
+            message = wait > 0 ? Self.waitMessage(wait) : lock.failedAttempts >= 3 ? "Incorrect PIN (\(lock.failedAttempts) attempts)" : "Incorrect PIN"
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
         entry = ""
@@ -96,10 +103,12 @@ struct PINChange {
     }
 
     /// Takes the PIN that was typed for this step. Returns true once the new PIN has been saved.
-    mutating func enter(_ pin: String, verify: (String) -> Bool, save: (String) -> Void) -> Bool {
+    /// `wait` is how many seconds are left after too many wrong tries.
+    mutating func enter(_ pin: String, verify: (String) -> Bool, wait: () -> Int, save: (String) -> Void) -> Bool {
         message = ""
         switch step {
-        case .current: if verify(pin) { step = .new } else { message = "Incorrect PIN" }
+        case .current:
+            if verify(pin) { step = .new } else { let left = wait(); message = left > 0 ? LockView.waitMessage(left) : "Incorrect PIN" }
         case .new: first = pin; step = .confirm
         case .confirm:
             if pin == first { save(pin); return true }
@@ -138,7 +147,7 @@ struct ChangePINSheet: View {
                 let pin = PINChange.digits(entry)
                 guard pin.count == 4 else { entry = pin; return }
                 entry = ""
-                if change.enter(pin, verify: { lock.verify($0) }, save: { lock.setPIN($0) }) { dismiss() }
+                if change.enter(pin, verify: { lock.verify($0) }, wait: { lock.secondsLeft() }, save: { lock.setPIN($0) }) { dismiss() }
             }
         }
     }

@@ -118,7 +118,7 @@ fun EmailAuthScreen(account: AccountStore, onBack: () -> Unit) {
 }
 
 @Composable
-fun RecoveryFlowScreen(account: AccountStore, backup: BackupManager, store: VaultStore, sync: SyncManager) {
+fun RecoveryFlowScreen(account: AccountStore, backup: BackupManager, store: VaultStore, sync: SyncManager, shares: ShareCenter) {
     val uid = account.session?.uid ?: return
     var state by remember { mutableStateOf("checking") }
     var meta by remember { mutableStateOf<SyncManager.Meta?>(null) }
@@ -128,7 +128,7 @@ fun RecoveryFlowScreen(account: AccountStore, backup: BackupManager, store: Vaul
     }
     when (state) {
         "checking" -> AppBackground { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(); Text("Looking for a backup…", Modifier.padding(12.dp)) } }
-        "synced" -> RestoreFromSyncScreen(meta!!, sync, account, store, onFresh = { state = if (backup.driveOn) "restore" else "create" })
+        "synced" -> RestoreFromSyncScreen(meta!!, sync, shares, account, store, onFresh = { state = if (backup.driveOn) "restore" else "create" })
         "restore" -> RestoreScreen(account, backup, store, onFresh = { state = "create" })
         else -> RecoveryCreateScreen(account)
     }

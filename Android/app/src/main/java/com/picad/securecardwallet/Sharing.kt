@@ -20,7 +20,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -109,27 +112,41 @@ class ShareCenter(private val offForTests: Boolean = false) {
     var sent by mutableStateOf(listOf<Share>()); private set
     var busy by mutableStateOf(false); private set
     var message by mutableStateOf<String?>(null)
-    private var cache: Pair<String, ShareKey>? = null
+    /** Sharing needs a confirmed email, so nobody can pose as someone else's address. */
+    var needsConfirmation by mutableStateOf(false); private set
+    private var cache: Pair<String, ShareKey>? = null   // (uid + recovery code, key pair)
     private var published: String? = null
+    /** Received shares this device is done with. They stay out of the inbox even if deleting them has to wait for a connection. */
+    private val finished = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    companion object {
+        /** A new key pair replaces the old one on every device, so only the account's own recovery code may make one.
+         *  A device still holding a different code (sync asks for the right one) must leave the existing pair alone. */
+        fun mayCreateKey(code: String, vault: SyncManager.Meta?) = vault == null || SyncManager.verify(code, vault)
+    }
 
     /** Load or create this account's key pair (private key sealed with the recovery code) and publish the public key. */
     private fun myKey(account: AccountStore, token: String): ShareKey {
         val s = account.session ?: throw SyncException("Sign in first."); val code = account.recoveryCode ?: throw SyncException("Set up your recovery code first.")
         val fs = Firestore(token)
-        val key = cache?.takeIf { it.first == s.uid }?.second ?: run {
+        val key = cache?.takeIf { it.first == s.uid + code }?.second ?: run {
             val f = fs.get("keys/${s.uid}")
             val existing = f?.let { runCatching {
                 val salt = Base64.getDecoder().decode(Firestore.str(it, "salt")); val pub = Base64.getDecoder().decode(Firestore.str(it, "pub"))
                 ShareKey(SyncCrypto.open(Firestore.str(it, "box")!!, ShareCrypto.keyBoxKey(code, salt))!!, pub) }.getOrNull() }
+            if (existing == null && !mayCreateKey(code, SyncManager.meta(s.uid, fs))) throw SyncException("Enter the recovery code from your other device first, in Settings → Sync.")
             existing ?: ShareCrypto.generate().also { k -> val salt = SyncCrypto.randomSalt(); val b = Base64.getEncoder()
                 fs.set("keys/${s.uid}", JSONObject().put("pub", Firestore.str(b.encodeToString(k.pub))).put("salt", Firestore.str(b.encodeToString(salt)))
                     .put("box", Firestore.str(SyncCrypto.seal(k.priv, ShareCrypto.keyBoxKey(code, salt)))).put("updatedAt", Firestore.int(System.currentTimeMillis()))) }
         }
-        cache = s.uid to key
-        if (s.email.isNotBlank() && published != s.uid + s.email) {
+        cache = s.uid + code to key
+        val pub = Base64.getEncoder().encodeToString(key.pub)
+        val confirmed = IdToken.emailConfirmed(token)
+        needsConfirmation = s.email.isNotBlank() && !confirmed
+        if (s.email.isNotBlank() && confirmed && published != s.uid + s.email + pub) {
             runCatching { fs.set("directory/${ShareCrypto.emailHash(s.email)}", JSONObject().put("uid", Firestore.str(s.uid))
-                .put("pub", Firestore.str(Base64.getEncoder().encodeToString(key.pub))).put("updatedAt", Firestore.int(System.currentTimeMillis()))) }
-            published = s.uid + s.email
+                .put("pub", Firestore.str(pub)).put("updatedAt", Firestore.int(System.currentTimeMillis()))) }
+                .onSuccess { published = s.uid + s.email + pub }
         }
         return key
     }
@@ -138,11 +155,15 @@ class ShareCenter(private val offForTests: Boolean = false) {
         if (disabled) { message = "Sharing is paused for maintenance. Please try again later."; return false }
         busy = true; message = null
         return try {
-            val me = account.session ?: throw SyncException("Sign in first."); val t = account.freshToken() ?: throw SyncException("Sign in again.")
+            if (account.session?.email?.isBlank() == true) account.refreshProviders()
+            val me = account.session ?: throw SyncException("Sign in first.")
+            if (me.email.isBlank()) throw SyncException("Sharing needs an email address. Add one in Settings → Sign-in methods.")
+            val t = account.freshToken() ?: throw SyncException("Sign in again.")
             val target = email.trim().lowercase()
             withContext(Dispatchers.IO) {
                 myKey(account, t)
-                val d = Firestore(t).get("directory/${ShareCrypto.emailHash(target)}") ?: throw SyncException("No Secure Card Wallet user with that email. Ask them to open the app once after updating.")
+                if (needsConfirmation) throw SyncException("Confirm your email address first.")
+                val d = Firestore(t).get("directory/${ShareCrypto.emailHash(target)}") ?: throw SyncException("No Secure Card Wallet user with that email. Ask them to update the app, open Settings and confirm their email if asked.")
                 val uid = Firestore.str(d, "uid") ?: throw SyncException("No Secure Card Wallet user with that email.")
                 if (uid == me.uid) throw SyncException("That's your own account.")
                 val sealed = ShareCrypto.seal(SharePayload.encode(SharePayload.of(item)).toByteArray(), Base64.getDecoder().decode(Firestore.str(d, "pub")))
@@ -157,6 +178,16 @@ class ShareCenter(private val offForTests: Boolean = false) {
         } catch (e: Exception) { message = e.message ?: "Sharing failed."; false } finally { busy = false }
     }
 
+    /** After the person opened the link: get a new token and publish this account so others can find it. */
+    suspend fun recheckConfirmation(account: AccountStore) {
+        busy = true; message = null
+        try {
+            if (account.freshToken(renew = true) == null) { message = "Couldn't check. Try again."; return }
+            refresh(account)
+            message = if (needsConfirmation) "Not confirmed yet. Open the link in the email first." else "Email confirmed. You can share now."
+        } finally { busy = false }
+    }
+
     suspend fun refresh(account: AccountStore) {
         if (disabled || !account.recoveryReady) return
         val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
@@ -164,23 +195,27 @@ class ShareCenter(private val offForTests: Boolean = false) {
         withContext(Dispatchers.IO) {
             runCatching { myKey(account, t) }
             runCatching { Firestore.query(t, "shares", "to", uid).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
-                rows.filter { it.expiresAt < now }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
-                withContext(Dispatchers.Main) { inbox = rows.filter { it.expiresAt >= now }.sortedByDescending { it.createdAt } } }
+                rows.filter { it.expiresAt < now || it.id in finished }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
+                withContext(Dispatchers.Main) { inbox = rows.filter { it.expiresAt >= now && it.id !in finished }.sortedByDescending { it.createdAt } } }
             runCatching { Firestore.query(t, "shares", "from", uid).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
                 withContext(Dispatchers.Main) { sent = rows.filter { it.expiresAt >= now }.sortedByDescending { it.createdAt } } }
         }
     }
 
-    suspend fun open(s: Share, account: AccountStore): SharePayload? {
-        val t = account.freshToken() ?: return null
-        return withContext(Dispatchers.IO) { runCatching {
+    /** Throws a [SyncException] that says why when the share can't be opened. */
+    suspend fun open(s: Share, account: AccountStore): SharePayload {
+        val t = account.freshToken() ?: throw SyncException("Couldn't reach the server. Try again.")
+        return withContext(Dispatchers.IO) {
             val d = Base64.getDecoder(); val k = myKey(account, t)
-            ShareCrypto.open(d.decode(s.epk), d.decode(s.salt), s.box, k)?.let { SharePayload.decode(it.decodeToString()) } }.getOrNull() }
+            runCatching { ShareCrypto.open(d.decode(s.epk), d.decode(s.salt), s.box, k)?.let { SharePayload.decode(it.decodeToString()) } }.getOrNull()
+                ?: throw SyncException("This share couldn't be opened. Ask the sender to share it again.")
+        }
     }
 
-    /** Removes this account's key pair, directory entry and every share it sent or received. Works right after the account is deleted. */
+    /** Removes this account's key pair, directory entry and every share it sent or received. Works right after the account is deleted,
+     *  and even while the remote "sharing" switch is off. */
     suspend fun deleteAll(uid: String, email: String, t: String) {
-        if (disabled) return
+        if (offForTests) return
         withContext(Dispatchers.IO) {
             val fs = Firestore(t)
             for (field in listOf("from", "to")) runCatching { Firestore.query(t, "shares", field, uid).forEach { (id, _) -> runCatching { fs.delete("shares/$id") } } }
@@ -191,19 +226,46 @@ class ShareCenter(private val offForTests: Boolean = false) {
     }
 
     suspend fun remove(s: Share, account: AccountStore) {
-        val t = account.freshToken() ?: return
-        withContext(Dispatchers.IO) { runCatching { Firestore(t).delete("shares/${s.id}") } }
-        inbox = inbox.filterNot { it.id == s.id }; sent = sent.filterNot { it.id == s.id }
+        // A received share leaves the inbox at once, so it can't be opened again meanwhile. The rest finishes even if the caller's screen closes.
+        if (s.to == account.session?.uid) { finished += s.id; inbox = inbox.filterNot { it.id == s.id } }
+        withContext(NonCancellable) {
+            val t = account.freshToken() ?: return@withContext
+            val deleted = withContext(Dispatchers.IO) { runCatching { Firestore(t).delete("shares/${s.id}") }.isSuccess }
+            if (deleted) sent = sent.filterNot { it.id == s.id }
+        }
+    }
+
+    /** "Start fresh": the old key pair can't be opened without the lost code, so remove it and stop others from sending to it. */
+    suspend fun removeKeys(account: AccountStore) {
+        if (offForTests) return
+        val s = account.session ?: return; val t = account.freshToken() ?: return
+        withContext(Dispatchers.IO) {
+            if (s.email.isNotBlank()) runCatching { Firestore(t).delete("directory/${ShareCrypto.emailHash(s.email)}") }
+            runCatching { Firestore(t).delete("keys/${s.uid}") }
+        }
+        cache = null; published = null
     }
 }
 
 // MARK: UI
 
 @Composable
+private fun ConfirmEmailNote(shares: ShareCenter, account: AccountStore) {
+    val scope = rememberCoroutineScope()
+    Column {
+        Text("Confirm that ${account.session?.email} is yours to share items and receive them.", fontSize = 13.sp)
+        Row {
+            TextButton(enabled = !shares.busy, modifier = Modifier.testTag("sendConfirmation"), onClick = { scope.launch { shares.message = account.sendConfirmation() } }) { Text("Send link") }
+            TextButton(enabled = !shares.busy, modifier = Modifier.testTag("recheckConfirmation"), onClick = { scope.launch { shares.recheckConfirmation(account) } }) { Text("I've confirmed") }
+        }
+    }
+}
+
+@Composable
 fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore, onDone: () -> Unit) {
     var email by remember { mutableStateOf("") }; var once by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { shares.message = null }
+    LaunchedEffect(Unit) { shares.message = null; shares.refresh(account) }
     AlertDialog(onDismissRequest = onDone, icon = { Icon(Icons.Rounded.IosShare, null) }, title = { Text("Share ${item.kind.title}") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(email, { email = it }, label = { Text("Their email") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("shareEmail"),
@@ -215,9 +277,10 @@ fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore,
             Text(if (once) "They can view it once — no copying or saving. It disappears when they close it, or after 24 hours."
                  else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
             Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
+            if (shares.needsConfirmation) ConfirmEmailNote(shares, account)
             shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
         }
-    }, confirmButton = { TextButton(enabled = Validation.email(email) && !shares.busy, onClick = { scope.launch { if (shares.send(item, email, once, account)) onDone() } }) {
+    }, confirmButton = { TextButton(enabled = Validation.email(email) && !shares.busy && !shares.needsConfirmation, onClick = { scope.launch { if (shares.send(item, email, once, account)) onDone() } }) {
         Text(if (shares.busy) "Sending…" else "Send") } }, dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } })
 }
 
@@ -230,6 +293,10 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     val scope = rememberCoroutineScope(); val ink = LocalContentColor.current
     LaunchedEffect(account.session?.uid) { shares.refresh(account) }
     section("Sharing") {
+        if (shares.needsConfirmation) {
+            ConfirmEmailNote(shares, account)
+            shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
+        }
         row(Icons.Rounded.MoveToInbox, "Shared with me", ink, { if (shares.inbox.isNotEmpty()) Text("${shares.inbox.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
             modifier = Modifier.clip(CircleShape).background(Color(0xFFFF3B30)).padding(horizontal = 8.dp, vertical = 2.dp)) }) { inbox = true }
         row(Icons.Rounded.Send, "Sent", ink, { if (shares.sent.isNotEmpty()) Text("${shares.sent.size}", color = ink.copy(0.6f)) }) { sent = true }
@@ -262,11 +329,16 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
 
 @Composable
 fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, store: VaultStore, onClose: () -> Unit) {
-    var payload by remember { mutableStateOf<SharePayload?>(null) }; var failed by remember { mutableStateOf(false) }; var reveal by remember { mutableStateOf(false) }
+    var payload by remember { mutableStateOf<SharePayload?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reveal by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(s.id) { payload = shares.open(s, account); failed = payload == null }
-    fun close() { if (s.once) scope.launch { shares.remove(s, account) }; onClose() }
-    val item = payload?.toVaultItem()
+    LaunchedEffect(s.id) {
+        try { payload = shares.open(s, account) } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = (e as? SyncException)?.message ?: "Couldn't reach the server. Try again." }
+    }
+    val item = remember(payload) { payload?.toVaultItem() }
+    // Start right away: this dialog, and its scope, are gone as soon as onClose() takes effect.
+    fun remove() { scope.launch(start = CoroutineStart.UNDISPATCHED) { shares.remove(s, account) } }
+    fun close() { if (s.once && item != null) remove(); onClose() }   // a one-time share that never opened stays, to try again
     AlertDialog(onDismissRequest = { close() }, title = { Text(if (s.once) "One-time view" else "Shared with you") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
@@ -282,13 +354,13 @@ fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, st
                     }
                     if (s.once) Text("One-time view — this disappears when you close it.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f))
                 }
-                failed -> Text("This share couldn't be opened. Ask the sender to share it again.")
+                error != null -> Text(error!!)
                 else -> CircularProgressIndicator()
             }
             Text("From ${s.fromEmail}", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f))
         }
     }, confirmButton = {
-        if (item != null && !s.once) TextButton(modifier = Modifier.testTag("saveShare"), onClick = { store.upsert(item); scope.launch { shares.remove(s, account) }; onClose() }) { Text("Save to my wallet") }
+        if (item != null && !s.once) TextButton(modifier = Modifier.testTag("saveShare"), onClick = { store.upsert(item); remove(); onClose() }) { Text("Save to my wallet") }
         else TextButton(onClick = { close() }) { Text("Close") }
     }, dismissButton = { if (item != null && !s.once) TextButton(onClick = onClose) { Text("Later") } })
 }

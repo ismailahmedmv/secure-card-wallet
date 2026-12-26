@@ -4,17 +4,21 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function emailHash() { return hashing.sha256(request.auth.token.email.lower()).toHexString().lower(); }
 
+    // The email in a token only proves who someone is once they have confirmed it.
+    function confirmedEmail() { return signedIn() && request.auth.token.email != null && request.auth.token.email_verified == true; }
+
     // Owner's sharing key pair. The private key is encrypted with a key derived from the owner's recovery code.
     match /keys/{uid} {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
 
-    // Public-key directory keyed by sha256(lowercased email). Lookup by exact email only; listing is impossible.
+    // Public-key directory keyed by sha256(lowercased email). Only the confirmed owner of an email can publish under it. Lookup by exact email only; listing is impossible.
     match /directory/{hash} {
       allow get: if signedIn();
       allow list: if false;
-      allow create, update: if signedIn() && request.auth.token.email != null && hash == emailHash()
+      allow create, update: if confirmedEmail() && hash == emailHash()
         && request.resource.data.uid == request.auth.uid
+        && request.resource.data.pub is string && request.resource.data.pub.size() == 88
         && request.resource.data.keys().hasOnly(['uid', 'pub', 'updatedAt']);
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
@@ -30,10 +34,19 @@ service cloud.firestore {
     }
 
     // End-to-end encrypted shares. The server only ever sees ciphertext.
+    // The sender's email shown to the recipient must be the sender's own confirmed email.
     match /shares/{id} {
-      allow create: if signedIn() && request.resource.data.from == request.auth.uid
-        && request.resource.data.to is string
+      allow create: if confirmedEmail() && request.resource.data.from == request.auth.uid
+        && request.resource.data.fromEmail is string
+        && request.resource.data.fromEmail.lower() == request.auth.token.email.lower()
+        && request.resource.data.to is string && request.resource.data.to.size() <= 128
+        && request.resource.data.toEmail is string && request.resource.data.toEmail.size() <= 320
         && request.resource.data.mode in ['once', 'keep']
+        && request.resource.data.kind in ['bankCard', 'discountCard', 'password', 'note']
+        && request.resource.data.epk is string && request.resource.data.epk.size() == 88
+        && request.resource.data.salt is string && request.resource.data.salt.size() <= 64
+        && request.resource.data.createdAt is int && request.resource.data.expiresAt is int
+        && request.resource.data.keys().hasOnly(['from', 'fromEmail', 'to', 'toEmail', 'mode', 'kind', 'epk', 'salt', 'box', 'createdAt', 'expiresAt'])
         && request.resource.data.box is string && request.resource.data.box.size() < 40000;
       allow get, list, delete: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
       allow update: if false;

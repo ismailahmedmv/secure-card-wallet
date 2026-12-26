@@ -165,7 +165,18 @@ enum SyncPlanner {
 
 // MARK: - Sync manager
 
-@Observable final class SyncManager {
+/// Something that is `busy` while it works and never does two things at once.
+protocol Pausable: AnyObject { var busy: Bool { get set } }
+extension Pausable {
+    /// Keeps it from starting anything during `work`, so it can't put back what is being deleted.
+    @MainActor func paused<T>(_ work: @MainActor () async -> T) async -> T {
+        while busy { try? await Task.sleep(for: .milliseconds(100)) }
+        busy = true; defer { busy = false }
+        return await work()
+    }
+}
+
+@Observable final class SyncManager: Pausable {
     var busy = false
     var status: String?
     var needsCode = false        // remote vault is locked with a different recovery code
@@ -300,12 +311,17 @@ enum SyncPlanner {
         return await syncNow(store: store, account: account)
     }
 
-    /// Wipes the synced copy (used when deleting the account).
+    /// Wipes the synced copy (used by "Start fresh"), as far as that works right now.
     @MainActor func deleteRemote(account: AccountStore) async {
         guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
+        try? await deleteRemote(uid: uid, token: token)
+    }
+    /// Same, for deleting the account: throws when something couldn't be deleted.
+    func deleteRemote(uid: String, token: String) async throws {
+        guard !offForTests else { return }
         let fs = FirestoreREST(token: token)
-        for (id, _) in (try? await fs.list("vaults/\(uid)/items")) ?? [] { try? await fs.delete("vaults/\(uid)/items/\(id)") }
-        try? await fs.delete("vaults/\(uid)")
+        for (id, _) in try await fs.list("vaults/\(uid)/items") { try await fs.delete("vaults/\(uid)/items/\(id)") }
+        try await fs.delete("vaults/\(uid)")
     }
 }
 
@@ -391,6 +407,7 @@ struct SyncCodeSheet: View {
 struct RestoreFromSyncView: View {
     @Environment(AccountStore.self) private var account
     @Environment(SyncManager.self) private var sync
+    @Environment(ShareCenter.self) private var shares
     @Environment(VaultStore.self) private var store
     let meta: SyncManager.Meta
     var startFresh: () -> Void
@@ -418,7 +435,7 @@ struct RestoreFromSyncView: View {
             .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .confirmationDialog("Start with an empty wallet? Items synced from your other devices can't be recovered without the code.", isPresented: $confirmFresh, titleVisibility: .visible) {
-            Button("Start fresh", role: .destructive) { Task { await sync.deleteRemote(account: account); startFresh() } }
+            Button("Start fresh", role: .destructive) { Task { await shares.removeKeys(account: account); await sync.deleteRemote(account: account); startFresh() } }
         }
     }
 }

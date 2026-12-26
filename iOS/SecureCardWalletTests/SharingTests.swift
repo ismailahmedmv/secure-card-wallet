@@ -49,4 +49,20 @@ final class SharingTests: XCTestCase {
         let raw = try SyncCrypto.open(box, ShareCrypto.keyBoxKey(code: code.lowercased(), salt: salt))
         XCTAssertEqual(try P256.KeyAgreement.PrivateKey(rawRepresentation: raw).publicKey.x963Representation, k.publicKey.x963Representation)
     }
+    func testEmailConfirmedClaim() {
+        func token(_ json: String) -> String {
+            let p = Data(json.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            return "e30.\(p).sig"
+        }
+        XCTAssertTrue(IDToken.emailConfirmed(token(#"{"email":"a@b.co","email_verified":true}"#)))
+        XCTAssertFalse(IDToken.emailConfirmed(token(#"{"email":"a@b.co","email_verified":false}"#)))
+        XCTAssertFalse(IDToken.emailConfirmed(token(#"{"email":"a@b.co"}"#)))
+        XCTAssertFalse(IDToken.emailConfirmed("t"))
+    }
+    func testOnlyTheAccountsOwnCodeMayReplaceTheKeyPair() throws {
+        let salt = SyncCrypto.randomSalt(), code = RecoveryCode.generate()
+        let vault = SyncManager.Meta(salt: salt, check: try SyncCrypto.seal(SyncCrypto.checkPlain, SyncCrypto.key(code: code, salt: salt)))
+        XCTAssertTrue(ShareCenter.mayCreateKey(code: code, vault: nil)); XCTAssertTrue(ShareCenter.mayCreateKey(code: code, vault: vault))
+        XCTAssertFalse(ShareCenter.mayCreateKey(code: RecoveryCode.generate(), vault: vault))
+    }
 }

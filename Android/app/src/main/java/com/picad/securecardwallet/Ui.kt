@@ -76,7 +76,7 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
         CompositionLocalProvider(LocalContentColor provides palette.ink) {
             when {
                 !account.signedIn -> WelcomeScreen(account, google, backup)
-                !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync)
+                !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync, shares)
                 !lock.unlocked -> LockScreen(lock, onBiometric)
                 else -> { MainScreen(store, lock, account, backup, google, sync, shares)
                     LaunchedEffect(store.items) { if (backup.driveOn) { kotlinx.coroutines.delay(4000); backup.backupNow(store, account) } }

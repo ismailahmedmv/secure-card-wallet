@@ -96,7 +96,7 @@ enum BackupCrypto {
     static func seal(items: [VaultItem], uid: String, code: String, now: Date = Date()) throws -> Data {
         var salt = Data(count: 16)
         _ = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-        let payload = BackupPayload(items: items, createdAt: now, device: UIDevice.current.model)
+        let payload = BackupPayload(items: items, createdAt: now, device: DeviceCapabilities.deviceName)
         let plain = try JSONEncoder.backup.encode(payload)
         let box = try AES.GCM.seal(plain, using: key(code: code, salt: salt)).combined!
         let env = BackupEnvelope(uid: uid, createdAt: now, itemCount: items.count, salt: salt.base64EncodedString(), box: box.base64EncodedString())
@@ -230,7 +230,7 @@ final class LocalBackupProvider: BackupProvider {
 
 // MARK: - Manager
 
-@Observable final class BackupManager {
+@Observable final class BackupManager: Pausable {
     var iCloudOn: Bool { didSet { UserDefaults.standard.set(iCloudOn, forKey: "backup.icloud") } }
     var driveOn: Bool { didSet { UserDefaults.standard.set(driveOn, forKey: "backup.drive") } }
     var busy = false
@@ -287,6 +287,7 @@ final class LocalBackupProvider: BackupProvider {
         pending?.cancel()
         pending = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            while self?.busy == true, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             guard !Task.isCancelled, let self, account.session?.uid == s.uid, !sync.awaitsFirstSync(account) else { return }
             await self.backupNow(items: store.items, uid: s.uid, code: code, interactive: false)
         }
@@ -299,6 +300,7 @@ final class LocalBackupProvider: BackupProvider {
         return store.merge(payload.items)
     }
 
+    /// The person's own iCloud and Google Drive. If one of them refuses, that mustn't keep them from deleting the account.
     @MainActor func deleteAll(uid: String) async {
         for p in allProviders { try? await p.remove(fileName: Self.fileName(uid: uid)) }
     }

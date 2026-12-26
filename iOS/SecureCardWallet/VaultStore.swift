@@ -44,8 +44,15 @@ import Observation
         tombstones[item.id.uuidString.lowercased()] = PortableItem.ms(Date()); saveTombstones()
         save()
     }
-    /// Local wipe only (sign-out / erase): nothing is deleted from the synced copy.
+    /// Local wipe only (sign-out / account deletion): nothing is deleted from the synced copy.
     func eraseAll() { items = []; tombstones = [:]; saveTombstones(); save() }
+    /// "Erase all data" in Settings: deletes every item the way a single delete does, so the erase also
+    /// reaches the synced copy. A local-only wipe was undone by the next sync, which pulled everything back.
+    func deleteAll() {
+        let now = PortableItem.ms(Date())
+        for it in items { tombstones[it.id.uuidString.lowercased()] = now }
+        items = []; saveTombstones(); save()
+    }
 
     func applySync(upserts: [VaultItem], removing: Set<String>) {
         items.removeAll { removing.contains($0.id.uuidString.lowercased()) }

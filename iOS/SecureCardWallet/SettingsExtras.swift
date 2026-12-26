@@ -1,5 +1,6 @@
 import SwiftUI
 import LocalAuthentication
+import AuthenticationServices
 
 struct AccountSection: View {
     @Environment(AccountStore.self) private var account
@@ -7,6 +8,7 @@ struct AccountSection: View {
     @Environment(LockManager.self) private var lock
     @Environment(BackupManager.self) private var backup
     @Environment(SyncManager.self) private var sync
+    @Environment(ShareCenter.self) private var shares
     @State private var confirmSignOut = false
     @State private var signingOut = false
     @State private var confirmUnsaved = false
@@ -19,10 +21,12 @@ struct AccountSection: View {
             }
             Button { confirmSignOut = true } label: { HStack { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right"); Spacer(); if signingOut { ProgressView() } } }
                 .accessibilityIdentifier("signOut")
-            Button(role: .destructive) { confirmDelete = true } label: { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark") }
+            Button(role: .destructive) { confirmDelete = true } label: {
+                HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark"); Spacer(); if account.deleting { ProgressView() } }
+            }.accessibilityIdentifier("deleteAccount")
             if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
-        }.disabled(signingOut)
-        SignInMethodsSection()
+        }.disabled(signingOut || account.deleting)
+        SignInMethodsSection().disabled(account.deleting)
         SyncSection()
         .confirmationDialog("Sign out? Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Back up & sign out", role: .destructive) { Task { await signOut() } }
@@ -32,14 +36,32 @@ struct AccountSection: View {
             Button("Stay signed in", role: .cancel) {}
         } message: { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") }
         .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete account", role: .destructive) {
-                Task {
-                    guard let uid = account.session?.uid else { return }
-                    await backup.deleteAll(uid: uid)
-                    await sync.deleteRemote(account: account)
-                    if await account.deleteAccount() { store.eraseAll(); sync.leave(); lock.resetPIN(); lock.lock() }
-                }
-            }
+            Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
+        }
+        .sheet(isPresented: Binding(get: { account.needsReauth }, set: { if !$0 { account.needsReauth = false } })) {
+            ReauthSheet { Task { await deleteAccount() } }
+        }
+    }
+
+    @MainActor private func deleteAccount() async {
+        await Self.delete(account: account, sync: sync, shares: shares, backup: backup) { [store, lock, sync] in store.eraseAll(); sync.leave(); lock.resetPIN(); lock.lock() }
+    }
+    /// Deletes the account's data and then the account itself, and wipes this device once all of that worked.
+    /// Syncing, sharing and backups wait meanwhile, so that they can't put anything back.
+    @MainActor static func delete(account: AccountStore, sync: SyncManager, shares: ShareCenter, backup: BackupManager, wipe: @MainActor () -> Void) async {
+        guard !account.deleting else { return }
+        account.deleting = true; account.errorMessage = nil; defer { account.deleting = false }
+        let outcome = await sync.paused { await shares.paused { await backup.paused {
+            await AccountDeletion.run(prepare: { try await account.deletionAccess() }, removeData: { access in
+                try await shares.deleteAll(uid: access.uid, email: access.email, token: access.token)
+                try await sync.deleteRemote(uid: access.uid, token: access.token)
+                await backup.deleteAll(uid: access.uid)
+            }, deleteAccount: { try await account.deleteAccount($0) }, wipe: wipe)
+        } } }
+        switch outcome {
+        case .done: break
+        case .needsReauth: account.needsReauth = true
+        case .failed(let message): account.errorMessage = message
         }
     }
     @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); sync.leave(); lock.lock() }
@@ -95,6 +117,7 @@ struct BackupSection: View {
         }
         .sheet(isPresented: $showRestore) { RestoreSheet() }
         .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
+        .disabled(account.deleting)
     }
 
     static func authenticate() async -> Bool {
@@ -133,4 +156,48 @@ struct RestoreSheet: View {
             message = "Restored \(added + updated) items (\(added) new)."
         } catch { message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
     }
+}
+
+/// Asks the person to confirm their sign-in again before the account is deleted.
+struct ReauthSheet: View {
+    @Environment(AccountStore.self) private var account
+    @Environment(\.dismiss) private var dismiss
+    var onConfirmed: () -> Void
+    @State private var password = ""
+    @State private var nonce = AppleNonce.random()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("For your security, confirm it's you to delete \(account.session?.email.isEmpty == false ? account.session!.email : "this account"). Your account hasn't been deleted yet.")
+                        .font(.callout)
+                }
+                if account.providers.contains("password") || account.providers.isEmpty && account.session?.provider == "password" {
+                    Section("Password") {
+                        SecureField("Password", text: $password).textContentType(.password).accessibilityIdentifier("reauthPassword")
+                        Button("Confirm and delete account", role: .destructive) { Task { if await account.reauthenticate(password: password) { done() } } }
+                            .disabled(password.isEmpty || account.busy).accessibilityIdentifier("reauthConfirm")
+                    }
+                }
+                if account.providers.contains("google.com") || account.session?.provider == "google.com" {
+                    Section { Button { Task { if await account.reauthenticateGoogle() { done() } } } label: { TileLabel("Confirm with Google", systemImage: "g.circle.fill") } }
+                }
+                if account.providers.contains("apple.com") || account.session?.provider == "apple.com" {
+                    Section {
+                        SignInWithAppleButton(.continue) { req in
+                            nonce = AppleNonce.random(); req.requestedScopes = []; req.nonce = AppleNonce.sha256(nonce)
+                        } onCompletion: { r in Task { if await account.reauthenticate(apple: r, rawNonce: nonce) { done() } } }
+                        .frame(height: 44)
+                    }
+                }
+                if account.busy { ProgressView() }
+                if let e = account.errorMessage { Text(e).foregroundStyle(.orange).accessibilityIdentifier("reauthError") }
+            }
+            .navigationTitle("Confirm it's you").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task { account.errorMessage = nil; await account.refreshProviders() }
+        }
+    }
+    private func done() { dismiss(); onConfirmed() }
 }

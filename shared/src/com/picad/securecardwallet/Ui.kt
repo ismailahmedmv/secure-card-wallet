@@ -70,7 +70,9 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
                         confirmButton = { TextButton(onClick = { notice = false }) { Text("OK") } })
                     LaunchedEffect(store.items) { if (backup.driveOn) { kotlinx.coroutines.delay(4000); backup.backupNow(store, account) } }
                     LaunchedEffect(store.items, "sync") { kotlinx.coroutines.delay(1500); sync.syncNow(store, account) }
-                    LaunchedEffect(account.session?.uid, account.recoveryCode) { while (true) { kotlinx.coroutines.delay(30_000); sync.syncNow(store, account); shares.refresh(account) } } }
+                    // Every check reads the whole vault, and Firestore's free plan allows 50,000 reads a day for all users together.
+                    // Opening the app, any change here and "Sync now" also sync at once.
+                    LaunchedEffect(account.session?.uid, account.recoveryCode) { while (true) { shares.refresh(account); kotlinx.coroutines.delay(5 * 60_000); sync.syncNow(store, account) } } }
             }
         }
     }

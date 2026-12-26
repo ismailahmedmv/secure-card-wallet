@@ -63,6 +63,7 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
                 !account.signedIn -> WelcomeScreen(account, google, backup)
                 !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync, shares)
                 !lock.unlocked -> LockScreen(lock, onBiometric)
+                lock.changingPin -> LockScreen(lock, onBiometric, changing = true)
                 else -> { MainScreen(store, lock, account, backup, google, sync, shares)
                     var notice by remember { mutableStateOf(store.unreadable) }
                     if (notice) AlertDialog(onDismissRequest = { notice = false }, title = { Text("Saved items couldn't be opened") },
@@ -80,20 +81,29 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
 }
 
 @Composable
-fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
+fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean = false) {
     var entry by remember { mutableStateOf("") }
     var first by remember { mutableStateOf<String?>(null) }
     var msg by remember { mutableStateOf("") }
-    val setup = remember { !lock.hasPin }
-    val title = if (setup) (if (first == null) "Create a PIN" else "Confirm PIN") else "Enter PIN"
+    var setup by remember { mutableStateOf(!lock.hasPin) }   // choosing a new PIN, not entering the current one
+    val title = when {
+        !setup -> if (changing) "Enter your current PIN" else "Enter PIN"
+        first == null -> if (changing) "Choose a new PIN" else "Create a PIN"
+        else -> "Confirm PIN"
+    }
+    val hint = when {
+        setup -> "Your PIN protects your encrypted vault"
+        changing -> "Forgot it? Sign out, then sign in again to set a new one."
+        else -> " "
+    }
 
     fun submit() {
         if (setup) {
             val f = first
             if (f == null) { first = entry; msg = "Enter the same PIN again" }
-            else if (f == entry) { lock.setPin(entry); lock.unlocked = true }
+            else if (f == entry) { lock.setPin(entry); lock.unlocked = true; lock.changingPin = false }
             else { msg = "PINs didn't match. Try again."; first = null }
-        } else if (lock.verify(entry)) lock.unlocked = true
+        } else if (lock.verify(entry)) { if (changing) { setup = true; msg = "" } else lock.unlocked = true }
         else msg = if (lock.secondsLeft() > 0) PinLimiter.message(lock.secondsLeft()) else if (lock.failed >= 3) "Incorrect PIN (${lock.failed} attempts)" else "Incorrect PIN"
         entry = ""
     }
@@ -102,15 +112,17 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
         if (entry.length < 4) { entry += d; if (entry.length == 4) submit() }
     }
 
+    if (changing) LocalPlatform.current.BackHandler { lock.changingPin = false }
     LocalPlatform.current.PinKeys(onDigit = { tap(it.toString()) }, onDelete = { entry = entry.dropLast(1) })
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (changing) TextButton(onClick = { lock.changingPin = false }, modifier = Modifier.align(Alignment.Start).testTag("cancelPinChange")) { Text("Cancel") }
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(96.dp).glass(CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shield, null, Modifier.size(44.dp)) }
             Spacer(Modifier.height(24.dp))
             Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Text(msg.ifEmpty { if (setup) "Your PIN protects your encrypted vault" else " " }, color = White.copy(alpha = 0.7f), fontSize = 13.sp)
+            Text(msg.ifEmpty { hint }, color = White.copy(alpha = 0.7f), fontSize = 13.sp)
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 repeat(4) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < entry.length) White else White.copy(alpha = 0.2f))) }
@@ -121,7 +133,7 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
                 Spacer(Modifier.height(18.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                if (!setup && lock.biometricEnabled && LocalPlatform.current.hasBiometrics) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(LocalPlatform.current.pinKeySize))
+                if (!setup && !changing && lock.biometricEnabled && LocalPlatform.current.hasBiometrics) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(LocalPlatform.current.pinKeySize))
                 Key("0") { tap("0") }
                 KeyIcon(Icons.AutoMirrored.Rounded.Backspace, "Delete") { entry = entry.dropLast(1) }
             }
@@ -509,7 +521,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
             SyncSettings(sync, store, account, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             Section("Security") {
                 if (LocalPlatform.current.hasBiometrics) RowItem(Icons.Rounded.Fingerprint, "Sign in with fingerprint / face", trailing = { Switch(lock.biometricEnabled, { lock.setBiometric(it) }) })
-                RowItem(Icons.Rounded.Pin, "Change PIN") { lock.resetPin(); lock.lock() }
+                RowItem(Icons.Rounded.Pin, "Change PIN") { lock.changingPin = true }
                 RowItem(Icons.Rounded.Lock, "Lock now") { lock.lock() }
             }
             Section("Vault") {

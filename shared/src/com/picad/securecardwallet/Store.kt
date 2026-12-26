@@ -104,6 +104,8 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
 /** [uptime]: milliseconds since the device started, including sleep. */
 class LockManager(private val prefs: Prefs, uptime: () -> Long) {
     var unlocked by mutableStateOf(false)
+    /** "Change PIN" is open. The old PIN keeps working until the new one is confirmed. */
+    var changingPin by mutableStateOf(false)
     private val limiter = PinLimiter(object : LongStore {
         override fun get(key: String) = prefs.getLong(key, 0)
         // Saved before the result is shown, so closing the app right after a miss doesn't lose it.
@@ -132,5 +134,5 @@ class LockManager(private val prefs: Prefs, uptime: () -> Long) {
         return ok
     }
     fun resetPin() { prefs.edit().remove("pin.salt").remove("pin.hash").apply() }
-    fun lock() { unlocked = false }
+    fun lock() { unlocked = false; changingPin = false }
 }

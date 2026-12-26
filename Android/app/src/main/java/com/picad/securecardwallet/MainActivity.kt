@@ -86,7 +86,7 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
     private fun biometric() {
         if (BiometricManager.from(this).canAuthenticate(BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) return
         BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { lock.unlocked = true }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { lock.unlockedByBiometrics() }
         }).authenticate(
             BiometricPrompt.PromptInfo.Builder().setTitle("Unlock Secure Card Wallet").setNegativeButtonText("Use PIN").setAllowedAuthenticators(BIOMETRIC_WEAK).build()
         )

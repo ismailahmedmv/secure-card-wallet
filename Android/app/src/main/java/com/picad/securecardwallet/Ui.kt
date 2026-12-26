@@ -103,10 +103,13 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
             else if (f == entry) { lock.setPin(entry); lock.unlocked = true }
             else { msg = "PINs didn't match. Try again."; first = null }
         } else if (lock.verify(entry)) lock.unlocked = true
-        else msg = if (lock.failed >= 3) "Incorrect PIN (${lock.failed} attempts)" else "Incorrect PIN"
+        else msg = if (lock.secondsLeft() > 0) PinLimiter.message(lock.secondsLeft()) else if (lock.failed >= 3) "Incorrect PIN (${lock.failed} attempts)" else "Incorrect PIN"
         entry = ""
     }
-    fun tap(d: String) { if (entry.length < 4) { entry += d; if (entry.length == 4) submit() } }
+    fun tap(d: String) {
+        if (!setup && lock.secondsLeft() > 0) { msg = PinLimiter.message(lock.secondsLeft()); entry = ""; return }
+        if (entry.length < 4) { entry += d; if (entry.length == 4) submit() }
+    }
 
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {

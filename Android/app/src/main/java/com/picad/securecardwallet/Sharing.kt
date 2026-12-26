@@ -212,9 +212,10 @@ class ShareCenter(private val offForTests: Boolean = false) {
         }
     }
 
-    /** Removes this account's key pair, directory entry and every share it sent or received. Works right after the account is deleted. */
+    /** Removes this account's key pair, directory entry and every share it sent or received. Works right after the account is deleted,
+     *  and even while the remote "sharing" switch is off. */
     suspend fun deleteAll(uid: String, email: String, t: String) {
-        if (disabled) return
+        if (offForTests) return
         withContext(Dispatchers.IO) {
             val fs = Firestore(t)
             for (field in listOf("from", "to")) runCatching { Firestore.query(t, "shares", field, uid).forEach { (id, _) -> runCatching { fs.delete("shares/$id") } } }
@@ -236,7 +237,7 @@ class ShareCenter(private val offForTests: Boolean = false) {
 
     /** "Start fresh": the old key pair can't be opened without the lost code, so remove it and stop others from sending to it. */
     suspend fun removeKeys(account: AccountStore) {
-        if (disabled) return
+        if (offForTests) return
         val s = account.session ?: return; val t = account.freshToken() ?: return
         withContext(Dispatchers.IO) {
             if (s.email.isNotBlank()) runCatching { Firestore(t).delete("directory/${ShareCrypto.emailHash(s.email)}") }

@@ -1,6 +1,7 @@
 package com.picad.securecardwallet
 
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.compose.runtime.getValue
@@ -94,7 +95,15 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
 
 class LockManager(private val prefs: SharedPreferences) {
     var unlocked by mutableStateOf(false)
-    var failed by mutableIntStateOf(0)
+    private val limiter = PinLimiter(object : LongStore {
+        override fun get(key: String) = prefs.getLong(key, 0)
+        // Saved before the result is shown, so closing the app right after a miss doesn't lose it.
+        override fun put(values: Map<String, Long>) { prefs.edit().apply { values.forEach { (k, v) -> putLong(k, v) } }.commit() }
+    }, SystemClock::elapsedRealtime)
+    var failed by mutableIntStateOf(limiter.failed); private set
+    fun secondsLeft() = limiter.secondsLeft()
+    private fun clearFailures() { limiter.reset(); failed = 0 }
+    fun unlockedByBiometrics() { clearFailures(); unlocked = true }
     var biometricEnabled by mutableStateOf(prefs.getBoolean("bio", true))
         private set
     val hasPin get() = prefs.getString("pin.hash", null) != null
@@ -104,11 +113,13 @@ class LockManager(private val prefs: SharedPreferences) {
     fun setPin(pin: String) {
         val salt = PinHasher.newSalt()
         prefs.edit().putString("pin.salt", b64(salt)).putString("pin.hash", b64(PinHasher.hash(pin, salt))).apply()
+        clearFailures()
     }
     fun verify(pin: String): Boolean {
+        if (secondsLeft() > 0) return false
         val salt = prefs.getString("pin.salt", null) ?: return false
         val ok = b64(PinHasher.hash(pin, Base64.getDecoder().decode(salt))) == prefs.getString("pin.hash", null)
-        failed = if (ok) 0 else failed + 1
+        if (ok) clearFailures() else { limiter.miss(); failed = limiter.failed }
         return ok
     }
     fun resetPin() { prefs.edit().remove("pin.salt").remove("pin.hash").apply() }

@@ -41,6 +41,9 @@ interface Platform {
     /** Empty when the icon can't be changed. */
     val icons: List<IconChoice> get() = emptyList()
 
+    val canReportCrashes: Boolean get() = false
+    fun crashReportsOn(): Boolean = false
+    fun setCrashReports(on: Boolean) {}
     fun currentIcon(): String = ""
     fun setIcon(id: String) {}
     fun relativeTime(millis: Long): String

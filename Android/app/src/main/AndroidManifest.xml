@@ -7,6 +7,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <queries><intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent></queries>
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher_midnight"
         android:roundIcon="@mipmap/ic_launcher_midnight"
@@ -48,6 +49,8 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.scan" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/scan_paths" />
         </provider>
+        <!-- Sentry is started in code (App.kt) with privacy settings, never automatically -->
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr,barcode" />
     </application>
 </manifest>

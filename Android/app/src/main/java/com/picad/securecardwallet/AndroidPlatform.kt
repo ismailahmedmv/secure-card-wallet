@@ -34,6 +34,10 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     override val appVersion: String = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
     override val icons = AppIcons.all.map { o -> IconChoice(o.id, o.name) { painterResource(o.preview) } }
 
+    private val settings = ctx.getSharedPreferences("scw", Context.MODE_PRIVATE)
+    override val canReportCrashes = true
+    override fun crashReportsOn() = CrashReporting.userEnabled(settings)
+    override fun setCrashReports(on: Boolean) = CrashReporting.setUserEnabled(ctx.applicationContext, settings, on)
     override fun currentIcon() = AppIcons.current(ctx)
     override fun setIcon(id: String) = AppIcons.set(ctx, id)
     override fun relativeTime(millis: Long) = DateUtils.getRelativeTimeSpanString(millis).toString()

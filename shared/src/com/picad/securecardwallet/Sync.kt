@@ -132,7 +132,9 @@ object SyncPlanner {
 
 // MARK: manager
 
-class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
+class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = false) {
+    /** Off in tests, or for everyone when the remote "sync" switch is off. */
+    val disabled get() = offForTests || !RemoteSwitches.sync
     data class Meta(val salt: ByteArray, val check: String)
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf<String?>(null)
@@ -151,7 +153,7 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
 
     /** Null only when the server says this account has no synced vault. Throws when that can't be checked. */
     suspend fun remoteMeta(account: AccountStore): Meta? {
-        if (disabled) return null
+        if (offForTests) return null   // also checked while sync is switched off: "no vault" would make a new recovery code
         val uid = account.session?.uid ?: return null; val t = account.freshToken() ?: throw SyncException("Couldn't reach your account.")
         return withContext(Dispatchers.IO) { meta(uid, Firestore(t)) }
     }
@@ -203,13 +205,13 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
     }
 
     suspend fun deleteRemote(account: AccountStore) {
-        if (disabled) return
+        if (offForTests) return   // deleting must work even while sync is switched off
         val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
         runCatching { deleteRemote(uid, t) }
     }
     /** Same, for deleting the account: throws when something couldn't be deleted. */
     suspend fun deleteRemote(uid: String, t: String) {
-        if (disabled) return
+        if (offForTests) return
         withContext(Dispatchers.IO) {
             val fs = Firestore(t)
             fs.list("vaults/$uid/items").forEach { (id, _) -> fs.delete("vaults/$uid/items/$id") }

@@ -64,6 +64,7 @@ While the ID is empty, the app hides Google sign-in and Drive backup.
 - Windows Hello (the vault opens with the PIN)
 - Adding a card by camera, photo or NFC
 - Choosing the app icon
+- Crash reports
 
 ## Check on a real Windows PC before release
 

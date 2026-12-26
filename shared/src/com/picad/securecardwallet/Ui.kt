@@ -528,6 +528,13 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
                 ItemKind.entries.forEach { k -> RowItem(Icons.Rounded.Folder, k.title + "s", trailing = { Text("${store.itemsOf(k).size}") }) }
                 RowItem(Icons.Rounded.EventBusy, "Expiring / expired cards", trailing = { Text("${store.expiringCount}", color = if (store.expiringCount > 0) Color(0xFFFF9500) else White) })
             }
+            val platform = LocalPlatform.current
+            if (platform.canReportCrashes) Section("Privacy") {
+                var crashReports by remember { mutableStateOf(platform.crashReportsOn()) }
+                RowItem(Icons.Rounded.BugReport, "Send crash reports", trailing = { Switch(crashReports, { on -> crashReports = on; platform.setCrashReports(on) }) })
+                Text("Only the crash type, where in the code it happened, the app version and the device model. Never your cards, passwords, notes, email or screen.",
+                    fontSize = 13.sp, color = White.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 10.dp))
+            }
             Section("About security") {
                 Text("Everything is encrypted on this device with AES-256-GCM using a key ${LocalPlatform.current.keyStorage}. Backups are encrypted on your device with a key derived from your recovery code before they reach Google Drive, so nobody else — including us — can read them. Your PIN is salted and hashed, screenshots are blocked, and copied secrets clear from the clipboard after 60 seconds.",
                     fontSize = 13.sp, color = White.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 10.dp))

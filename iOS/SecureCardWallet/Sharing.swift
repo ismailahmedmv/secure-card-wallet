@@ -122,13 +122,15 @@ struct Share: Identifiable, Equatable {
     var message: String?
     /// Sharing needs a confirmed email, so nobody can pose as someone else's address.
     private(set) var needsConfirmation = false
-    let disabled: Bool
+    private let offForTests: Bool
+    /// Off in UI tests, or for everyone when the remote "sharing" switch is off.
+    var disabled: Bool { offForTests || !RemoteSwitches.sharing }
     private var keyCache: (uid: String, code: String, key: P256.KeyAgreement.PrivateKey)?
     private var published: String?
     /// Received shares this device is done with. They stay out of the inbox even if deleting them has to wait for a connection.
     private var finished: Set<String> = []
 
-    init(disabled: Bool = false) { self.disabled = disabled }
+    init(disabled: Bool = false) { offForTests = disabled }
 
     /// A new key pair replaces the old one on every device, so only the account's own recovery code may make one.
     /// A device still holding a different code (sync asks for the right one) must leave the existing pair alone.
@@ -167,6 +169,7 @@ struct Share: Identifiable, Equatable {
 
     @MainActor func send(_ item: VaultItem, to email: String, once: Bool, account: AccountStore) async -> Bool {
         busy = true; message = nil; defer { busy = false }
+        guard !disabled else { message = "Sharing is paused for maintenance. Please try again later."; return false }
         do {
             if account.session?.email.isEmpty == true { await account.refreshProviders() }
             guard let me = account.session else { throw ShareError.notReady }

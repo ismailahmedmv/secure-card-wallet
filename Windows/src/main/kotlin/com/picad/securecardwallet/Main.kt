@@ -59,6 +59,8 @@ fun main() {
     val config = Properties().apply { Vault::class.java.getResourceAsStream("/app.properties")?.use { load(it) } }
     val vault = try { Vault(dir, Dpapi, config, WindowsClock::uptime) { Desktop.getDesktop().browse(URI(it)) } }
         catch (e: Exception) { fail("Your vault files can't be read right now. Nothing was changed. Close other programs or restart your PC, then try again.") }
+    RemoteSwitches.init(vault.prefs)
+    Thread { RemoteSwitches.refresh() }.apply { isDaemon = true }.start()
     val platform = WindowsPlatform(config.getProperty("version", "")) { value ->
         val copied = WindowsClipboard.copySecret(value); { WindowsClipboard.clearIfUnchanged(copied) }
     }

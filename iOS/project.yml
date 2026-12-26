@@ -33,7 +33,13 @@ settings:
 packages:
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS
-    from: 8.0.0
+    # Pinned exactly so a new release can't change the build on its own.
+    # Bump on purpose once a year (see MAINTENANCE.md).
+    exactVersion: 8.0.0
+  Sentry:
+    # Crash reporting. Pinned exactly so a new release can't change the build on its own.
+    url: https://github.com/getsentry/sentry-cocoa
+    exactVersion: 9.37.0
 targets:
   SecureCardWallet:
     type: application
@@ -44,9 +50,13 @@ targets:
     dependencies:
       - package: GoogleSignIn
         product: GoogleSignIn
+      - package: Sentry
+        product: Sentry
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.picad.securecardwallet
+        # Sentry DSN for crash reports (send-only, safe to commit). Empty = reporting off.
+        SENTRY_DSN: "https://9e0c37e809104261dcf6a02e43787d50@o4512606591647744.ingest.us.sentry.io/4512606595186688"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: SecureCardWallet/Info.plist
         CODE_SIGN_ENTITLEMENTS: SecureCardWallet/SecureCardWallet.entitlements

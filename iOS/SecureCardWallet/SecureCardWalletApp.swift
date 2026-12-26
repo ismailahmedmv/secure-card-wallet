@@ -18,6 +18,7 @@ struct SecureCardWalletApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        CrashReporting.start()
         let ui = LaunchArgs.uiTest
         _store = State(initialValue: VaultStore(inMemory: ui, seed: ui && !LaunchArgs.all.contains("-empty")))
         _account = State(initialValue: ui ? AccountStore(mock: true, signedIn: !LaunchArgs.all.contains("-signedOut")) : AccountStore())
@@ -32,7 +33,7 @@ struct SecureCardWalletApp: App {
         _backup = State(initialValue: BackupManager(overrideProviders: providers))
         _sync = State(initialValue: SyncManager(disabled: ui))
         _shares = State(initialValue: ShareCenter(disabled: ui))
-        if !ui { GoogleAuth.configure() }
+        if !ui { GoogleAuth.configure(); Task { await RemoteSwitches.refresh() } }
         let l = LockManager()
         if LaunchArgs.all.contains("-resetPIN") { l.resetPIN() }
         if LaunchArgs.all.contains("-skipLock") { l.isUnlocked = true }

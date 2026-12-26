@@ -43,6 +43,15 @@ class SyncTest {
         val plan = SyncPlanner.plan(s.items.map(PortableItem::of), s.tombstones, mapOf("a" to rec(p("a", 1), 1)), dec)
         assertEquals(setOf("a"), plan.pushDeletes.keys); assertTrue(plan.applyLocal.isEmpty())
     }
+    @Test fun restoredItemsWinOverAnEarlierDeletion() {
+        val old = VaultItem(id = "a", kind = ItemKind.NOTE, updated = 1)
+        val s = VaultStore(null, null); s.merge(listOf(old)); s.delete(old); s.merge(listOf(old))
+        assertTrue(s.tombstones.isEmpty()); assertEquals(setOf("a"), s.restored)
+        val remote = mapOf("a" to rec(null, 9, true)); val local = s.items.map(PortableItem::of)
+        SyncPlanner.plan(local, s.tombstones, remote, dec, s.restored).let { assertEquals(listOf("a"), it.push.map { i -> i.id }); assertTrue(it.removeLocal.isEmpty()) }
+        s.clearRestored(setOf("a"))
+        assertEquals(listOf("a"), SyncPlanner.plan(local, s.tombstones, remote, dec, s.restored).removeLocal)
+    }
     @Test fun storeTombstones() {
         val s = VaultStore(null, null); val i = VaultItem(kind = ItemKind.NOTE, title = "n"); s.upsert(i); s.delete(i)
         assertTrue(i.id in s.tombstones); s.applySync(listOf(i.copy(title = "back")), emptySet()); assertEquals("back", s.items.single().title)

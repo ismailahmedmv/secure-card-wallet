@@ -34,6 +34,10 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
     /** id → deletion time (ms), uploaded to sync then cleared. */
     var tombstones: Map<String, Long> by mutableStateOf(prefs?.getString("sync.tombstones", null)?.let { runCatching { Json.decodeFromString(tombSer, it) }.getOrNull() } ?: emptyMap()); private set
     private fun saveTombs() { prefs?.edit()?.putString("sync.tombstones", Json.encodeToString(tombSer, tombstones))?.apply() }
+    /** Items brought back from a backup and not synced yet: they win over an earlier deletion on another device. */
+    var restored: Set<String> = prefs?.getString("sync.restored", null)?.split(',')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet(); private set
+    private fun setRestored(ids: Set<String>) { restored = ids; prefs?.edit()?.putString("sync.restored", ids.joinToString(","))?.apply() }
+    fun clearRestored(ids: Set<String>) { if (ids.isNotEmpty()) setRestored(restored - ids) }
     fun clearTombstones(ids: Set<String>) { if (ids.isEmpty()) return; tombstones = tombstones - ids; saveTombs() }
     /** Apply changes pulled from sync without touching `updated`. */
     fun applySync(upserts: List<VaultItem>, removing: Set<String>) {
@@ -55,19 +59,19 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
     }
     fun delete(item: VaultItem) { items = items.filterNot { it.id == item.id }; tombstones = tombstones + (item.id to System.currentTimeMillis()); saveTombs(); save() }
     /** Wipes this device only (sign-out, account deletion): the synced copy stays. */
-    fun eraseAll() { items = emptyList(); tombstones = emptyMap(); saveTombs(); deleteOldCopies(); save() }
+    fun eraseAll() { items = emptyList(); tombstones = emptyMap(); saveTombs(); setRestored(emptySet()); deleteOldCopies(); save() }
     /** "Erase all data": deletes every item the way a single delete does, so sync doesn't bring them back. */
     fun deleteAll() {
         val now = System.currentTimeMillis()
-        tombstones = tombstones + items.associate { it.id to now }; items = emptyList(); saveTombs(); deleteOldCopies(); save()
+        tombstones = tombstones + items.associate { it.id to now }; items = emptyList(); saveTombs(); setRestored(emptySet()); deleteOldCopies(); save()
     }
     /** Merge restored items by id; the newest `updated` wins. Returns (added, updated). */
     fun merge(incoming: List<VaultItem>): Pair<Int, Int> {
-        var added = 0; var updated = 0
+        var added = 0; var updated = 0; val back = mutableSetOf<String>()
         val map = items.associateBy { it.id }.toMutableMap()
         incoming.forEach { n -> val o = map[n.id]
-            if (o == null) { map[n.id] = n; added++ } else if (n.updated > o.updated) { map[n.id] = n; updated++ } }
-        items = map.values.toList(); save(); return added to updated
+            if (o == null) { map[n.id] = n; added++; back += n.id } else if (n.updated > o.updated) { map[n.id] = n; updated++ } }
+        items = map.values.toList(); tombstones = tombstones - back; saveTombs(); setRestored(restored + back); save(); return added to updated
     }
 
     /** The saved vault is there but couldn't be opened. The first save then keeps it as a copy instead of replacing it. */

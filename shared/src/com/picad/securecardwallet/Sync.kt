@@ -105,7 +105,7 @@ data class RemoteRecord(val updated: Long, val deleted: Boolean, val box: String
 data class SyncPlan(val applyLocal: List<PortableItem>, val removeLocal: List<String>, val push: List<PortableItem>, val pushDeletes: Map<String, Long>)
 
 object SyncPlanner {
-    fun plan(local: List<PortableItem>, tombstones: Map<String, Long>, remote: Map<String, RemoteRecord>, decrypt: (RemoteRecord) -> PortableItem?): SyncPlan {
+    fun plan(local: List<PortableItem>, tombstones: Map<String, Long>, remote: Map<String, RemoteRecord>, decrypt: (RemoteRecord) -> PortableItem?, restored: Set<String> = emptySet()): SyncPlan {
         val apply = mutableListOf<PortableItem>(); val remove = mutableListOf<String>(); val push = mutableListOf<PortableItem>(); val del = mutableMapOf<String, Long>()
         val byId = local.groupBy { it.id }.mapValues { (_, v) -> v.maxBy { it.updated } }
         for ((id, r) in remote) {
@@ -115,7 +115,7 @@ object SyncPlanner {
                 if (item != null) apply += item else if (!r.deleted || r.updated < t) del[id] = t
                 continue
             }
-            if (r.deleted) { if (l != null) { if (l.updated <= r.updated) remove += id else push += l }; continue }
+            if (r.deleted) { if (l != null) { if (l.updated <= r.updated && id !in restored) remove += id else push += l }; continue }
             if (l != null) {
                 if (r.updated > l.updated) decrypt(r)?.let { apply += it } else if (l.updated > r.updated) push += l
             } else decrypt(r)?.let { apply += it }
@@ -156,7 +156,7 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
         busy = true
         try {
             val token = account.freshToken() ?: throw SyncException("Sign in again to sync.")
-            val local = store.items.map(PortableItem::of); val tombs = store.tombstones.toMap()
+            val local = store.items.map(PortableItem::of); val tombs = store.tombstones.toMap(); val restored = store.restored
             val result = withContext(Dispatchers.IO) {
                 val fs = Firestore(token)
                 var meta = meta(uid, fs)
@@ -169,7 +169,7 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
                 if (!verify(code, meta)) return@withContext null
                 val key = SyncCrypto.key(code, meta.salt)
                 val remote = fs.list("vaults/$uid/items").associate { (id, f) -> id to RemoteRecord(Firestore.int(f, "updated"), Firestore.bool(f, "deleted"), Firestore.str(f, "box") ?: "") }
-                val plan = SyncPlanner.plan(local, tombs, remote) { r -> SyncCrypto.open(r.box, key)?.let { PortableItem.decode(it.decodeToString()) } }
+                val plan = SyncPlanner.plan(local, tombs, remote, { r -> SyncCrypto.open(r.box, key)?.let { PortableItem.decode(it.decodeToString()) } }, restored)
                 plan.push.forEach { p -> fs.set("vaults/$uid/items/${p.id}", JSONObject().put("box", Firestore.str(SyncCrypto.seal(PortableItem.encode(p).toByteArray(), key)))
                     .put("updated", Firestore.int(p.updated)).put("deleted", Firestore.bool(false))) }
                 plan.pushDeletes.forEach { (id, t) -> fs.set("vaults/$uid/items/$id", JSONObject().put("box", Firestore.str("")).put("updated", Firestore.int(t)).put("deleted", Firestore.bool(true))) }
@@ -177,7 +177,7 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
             }
             if (result == null) { needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return }
             needsCode = false
-            store.clearTombstones(result.pushDeletes.keys)
+            store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored)
             if (result.applyLocal.isNotEmpty() || result.removeLocal.isNotEmpty()) store.applySync(result.applyLocal.mapNotNull { it.toVaultItem() }, result.removeLocal.toSet())
             lastSync = System.currentTimeMillis(); prefs.edit().putLong("sync.last", lastSync).apply()
             val n = result.applyLocal.size + result.removeLocal.size

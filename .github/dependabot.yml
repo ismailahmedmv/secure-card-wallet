@@ -1,0 +1,10 @@
+# Dependabot: security fixes only. Routine version bumps happen on purpose once a
+# year (MAINTENANCE.md), so version-update PRs are switched off with a limit of 0.
+# Security-update PRs still open whenever a library we use has a known hole.
+# Dependabot doesn't use GitHub Actions minutes for this repository's tests.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /Android
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 0

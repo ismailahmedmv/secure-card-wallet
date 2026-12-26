@@ -129,7 +129,9 @@ object SyncPlanner {
 
 // MARK: manager
 
-class SyncManager(private val prefs: SharedPreferences, val disabled: Boolean = false) {
+class SyncManager(private val prefs: SharedPreferences, private val offForTests: Boolean = false) {
+    /** Off in tests, or for everyone when the remote "sync" switch is off. */
+    val disabled get() = offForTests || !RemoteSwitches.sync
     data class Meta(val salt: ByteArray, val check: String)
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf<String?>(null)

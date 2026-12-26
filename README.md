@@ -28,3 +28,10 @@ See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
 ## CI
 
 The Tests workflow (`.github/workflows/ci.yml`) runs the Android and iPhone tests on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes.
+
+## Crash reports, release checks, remote switches
+
+- Crash reporting uses Sentry, with strict privacy settings. See "Crash reporting" in `RELEASE-CHECKS.md`.
+- Before every major release, run the checks in `RELEASE-CHECKS.md` (`scripts/check.sh`, `scripts/store-health.py`).
+- `site/public/switches.json` can turn sync or sharing off for everyone without a new build.
+- What the stores are told about data: `docs/STORE-PRIVACY.md`.

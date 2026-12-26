@@ -86,7 +86,7 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
 
     override fun onStart() {
         super.onStart()
-        if (ScanVisit.expired) { ScanVisit.end(); lock.lock() }
+        if (ScanVisit.expired) { ScanVisit.end(); deleteScanPhoto(this); lock.lock() }
     }
 
     override fun onStop() {

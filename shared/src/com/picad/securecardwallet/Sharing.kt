@@ -220,8 +220,8 @@ class ShareCenter(private val offForTests: Boolean = false, private val onlyUnex
                 rows.filter { it.expiresAt < now || it.id in finished }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
                 withContext(Dispatchers.Main) { inbox = rows.filter { it.expiresAt >= now && it.id !in finished }.sortedByDescending { it.createdAt } } }
             runCatching { sentBy(uid, t).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
-                // The recipient no longer sees expired shares then, so the sender deletes them.
-                if (onlyUnexpired) rows.filter { it.expiresAt < now }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
+                // The recipient's app deletes them too, but may never be opened, and with [onlyUnexpired] it no longer sees them.
+                rows.filter { it.expiresAt < now }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
                 withContext(Dispatchers.Main) { sent = rows.filter { it.expiresAt >= now }.sortedByDescending { it.createdAt } } }
         }
     }

@@ -523,6 +523,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
         }
     }
     if (confirmErase) AlertDialog(onDismissRequest = { confirmErase = false }, title = { Text("Erase every card, password and note?") },
-        confirmButton = { TextButton(onClick = { store.eraseAll(); confirmErase = false }) { Text("Erase everything", color = Color(0xFFFF6B6B)) } },
+        text = { Text("They're also removed from your other devices and your encrypted backup. This can't be undone.") },
+        confirmButton = { TextButton(onClick = { store.deleteAll(); confirmErase = false }) { Text("Erase everything", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { confirmErase = false }) { Text("Cancel") } })
 }

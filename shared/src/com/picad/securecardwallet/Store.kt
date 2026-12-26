@@ -56,6 +56,11 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
     fun delete(item: VaultItem) { items = items.filterNot { it.id == item.id }; tombstones = tombstones + (item.id to System.currentTimeMillis()); saveTombs(); save() }
     /** Wipes this device only (sign-out, account deletion): the synced copy stays. */
     fun eraseAll() { items = emptyList(); tombstones = emptyMap(); saveTombs(); deleteOldCopies(); save() }
+    /** "Erase all data": deletes every item the way a single delete does, so sync doesn't bring them back. */
+    fun deleteAll() {
+        val now = System.currentTimeMillis()
+        tombstones = tombstones + items.associate { it.id to now }; items = emptyList(); saveTombs(); deleteOldCopies(); save()
+    }
     /** Merge restored items by id; the newest `updated` wins. Returns (added, updated). */
     fun merge(incoming: List<VaultItem>): Pair<Int, Int> {
         var added = 0; var updated = 0

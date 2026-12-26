@@ -38,6 +38,11 @@ class SyncTest {
         val meta = SyncManager.Meta(salt, SyncCrypto.seal(SyncCrypto.CHECK.toByteArray(), SyncCrypto.key(code, salt)))
         assertTrue(SyncManager.verify(code.lowercase().replace("-", ""), meta)); assertFalse(SyncManager.verify(RecoveryCode.generate(), meta))
     }
+    @Test fun eraseEverythingReachesTheOtherDevices() {
+        val s = VaultStore(null, null); s.upsert(VaultItem(id = "a", kind = ItemKind.NOTE)); s.deleteAll()
+        val plan = SyncPlanner.plan(s.items.map(PortableItem::of), s.tombstones, mapOf("a" to rec(p("a", 1), 1)), dec)
+        assertEquals(setOf("a"), plan.pushDeletes.keys); assertTrue(plan.applyLocal.isEmpty())
+    }
     @Test fun storeTombstones() {
         val s = VaultStore(null, null); val i = VaultItem(kind = ItemKind.NOTE, title = "n"); s.upsert(i); s.delete(i)
         assertTrue(i.id in s.tombstones); s.applySync(listOf(i.copy(title = "back")), emptySet()); assertEquals("back", s.items.single().title)

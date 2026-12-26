@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Dim: Color @Composable @ReadOnlyComposable get() = LocalContentColor.current.copy(alpha = 0.65f)
@@ -235,11 +236,16 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     var currentIcon by remember { mutableStateOf(platform.currentIcon()) }; var themePicker by remember { mutableStateOf(false) }
     val themeSettings = LocalThemeSettings.current
     val s = account.session
+    var leaving by remember { mutableStateOf(false) }; var unsaved by remember { mutableStateOf(false) }
+    fun signOut() { store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
+    fun backUpAndSignOut() { if (leaving) return; leaving = true; scope.launch {
+        while (sync.busy) delay(100)
+        val synced = sync.syncNow(store, account); val backedUp = backup.driveOn && backup.backupNow(store, account)
+        leaving = false
+        if (synced || backedUp || store.items.isEmpty()) signOut() else unsaved = true } }
     section("Account") {
         row(Icons.Rounded.Person, s?.email?.ifBlank { "Signed in" } ?: "Signed in", LocalContentColor.current, { Text(s?.provider ?: "", color = Dim, fontSize = 13.sp) }, null)
-        row(Icons.AutoMirrored.Rounded.Logout, "Back up & sign out", LocalContentColor.current, {}) {
-            scope.launch { sync.syncNow(store, account); if (backup.driveOn) backup.backupNow(store, account); store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
-        }
+        row(Icons.AutoMirrored.Rounded.Logout, if (leaving) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { backUpAndSignOut() }
         row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", Color(0xFFFF6B6B), {}) { if (!deleting) confirmDelete = true }
         deleteError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFFA94D), modifier = Modifier.padding(bottom = 8.dp).testTag("deleteError")) }
     }
@@ -271,6 +277,10 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         confirmButton = { TextButton(onClick = { platform.copySecret("Recovery code", account.recoveryCode ?: "", 120_000); showCode = false }) { Text("Copy") } },
         dismissButton = { TextButton(onClick = { showCode = false }) { Text("Close") } })
     restoreMsg?.let { m -> AlertDialog(onDismissRequest = { restoreMsg = null }, title = { Text("Restore") }, text = { Text(m) }, confirmButton = { TextButton(onClick = { restoreMsg = null }) { Text("OK") } }) }
+    if (unsaved) AlertDialog(onDismissRequest = { unsaved = false }, title = { Text("Your items aren't backed up") },
+        text = { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") },
+        confirmButton = { TextButton(onClick = { unsaved = false; signOut() }) { Text("Sign out anyway", color = Color(0xFFFF6B6B)) } },
+        dismissButton = { TextButton(onClick = { unsaved = false }) { Text("Stay signed in") } })
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete your account?") },
         text = { Text("This deletes your account, your Google Drive backup and everything on this device. It can't be undone.") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; deleteAccount() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },

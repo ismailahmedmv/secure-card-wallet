@@ -152,9 +152,10 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
         return withContext(Dispatchers.IO) { meta(uid, Firestore(t)) }
     }
 
-    suspend fun syncNow(store: VaultStore, account: AccountStore) {
-        if (disabled || busy || !account.recoveryReady) return
-        val uid = account.session?.uid ?: return; val code = account.recoveryCode ?: return
+    /** True when everything on this device is now also on the server. */
+    suspend fun syncNow(store: VaultStore, account: AccountStore): Boolean {
+        if (disabled || busy || !account.recoveryReady) return false
+        val uid = account.session?.uid ?: return false; val code = account.recoveryCode ?: return false
         busy = true
         try {
             val token = account.freshToken() ?: throw SyncException("Sign in again to sync.")
@@ -177,14 +178,15 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
                 plan.pushDeletes.forEach { (id, t) -> fs.set("vaults/$uid/items/$id", JSONObject().put("box", Firestore.str("")).put("updated", Firestore.int(t)).put("deleted", Firestore.bool(true))) }
                 plan
             }
-            if (result == null) { needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return }
+            if (result == null) { needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return false }
             needsCode = false
             store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored)
             if (result.applyLocal.isNotEmpty() || result.removeLocal.isNotEmpty()) store.applySync(result.applyLocal.mapNotNull { it.toVaultItem() }, result.removeLocal.toSet())
             lastSync = System.currentTimeMillis(); prefs.edit().putLong("sync.last", lastSync).apply()
             val n = result.applyLocal.size + result.removeLocal.size
             status = if (n > 0) "Synced — $n change${if (n == 1) "" else "s"} from your other devices." else null
-        } catch (e: Exception) { status = "Sync will retry: " + (e.message ?: "network error") } finally { busy = false }
+            return true
+        } catch (e: Exception) { status = "Sync will retry: " + (e.message ?: "network error"); return false } finally { busy = false }
     }
 
     suspend fun deleteRemote(account: AccountStore) {

@@ -31,9 +31,10 @@ struct SecureCardWalletApp: App {
             } else { providers = [] }
         }
         _backup = State(initialValue: BackupManager(overrideProviders: providers))
-        _sync = State(initialValue: SyncManager(disabled: ui))
+        let sync = SyncManager(disabled: ui)
+        _sync = State(initialValue: sync)
         _shares = State(initialValue: ShareCenter(disabled: ui))
-        if !ui { GoogleAuth.configure(); Task { await RemoteSwitches.refresh() } }
+        if !ui { GoogleAuth.configure(); Task { await RemoteSwitches.refresh(); sync.switchesRead() } }
         let l = LockManager()
         if LaunchArgs.all.contains("-resetPIN") { l.resetPIN() }
         if LaunchArgs.all.contains("-skipLock") { l.isUnlocked = true }
@@ -85,10 +86,11 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: store.unavailable)
         .onChange(of: phase, initial: true) { retry() }
         .onChange(of: store.items) {
-            guard account.recoveryReady, let s = account.session, let code = account.recoveryCode else { return }
-            backup.scheduleAutoBackup(items: { account.session?.uid == s.uid ? store.items : nil }, uid: s.uid, code: code)
+            backup.scheduleAutoBackup(store: store, account: account, sync: sync)
             sync.schedule(store: store, account: account)
         }
+        // Sync is no longer paused: get the items now instead of at the next 5-minute check.
+        .onChange(of: sync.paused) { if !sync.paused { sync.schedule(store: store, account: account, delay: 0) } }
         .task(id: "\(phase == .active)-\(account.recoveryReady)-\(account.session?.uid ?? "")") {
             // Pull changes from other devices when the app is opened, then every 5 minutes. Each sync reads every item,
             // and the free plan allows 50,000 reads a day for all users together.

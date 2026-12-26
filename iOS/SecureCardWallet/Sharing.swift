@@ -199,8 +199,8 @@ struct Share: Identifiable, Equatable {
         }
         if let rows = try? await fs.query("shares", "from", uid) {
             sent = rows.map { Share(id: $0.0, f: $0.1) }.filter { $0.expiresAt >= now }.sorted { $0.createdAt > $1.createdAt }
-            // The recipient no longer sees expired shares then, so the sender deletes them.
-            if Share.asksOnlyForUnexpired { for (id, f) in rows where FirestoreREST.int(f, "expiresAt") < now { try? await fs.delete("shares/\(id)") } }
+            // The recipient may not open the app again, so the sender deletes expired shares too.
+            for (id, f) in rows where FirestoreREST.int(f, "expiresAt") < now { try? await fs.delete("shares/\(id)") }
         }
     }
 

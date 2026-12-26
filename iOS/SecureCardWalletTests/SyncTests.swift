@@ -1,4 +1,5 @@
 import XCTest
+import Observation
 @testable import SecureCardWallet
 
 final class SyncTests: XCTestCase {
@@ -96,11 +97,12 @@ final class SyncTests: XCTestCase {
     }
 
     // MARK: Syncing with a server
-    private let lastSync = UserDefaults.standard.object(forKey: "sync.last")   // the tests share this with the app
+    private let original = ["sync.last", "sync.joined", "switch.sync"].map { ($0, UserDefaults.standard.object(forKey: $0)) }   // the tests share these with the app
     private let account = AccountStore(mock: true, signedIn: true), store = VaultStore(inMemory: true), sync = SyncManager()
     private func connect(_ cloud: StubCloud) { XCTAssertTrue(URLProtocol.registerClass(StubServer.self)); StubServer.answer = cloud.answer }
     override func tearDown() {
-        URLProtocol.unregisterClass(StubServer.self); StubServer.answer = nil; UserDefaults.standard.set(lastSync, forKey: "sync.last")
+        URLProtocol.unregisterClass(StubServer.self); StubServer.answer = nil
+        for (key, value) in original { UserDefaults.standard.set(value, forKey: key) }
         super.tearDown()
     }
 
@@ -197,7 +199,105 @@ final class SyncTests: XCTestCase {
         await sync.deleteRemote(account: account); XCTAssertTrue(cloud.docs.isEmpty)
     }
 
+    // MARK: While sync is paused, and before the first sync
+    private func turnSync(on: Bool) { UserDefaults.standard.set(on, forKey: "switch.sync") }
+
+    /// Another device has synced the item "Theirs", and this new device has just been given the right recovery code.
+    @MainActor private func joinAWalletFromAnotherDevice() async throws {
+        let other = VaultStore(inMemory: true), code = try XCTUnwrap(account.recoveryCode); other.upsert(VaultItem(kind: .note, title: "Theirs"))
+        let synced = await SyncManager().syncNow(store: other, account: account); XCTAssertTrue(synced)
+        account.storeRecoveryCode(RecoveryCode.generate(), confirmed: false)   // this device doesn't have the code yet
+        guard case .found(let meta) = await sync.lookUpRemote(account: account) else { return XCTFail("The synced wallet wasn't found") }
+        XCTAssertFalse(sync.join(meta, code: RecoveryCode.generate(), account: account)); XCTAssertFalse(sync.awaitsFirstSync(account)); XCTAssertFalse(account.recoveryReady)
+        XCTAssertTrue(sync.join(meta, code: code.lowercased(), account: account)); XCTAssertTrue(sync.awaitsFirstSync(account)); XCTAssertTrue(account.recoveryReady)
+        XCTAssertEqual(account.recoveryCode, code)
+    }
+
+    @MainActor func testThePausedNote() async throws {
+        let uiTests = SyncManager(disabled: true), noCode = AccountStore(mock: true, signedIn: true); noCode.storeRecoveryCode(RecoveryCode.generate(), confirmed: false)
+        turnSync(on: true)
+        XCTAssertFalse(sync.paused); XCTAssertNil(sync.pausedNote(account))
+
+        let told = expectation(description: "views look at it again")
+        withObservationTracking { _ = sync.paused } onChange: { told.fulfill() }
+        turnSync(on: false); sync.switchesRead()
+        await fulfillment(of: [told], timeout: 5)
+        XCTAssertTrue(sync.paused); XCTAssertEqual(sync.pausedNote(account), "Sync is paused for maintenance.")
+        XCTAssertNil(sync.pausedNote(noCode)); XCTAssertNil(sync.pausedNote(AccountStore(mock: true)))
+        XCTAssertFalse(uiTests.paused); XCTAssertNil(uiTests.pausedNote(account)); XCTAssertTrue(uiTests.disabled)
+
+        turnSync(on: true); connect(StubCloud()); try await joinAWalletFromAnotherDevice()
+        XCTAssertNil(sync.pausedNote(account))
+        turnSync(on: false)
+        XCTAssertEqual(sync.pausedNote(account), "Sync is paused for maintenance. Your items will appear when it's back.")
+    }
+
+    @MainActor func testAJoinedDeviceWaitsForItsFirstSync() async throws {
+        let cloud = StubCloud(), someoneElse = AccountStore(mock: true); connect(cloud)
+        try await joinAWalletFromAnotherDevice()
+        await someoneElse.email(signUp: false, email: "other@example.com", password: "")
+        let reopened = SyncManager()   // it still knows after the app was closed
+        XCTAssertTrue(reopened.awaitsFirstSync(account)); XCTAssertFalse(reopened.awaitsFirstSync(someoneElse))
+
+        cloud.offline = true
+        let offline = await reopened.syncNow(store: store, account: account); cloud.offline = false; turnSync(on: false)
+        let paused = await reopened.syncNow(store: store, account: account); turnSync(on: true)
+        XCTAssertFalse(offline); XCTAssertFalse(paused); XCTAssertTrue(reopened.awaitsFirstSync(account)); XCTAssertTrue(SyncManager().awaitsFirstSync(account))
+
+        let synced = await reopened.syncNow(store: store, account: account)
+        XCTAssertTrue(synced); XCTAssertEqual(store.items.map(\.title), ["Theirs"])
+        XCTAssertFalse(reopened.awaitsFirstSync(account)); XCTAssertFalse(SyncManager().awaitsFirstSync(account))
+    }
+
+    /// The first sync then isn't complete, but everything that can be downloaded is here.
+    @MainActor func testAnItemThatCannotBeOpenedDoesNotProlongTheWait() async throws {
+        let cloud = StubCloud(); connect(cloud); try await joinAWalletFromAnotherDevice()
+        let mine = VaultItem(kind: .note, title: "Mine"); store.upsert(mine)
+        cloud.docs["vaults/uitest/items/\(mine.id.uuidString.lowercased())"] = ["box": FirestoreREST.str("garbage"), "updated": FirestoreREST.int(.max)]
+        let complete = await sync.syncNow(store: store, account: account)
+        XCTAssertFalse(complete); XCTAssertEqual(store.items.map(\.title), ["Mine", "Theirs"]); XCTAssertFalse(sync.awaitsFirstSync(account))
+    }
+
+    @MainActor func testSigningOutEndsTheWait() async throws {
+        connect(StubCloud()); try await joinAWalletFromAnotherDevice()
+        sync.leave()
+        XCTAssertFalse(sync.awaitsFirstSync(account)); XCTAssertFalse(SyncManager().awaitsFirstSync(account)); XCTAssertFalse(sync.awaitsFirstSync(AccountStore(mock: true)))
+    }
+
+    private func titles(_ backup: Data?) throws -> [String] { try BackupCrypto.open(XCTUnwrap(backup), code: XCTUnwrap(account.recoveryCode)).items.map(\.title).sorted() }
+
+    @MainActor func testAutomaticBackupsWaitForTheFirstSync() async throws {
+        let place = StubBackup(), backup = BackupManager(overrideProviders: [place]), uploaded = expectation(description: "uploaded")
+        connect(StubCloud()); try await joinAWalletFromAnotherDevice(); turnSync(on: false)
+        func automatic() async throws -> Int {
+            backup.scheduleAutoBackup(store: store, account: account, sync: sync, delay: 0)
+            try await Task.sleep(for: .milliseconds(200)); return place.uploads.count
+        }
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let added = try await automatic(); store.eraseAll()
+        let erased = try await automatic(); store.upsert(VaultItem(kind: .note, title: "Mine"))
+        XCTAssertEqual([added, erased], [0, 0])
+        let byHand = await backup.backupNow(items: store.items, uid: "uitest", code: try XCTUnwrap(account.recoveryCode))
+        XCTAssertTrue(byHand); XCTAssertEqual(try titles(place.uploads.last), ["Mine"])
+
+        place.onUpload = { uploaded.fulfill() }
+        backup.scheduleAutoBackup(store: store, account: account, sync: sync, delay: 0.5); turnSync(on: true)
+        let synced = await sync.syncNow(store: store, account: account); XCTAssertTrue(synced)   // done before that backup is due
+        await fulfillment(of: [uploaded], timeout: 5)
+        XCTAssertEqual(place.uploads.count, 2); XCTAssertEqual(try titles(place.uploads.last), ["Mine", "Theirs"])
+    }
+
     // MARK: Signing out
+    /// The backup may hold the wallet that isn't on this device yet, so it stays as it is and the person is asked first.
+    @MainActor func testSigningOutBeforeTheFirstSyncKeepsTheBackup() async throws {
+        let place = StubBackup(); connect(StubCloud()); try await joinAWalletFromAnotherDevice(); turnSync(on: false)
+        func safe() async -> Bool { await AccountSection.syncAndBackUp(store: store, account: account, sync: sync, backup: BackupManager(overrideProviders: [place])) }
+        let empty = await safe(); store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let paused = await safe(); XCTAssertTrue(empty); XCTAssertFalse(paused); XCTAssertTrue(place.uploads.isEmpty)
+        turnSync(on: true)
+        let synced = await safe(); XCTAssertTrue(synced); XCTAssertEqual(try titles(place.uploads.last), ["Mine", "Theirs"])
+    }
+
     @MainActor func testSignOutNeedsASyncOrABackup() async {
         let cloud = StubCloud(), place = StubBackup(); connect(cloud)
         func safe(_ places: [BackupProvider]) async -> Bool {
@@ -256,16 +356,16 @@ final class StubCloud {
     var offline = false
     var refuse: (_ method: String, _ path: String) -> Bool = { _, _ in false }
     var beforeList: () -> Void = {}
-    var queries: [String] = []   // the bodies of all queries, which find nothing
+    var queries: [String] = []   // the bodies of all queries
     var items: [String] { docs.keys.filter { $0.contains("/items/") } }
 
     func answer(_ request: URLRequest, _ body: Data) -> (Int, String)? {
         if offline { return nil }
         let method = request.httpMethod ?? "GET", url = request.url!.path
-        if url.hasSuffix(":runQuery") { queries.append(String(decoding: body, as: UTF8.self)); return (200, "[]") }
+        func json(_ o: Any) -> (Int, String) { (200, String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)) }
+        if url.hasSuffix(":runQuery") { queries.append(String(decoding: body, as: UTF8.self)); return json(find(body).map { ["document": ["name": $0.key, "fields": $0.value] as [String: Any]] }) }
         let path = url.components(separatedBy: "/documents/").last ?? ""
         if refuse(method, path) { return (403, "{}") }
-        func json(_ o: Any) -> (Int, String) { (200, String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)) }
         switch method {
         case "PATCH": docs[path] = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["fields"] as? [String: Any]; return (200, "{}")
         case "DELETE": docs[path] = nil; return (200, "{}")
@@ -274,5 +374,12 @@ final class StubCloud {
             beforeList()
             return json(["documents": docs.filter { $0.key.hasPrefix(path + "/") }.map { ["name": $0.key, "fields": $0.value] as [String: Any] }])
         }
+    }
+    /// The documents for a query that asks for one field with a given text.
+    private func find(_ query: Data) -> [String: [String: Any]] {
+        guard let q = ((try? JSONSerialization.jsonObject(with: query)) as? [String: Any])?["structuredQuery"] as? [String: Any],
+              let collection = (q["from"] as? [[String: Any]])?.first?["collectionId"] as? String, let filter = (q["where"] as? [String: Any])?["fieldFilter"] as? [String: Any],
+              let field = (filter["field"] as? [String: Any])?["fieldPath"] as? String, let text = (filter["value"] as? [String: Any])?["stringValue"] as? String else { return [:] }
+        return docs.filter { $0.key.hasPrefix(collection + "/") && FirestoreREST.str($0.value, field) == text }
     }
 }

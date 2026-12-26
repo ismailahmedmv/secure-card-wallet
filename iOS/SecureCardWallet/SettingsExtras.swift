@@ -37,12 +37,12 @@ struct AccountSection: View {
                     guard let uid = account.session?.uid else { return }
                     await backup.deleteAll(uid: uid)
                     await sync.deleteRemote(account: account)
-                    if await account.deleteAccount() { store.eraseAll(); lock.resetPIN(); lock.lock() }
+                    if await account.deleteAccount() { store.eraseAll(); sync.leave(); lock.resetPIN(); lock.lock() }
                 }
             }
         }
     }
-    @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); lock.lock() }
+    @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); sync.leave(); lock.lock() }
     /// Wipes this device only when its items were just synced or backed up. Otherwise it asks again first.
     @MainActor private func signOut() async {
         guard !signingOut else { return }
@@ -50,11 +50,12 @@ struct AccountSection: View {
         if await Self.syncAndBackUp(store: store, account: account, sync: sync, backup: backup) { wipeAndSignOut() } else { confirmUnsaved = true }
     }
     /// Returns whether the items on this device are now stored in at least one of the two places, or there are none.
+    /// If this device joined a synced wallet and still couldn't sync, the backup stays as it is, because it may hold items that aren't here yet.
     @MainActor static func syncAndBackUp(store: VaultStore, account: AccountStore, sync: SyncManager, backup: BackupManager) async -> Bool {
         var saved = false, items = store.items
         repeat {   // once more if something was changed while this was working
             saved = await sync.syncWhenFree(store: store, account: account); items = store.items
-            if !items.isEmpty, let s = account.session, let code = account.recoveryCode,   // an empty wallet never replaces the backup here
+            if !items.isEmpty, !sync.awaitsFirstSync(account), let s = account.session, let code = account.recoveryCode,   // an empty wallet never replaces the backup here
                await backup.backupNow(items: items, uid: s.uid, code: code, interactive: false) { saved = true }
         } while store.items != items
         return saved || items.isEmpty

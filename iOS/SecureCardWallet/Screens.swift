@@ -20,6 +20,7 @@ struct CardsView: View {
                         Text("Bank cards").tag(ItemKind.bankCard)
                         Text("Discount cards").tag(ItemKind.discountCard)
                     }.pickerStyle(.segmented)
+                    SyncPausedNote()
                     if list.isEmpty {
                         ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
                             .padding(.top, 60)

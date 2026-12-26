@@ -170,13 +170,42 @@ enum SyncPlanner {
     var status: String?
     var needsCode = false        // remote vault is locked with a different recovery code
     var lastSync: Date? { didSet { UserDefaults.standard.set(lastSync, forKey: "sync.last") } }
+    /// The uid of the account whose synced wallet this device has joined but not downloaded yet: from when its recovery code is accepted until the first sync has finished.
+    private var joined: String? { didSet { UserDefaults.standard.set(joined, forKey: "sync.joined") } }
     private var pending: Task<Void, Never>?
     private let offForTests: Bool
     /// Off in UI tests, or for everyone when the remote "sync" switch is off. That switch only pauses syncing: `remoteMeta`, `lookUpRemote`
     /// and `deleteRemote` check just `offForTests`, because finding and deleting an account's synced vault must keep working.
     var disabled: Bool { offForTests || !RemoteSwitches.sync }
+    /// The remote "sync" switch is off. Never true in UI tests.
+    var paused: Bool { access(keyPath: \.paused); return !offForTests && !RemoteSwitches.sync }
 
-    init(disabled: Bool = false) { offForTests = disabled; lastSync = UserDefaults.standard.object(forKey: "sync.last") as? Date }
+    init(disabled: Bool = false) {
+        offForTests = disabled; lastSync = UserDefaults.standard.object(forKey: "sync.last") as? Date
+        joined = UserDefaults.standard.string(forKey: "sync.joined")
+    }
+
+    /// Call this after the remote switches were read, so that views look at `paused` again.
+    func switchesRead() { withMutation(keyPath: \.paused) {} }
+
+    /// What to tell someone who has sync set up while it is paused, or nil.
+    func pausedNote(_ account: AccountStore) -> String? {
+        guard paused, account.isSignedIn, account.recoveryReady else { return nil }
+        return awaitsFirstSync(account) ? "Sync is paused for maintenance. Your items will appear when it's back." : "Sync is paused for maintenance."
+    }
+
+    /// This device joined the account's synced wallet, but no sync has finished here yet.
+    func awaitsFirstSync(_ account: AccountStore) -> Bool { joined != nil && joined == account.session?.uid }
+
+    /// Sets up a new device with the recovery code of the account's synced wallet. Returns false if the code is a different one.
+    func join(_ meta: Meta, code: String, account: AccountStore) -> Bool {
+        guard Self.verify(code: code, meta: meta) else { return false }
+        joined = account.session?.uid   // before the code is stored, because changes are backed up automatically from then on
+        account.storeRecoveryCode(code, confirmed: true)
+        return true
+    }
+    /// The account was signed out here, or deleted. Not called for "Erase all data": the account stays, and its backup may still hold the wallet that isn't here yet.
+    func leave() { joined = nil }
 
     struct Meta { var salt: Data; var check: String }
 
@@ -255,7 +284,7 @@ enum SyncPlanner {
             if !plan.applyLocal.isEmpty || !plan.removeLocal.isEmpty {
                 store.applySync(upserts: plan.applyLocal.compactMap(\.vaultItem), removing: Set(plan.removeLocal))
             }
-            lastSync = Date()
+            lastSync = Date(); joined = nil
             let changes = plan.applyLocal.count + plan.removeLocal.count
             status = changes > 0 ? "Synced — \(changes) change\(changes == 1 ? "" : "s") from your other devices." : nil
             return SyncPlanner.isComplete(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, uploaded: plan, decrypt: decrypt)
@@ -294,7 +323,8 @@ struct SyncSection: View {
                 if sync.busy { ProgressView() } else { Text(sync.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet").foregroundStyle(.secondary) }
             } label: { TileLabel("Sync across devices", systemImage: "arrow.triangle.2.circlepath.icloud.fill") }
             Button { Task { await sync.syncNow(store: store, account: account) } } label: { TileLabel("Sync now", systemImage: "arrow.clockwise") }
-                .disabled(sync.busy).accessibilityIdentifier("syncNow")
+                .disabled(sync.busy || sync.paused).accessibilityIdentifier("syncNow")
+            if let note = sync.pausedNote(account) { Text(note).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("syncPausedNote") }
             if sync.needsCode {
                 Button { enterCode = true } label: { TileLabel("Enter recovery code", systemImage: "key.fill") }
             }
@@ -303,6 +333,19 @@ struct SyncSection: View {
             Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.")
         }
         .sheet(isPresented: $enterCode) { SyncCodeSheet() }
+    }
+}
+
+/// Shown above the cards while sync is paused.
+struct SyncPausedNote: View {
+    @Environment(SyncManager.self) private var sync
+    @Environment(AccountStore.self) private var account
+
+    var body: some View {
+        if let note = sync.pausedNote(account) {
+            Label(note, systemImage: "pause.circle.fill").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14).appGlass(in: .rect(cornerRadius: 14)).accessibilityIdentifier("syncPausedNote")
+        }
     }
 }
 
@@ -366,8 +409,7 @@ struct RestoreFromSyncView: View {
                     .padding(14).appGlass(in: .rect(cornerRadius: 14)).accessibilityIdentifier("restoreCodeField")
                 if let error { Text(error).foregroundStyle(.orange).font(.footnote) }
                 Button {
-                    guard SyncManager.verify(code: code, meta: meta) else { error = "That code doesn't match your account."; return }
-                    account.storeRecoveryCode(code, confirmed: true)
+                    guard sync.join(meta, code: code, account: account) else { error = "That code doesn't match your account."; return }
                     Task { await sync.syncNow(store: store, account: account) }
                 } label: { HStack { Spacer(); Text("Unlock").font(.headline); Spacer() }.frame(minHeight: 44) }
                 .buttonStyle(.glassProminent).disabled(!RecoveryCode.isValid(code))

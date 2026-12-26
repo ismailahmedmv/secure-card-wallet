@@ -130,7 +130,7 @@ struct RecoveryFlowView: View {
                               message: "We need to check if your wallet is already synced before setting up this device. Check your connection and try again.") {
                         phase = .checking; attempt += 1
                     }
-                    Button("Sign out") { account.signOut() }.font(.footnote)   // trying again can't help if this sign-in no longer works
+                    Button("Sign out") { account.signOut(); sync.leave() }.font(.footnote)   // trying again can't help if this sign-in no longer works
                 }
             case .create:
                 RecoveryCreateView()

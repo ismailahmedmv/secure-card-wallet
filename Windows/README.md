@@ -29,11 +29,26 @@ Needs the Windows SDK.
 - Copy the three values exactly from Partner Center > Product management > Product identity. Without them the script uses placeholders, which the Store rejects.
 - The version comes from `appVersion` in `build.gradle.kts`, with `.0` added. Raise it for every Store upload.
 - The package is written to `build/msix`. It is unsigned on purpose: the Store signs it, so there is no certificate to keep or renew.
-- To try it on your own PC, add `-TestSign`. The script makes a self-signed certificate and prints the install commands. Don't upload the `-test.msix` file.
+- To try it on your own PC, add `-TestSign`. The script makes a self-signed certificate and prints the install commands. Don't upload the `-test.msix` file to the Store.
 
 The **Windows package** workflow in GitHub Actions does the same. It only runs when started by hand, only while the repository is public, and keeps the package for 5 days. Give it the identity values when you start it, or save them as the repository variables `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER` and `MSIX_PUBLISHER_DISPLAY_NAME`. GitHub shows the start button once the workflow file is on the default branch.
 
 `store-listing.md` has the draft text for the Store page.
+
+## Signed app without the Store
+
+The Store is on hold for now. Until then the app can be signed for free, for our own PCs only:
+
+1. Start the **Windows package** workflow with "Also make a self-signed copy" ticked.
+2. Download `SecureCardWallet-msix` and copy the `-test.msix` and `test-certificate.cer` files to the PC.
+3. In PowerShell run as administrator: `Import-Certificate -FilePath test-certificate.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`
+4. Open the `-test.msix` file and choose Install.
+
+Each run makes a new certificate, so repeat step 3 for each new package. Without it, Windows refuses to install the app. Don't offer this copy as a public download: nobody should have to trust a certificate by hand.
+
+To sign for the public without the Store or a paid certificate, the [SignPath Foundation](https://signpath.org/terms) signs open source projects for free. The repository must be public, and Windows then names "SignPath Foundation" as the publisher.
+
+The Store version counts as a different app. It starts empty, and sync brings the items back after signing in with the recovery code.
 
 ## Google sign-in and Drive backup
 

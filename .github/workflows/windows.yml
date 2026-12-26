@@ -1,4 +1,4 @@
-# Builds the Microsoft Store package. Started by hand only, and skipped while the
+# Builds the Windows package, with a self-signed copy for our own PCs if asked. Started by hand only, and skipped while the
 # repository is private, so it never uses paid minutes.
 name: Windows package
 
@@ -17,6 +17,11 @@ on:
         description: "Publisher display name (empty = repo variable MSIX_PUBLISHER_DISPLAY_NAME)"
         required: false
         type: string
+      signed_copy:
+        description: "Also make a self-signed copy, to install on our own PCs without the Store"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -48,17 +53,21 @@ jobs:
       - name: Test and build the app
         run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain test createDistributable --no-daemon --stacktrace
 
-      - name: Make the unsigned package
+      # The self-signed certificate's private key can't be exported and disappears with this machine.
+      - name: Make the package
         env:
+          SIGNED_COPY: ${{ inputs.signed_copy }}
           IDENTITY_NAME: ${{ inputs.identity_name || vars.MSIX_IDENTITY_NAME || 'PLACEHOLDER.SecureCardWallet' }}
           PUBLISHER: ${{ inputs.publisher || vars.MSIX_PUBLISHER || 'CN=00000000-0000-0000-0000-000000000000' }}
           PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || vars.MSIX_PUBLISHER_DISPLAY_NAME || 'PICAD PVT LTD' }}
-        run: ./packaging/make-msix.ps1 -IdentityName $env:IDENTITY_NAME -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME
+        run: ./packaging/make-msix.ps1 -IdentityName $env:IDENTITY_NAME -Publisher $env:PUBLISHER -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME -TestSign:($env:SIGNED_COPY -eq 'true')
 
       - uses: actions/upload-artifact@v7
         with:
-          name: SecureCardWallet-msix-unsigned
-          path: Windows/build/msix/*.msix
+          name: SecureCardWallet-msix
+          path: |
+            Windows/build/msix/*.msix
+            Windows/build/msix/*.cer
           if-no-files-found: error
           retention-days: 5
           compression-level: 0

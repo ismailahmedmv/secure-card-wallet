@@ -39,12 +39,12 @@ The **Windows package** workflow in GitHub Actions does the same. It only runs w
 
 The Store is on hold for now. Until then the app can be signed for free, for our own PCs only:
 
-1. Start the **Windows package** workflow with "Also make a self-signed copy" ticked.
+1. Start the **Windows package** workflow with "Also make a self-signed copy" ticked, or the **Tests** workflow with "windows". It also installs the copy on GitHub's machine, opens it and removes it again (`packaging/check-signed-copy.ps1`).
 2. Download `SecureCardWallet-msix` and copy the `-test.msix` and `test-certificate.cer` files to the PC.
 3. In PowerShell run as administrator: `Import-Certificate -FilePath test-certificate.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`
 4. Open the `-test.msix` file and choose Install.
 
-Each run makes a new certificate, so repeat step 3 for each new package. Without it, Windows refuses to install the app. Don't offer this copy as a public download: nobody should have to trust a certificate by hand.
+The certificate's private key never leaves the machine that made the package, and is deleted with it. So each run makes a new certificate: repeat step 3 for each new package. Without it, Windows refuses to install the app. Don't offer this copy as a public download: nobody should have to trust a certificate by hand.
 
 To sign for the public without the Store or a paid certificate, the [SignPath Foundation](https://signpath.org/terms) signs open source projects for free. The repository must be public, and Windows then names "SignPath Foundation" as the publisher.
 

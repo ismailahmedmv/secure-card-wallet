@@ -9,11 +9,11 @@ on:
       platform:
         description: What to test
         type: choice
-        options: [all, android, ios]
+        options: [all, android, ios, windows]
         default: all
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref }}-${{ inputs.platform }}
   cancel-in-progress: true
 
 permissions:
@@ -21,8 +21,8 @@ permissions:
 
 jobs:
   android:
-    name: Android unit tests
-    if: ${{ !github.event.repository.private && inputs.platform != 'ios' }}
+    name: Android tests and build
+    if: ${{ !github.event.repository.private && contains(fromJSON('["all", "android"]'), inputs.platform) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -34,6 +34,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test
         run: scripts/test.sh android
+      # The release code is shrunk, which can break it in ways the tests don't see. Signing needs a key that isn't here.
+      - name: Build the debug app and shrink the release code
+        working-directory: Android
+        run: ./gradlew --no-daemon assembleDebug minifyReleaseWithR8
       - name: Save the report if a test fails
         if: failure()
         uses: actions/upload-artifact@v4
@@ -45,7 +49,7 @@ jobs:
 
   ios:
     name: iPhone ${{ matrix.suite }} tests
-    if: ${{ !github.event.repository.private && inputs.platform != 'android' }}
+    if: ${{ !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -66,3 +70,8 @@ jobs:
           path: build/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  windows:
+    name: Windows
+    if: ${{ !github.event.repository.private && contains(fromJSON('["all", "windows"]'), inputs.platform) }}
+    uses: ./.github/workflows/windows.yml

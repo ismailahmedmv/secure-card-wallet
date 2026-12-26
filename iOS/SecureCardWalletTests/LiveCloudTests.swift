@@ -75,13 +75,12 @@ final class LiveCloudTests: XCTestCase {
         let s = try XCTUnwrap(account.session, account.errorMessage ?? "sign-up failed")
         let fs = FirestoreREST(token: s.idToken)
 
-        // Data that deletion must remove: vault meta + item, sharing key, directory entry, a sent share.
+        // Data that deletion must remove: vault meta + item and sharing key. (The rules refuse a directory
+        // entry or a share from an unconfirmed email, and nobody can confirm an example.com address.)
         let key = P256.KeyAgreement.PrivateKey()
         try await fs.set("vaults/\(s.uid)", ["v": FirestoreREST.int(1)])
         try await fs.set("vaults/\(s.uid)/items/i1", ["box": FirestoreREST.str("x"), "updated": FirestoreREST.int(1), "deleted": FirestoreREST.bool(false)])
         try await fs.set("keys/\(s.uid)", ["pub": b64(key.publicKey.x963Representation), "updatedAt": FirestoreREST.int(1)])
-        try await fs.set("directory/\(ShareCrypto.emailHash(email))", ["uid": FirestoreREST.str(s.uid), "pub": b64(key.publicKey.x963Representation), "updatedAt": FirestoreREST.int(1)])
-        try await fs.create("shares", ["from": FirestoreREST.str(s.uid), "to": FirestoreREST.str(s.uid), "mode": FirestoreREST.str("once"), "box": FirestoreREST.str("x")])
 
         try await Task.sleep(for: .seconds(330))
 

@@ -228,6 +228,7 @@ enum AppleNonce {
         let fresh = try await u.refreshTokensIfNeeded()
         return fresh.accessToken.tokenString
     }
+    static var hasDrive: Bool { GIDSignIn.sharedInstance.currentUser?.grantedScopes?.contains(AppConfig.driveScope) == true }
     static var connectedEmail: String? { GIDSignIn.sharedInstance.currentUser?.profile?.email }
     static func signOut() { GIDSignIn.sharedInstance.signOut() }
 }
@@ -401,8 +402,9 @@ enum AppleNonce {
         mockCode = nil; recoveryReady = false
     }
 
-    @MainActor func signOut() {
-        GoogleAuth.signOut()
+    /// `google: false` keeps the Google connection, for a caller that still has to reach Google Drive and signs out of Google itself.
+    @MainActor func signOut(google: Bool = true) {
+        if google { GoogleAuth.signOut() }
         clearRecovery()
         set(nil)
     }
@@ -437,7 +439,7 @@ enum AppleNonce {
     }
     @MainActor func reauthenticateGoogle() async -> Bool {
         await reauthenticate { api in
-            let (id, access, _) = try await GoogleAuth.signIn(includeDrive: false)
+            let (id, access, _) = try await GoogleAuth.signIn(includeDrive: GoogleAuth.hasDrive)   // keep Drive access: its backup is deleted next
             return try await api.signInWithIdp(provider: "google.com", idToken: id, accessToken: access)
         }
     }
@@ -449,18 +451,19 @@ enum AppleNonce {
 
     /// Deletes the Firebase account. Nothing else is touched if this fails.
     /// On success returns the account's uid, email and an ID token that stays valid for about an hour,
-    /// so the caller can still remove the account's synced data and shares.
+    /// so the caller can still remove the account's synced data and shares. Google stays connected for the
+    /// Drive backup: the caller deletes that and then calls `GoogleAuth.signOut()`.
     @MainActor func deleteAccount() async -> (uid: String, email: String, token: String)? {
         guard let s = session else { return nil }
         errorMessage = nil
-        if mock { signOut(); return (s.uid, s.email, s.idToken) }
+        if mock { signOut(google: false); return (s.uid, s.email, s.idToken) }
         guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return nil }
         busy = true; defer { busy = false }
         do {
             let fresh = try await api.refresh(s)
             set(fresh)
             try await api.deleteAccount(idToken: fresh.idToken)
-            signOut()
+            signOut(google: false)
             return (fresh.uid, fresh.email, fresh.idToken)
         } catch AuthError.server(let code) where Self.reauthCodes.contains(where: code.hasPrefix) {
             needsReauth = true; return nil

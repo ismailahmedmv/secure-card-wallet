@@ -53,6 +53,7 @@ struct AccountSection: View {
         await sync.deleteRemote(uid: gone.uid, token: gone.token)
         await shares.deleteAll(uid: gone.uid, email: gone.email, token: gone.token)
         await backup.deleteAll(uid: uid)
+        GoogleAuth.signOut()   // only now: deleting the Drive backup needs the Google connection
         store.eraseAll(); lock.resetPIN(); lock.lock()
     }
     @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); lock.lock() }

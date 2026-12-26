@@ -9,7 +9,7 @@ Secure Card Wallet is built to need about one short session a year. This page sa
 - **No paid services, servers or expiring keys.** Firebase is on the free Spark plan. The site is on Firebase Hosting under the free `web.app` domain, so there's no domain to renew. The Firebase web API key doesn't expire.
 - **Stores do the signing and updating.** Play App Signing, App Store and (later) the Microsoft Store sign what users install, so there are no code-signing certificates to renew.
 - **One Apple binary covers iPhone, iPad and Mac.** Mac ships as "Designed for iPad" (the same build on Apple silicon Macs), not Mac Catalyst, so there's no separate Mac target to keep up.
-- **Tests run on GitHub's free machines.** The Tests workflow runs `scripts/test.sh` for Android and iPhone. It starts only by hand, and only while the repository is public, because standard machines are free then.
+- **Tests run on GitHub's free machines.** The Tests workflow runs `scripts/test.sh` for Android, iPhone, iPad and Mac. It starts only by hand, and only while the repository is public, because standard machines are free then.
 
 ## Yearly checklist
 

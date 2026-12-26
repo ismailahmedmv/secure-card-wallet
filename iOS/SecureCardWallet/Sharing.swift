@@ -226,6 +226,19 @@ struct Share: Identifiable, Equatable {
         return p
     }
 
+    /// Removes everything sharing keeps for an account: its key pair, its directory entry and every share
+    /// it sent or received. Takes an explicit token so it also works right after the account is deleted.
+    @MainActor func deleteAll(uid: String, email: String, token: String) async {
+        guard !offForTests else { return }
+        let fs = FirestoreREST(token: token)
+        for field in ["from", "to"] {
+            for (id, _) in (try? await fs.query("shares", field, uid)) ?? [] { try? await fs.delete("shares/\(id)") }
+        }
+        if !email.isEmpty { try? await fs.delete("directory/\(ShareCrypto.emailHash(email))") }
+        try? await fs.delete("keys/\(uid)")
+        inbox = []; sent = []; keyCache = nil; published = nil
+    }
+
     @MainActor func remove(_ s: Share, account: AccountStore) async {
         // A received share leaves the inbox at once, so it can't be opened again meanwhile.
         if s.to == account.session?.uid { finished.insert(s.id); inbox.removeAll { $0.id == s.id } }

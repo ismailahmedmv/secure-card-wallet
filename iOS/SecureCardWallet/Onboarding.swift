@@ -69,6 +69,16 @@ struct EmailAuthView: View {
 
     private var mismatch: Bool { signUp && !password2.isEmpty && password != password2 }
 
+    /// UI tests get a plain text field: on the simulator a SecureField loses typed characters
+    /// (focus moves to the password suggestions), and its contents can't be read back to check them.
+    @ViewBuilder private func passwordField(_ title: String, text: Binding<String>, content: UITextContentType, id: String) -> some View {
+        if LaunchArgs.uiTest {
+            TextField(title, text: text).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier(id)
+        } else {
+            SecureField(title, text: text).textContentType(content).accessibilityIdentifier(id)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -77,9 +87,9 @@ struct EmailAuthView: View {
                 Section {
                     TextField("Email", text: $email).textContentType(LaunchArgs.uiTest ? nil : .username).keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("field.email")
-                    SecureField("Password", text: $password).textContentType(LaunchArgs.uiTest ? nil : (signUp ? .newPassword : .password)).accessibilityIdentifier("field.password")
+                    passwordField("Password", text: $password, content: signUp ? .newPassword : .password, id: "field.password")
                     if signUp {
-                        SecureField("Confirm password", text: $password2).textContentType(LaunchArgs.uiTest ? nil : .newPassword).accessibilityIdentifier("field.password2")
+                        passwordField("Confirm password", text: $password2, content: .newPassword, id: "field.password2")
                     }
                 } footer: {
                     if mismatch { Text("Passwords don't match.").foregroundStyle(.orange) }
@@ -115,7 +125,8 @@ struct RecoveryFlowView: View {
     @Environment(BackupManager.self) private var backup
     @State private var phase: Phase = .checking
     @Environment(SyncManager.self) private var sync
-    enum Phase { case checking, create, restore(String, Date, Int), synced(SyncManager.Meta) }
+    @State private var attempt = 0
+    enum Phase { case checking, unreachable, create, restore(String, Date, Int), synced(SyncManager.Meta) }
 
     var body: some View {
         ZStack {
@@ -123,6 +134,14 @@ struct RecoveryFlowView: View {
             switch phase {
             case .checking:
                 VStack(spacing: 14) { ProgressView(); Text("Looking for your backup…").foregroundStyle(.secondary) }
+            case .unreachable:
+                VStack(spacing: 0) {
+                    RetryView(symbol: "wifi.exclamationmark", title: "Couldn't reach the server",
+                              message: "We need to check if your wallet is already synced before setting up this device. Check your connection and try again.") {
+                        phase = .checking; attempt += 1
+                    }
+                    Button("Sign out") { account.signOut() }.font(.footnote)   // trying again can't help if this sign-in no longer works
+                }
             case .create:
                 RecoveryCreateView()
             case .restore(let provider, let date, let count):
@@ -131,9 +150,13 @@ struct RecoveryFlowView: View {
                 RestoreFromSyncView(meta: meta) { phase = .create }
             }
         }
-        .task {
+        .task(id: attempt) {
             guard let uid = account.session?.uid else { return }
-            if let meta = await sync.remoteMeta(account: account) { phase = .synced(meta); return }
+            switch await sync.lookUpRemote(account: account) {
+            case .found(let meta): phase = .synced(meta); return
+            case .failed: phase = .unreachable; return   // don't offer a new code: there may be a synced wallet that uses another one
+            case .none: break
+            }
             if let (p, env) = await backup.findExisting(uid: uid) { phase = .restore(p.name, env.createdAt, env.itemCount) }
             else { phase = .create }
         }

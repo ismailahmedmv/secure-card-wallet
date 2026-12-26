@@ -21,7 +21,7 @@ These files are kept out of git and must be placed by hand:
 
 ## Build and test
 
-- Every test: `scripts/test.sh` (Android anywhere; iOS too when run on a Mac). Pass `android`, `ios`, `ios-unit` or `ios-ui` to run one part.
+- Every test: `scripts/test.sh` (Android anywhere; iOS too when run on a Mac). Pass `android`, `ios`, `ios-unit`, `ios-ui`, `ipad` or `mac` to run one part.
 - Windows: see [Windows/README.md](Windows/README.md). A change in `shared/` needs both the Android and the Windows tests.
 - Release files: `scripts/release.sh android` (signed `.aab`) or `scripts/release.sh ios` (archive and upload to TestFlight with the App Store Connect API key).
 - Live Firebase tests (`LiveCloudTests`) only run with `TEST_RUNNER_SCW_LIVE=1`.
@@ -30,7 +30,7 @@ See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
 
 ## CI
 
-The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone and Windows tests on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes. The Windows package workflow (`windows.yml`) works the same way.
+The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone, iPad and Windows tests and a Mac build on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes. The Windows package workflow (`windows.yml`) works the same way.
 
 ## Crash reports, release checks, remote switches
 
@@ -38,3 +38,10 @@ The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone and Win
 - Before every major release, run the checks in `RELEASE-CHECKS.md` (`scripts/check.sh`, `scripts/store-health.py`).
 - `site/public/switches.json` can turn sync or sharing off for everyone without a new build.
 - What the stores are told about data: `docs/STORE-PRIVACY.md`.
+
+## iPad and Mac
+
+- **iPad**: the app is universal. On regular width (iPad full screen, larger Split View panes, Mac) the tabs become a collapsible sidebar and each list shows the selected item beside it. Compact width (iPhone, narrow iPad multitasking) keeps the phone navigation.
+- **Mac**: shipped as **Designed for iPad**, the same iOS binary on Apple silicon Macs, not Mac Catalyst. It needs no separate build, provisioning profile or App Store record, and NFC and VisionKit's live scanner stay compiled in and are simply reported unavailable at runtime. Mac availability is the "iPhone and iPad Apps on Apple Silicon Macs" setting in App Store Connect, Pricing and Availability.
+- **Hardware**: `DeviceCapabilities` (`Platform.swift`) gates NFC ("Tap card", iPhone only) and live camera scanning. Where they're missing, the editor offers "Photo" and says why. Biometric labels follow the sensor (Face ID, Touch ID, Optic ID) and the toggle hides when there is none. Keychain items use the data-protection keychain on every platform. PIN pad digits accept a hardware keyboard.
+- **Tests**: `scripts/test.sh ipad` runs the unit tests and `AdaptiveLayoutTests` on the newest iPad simulator. `scripts/test.sh mac` compiles the app for the Designed for iPad destination. The Tests workflow does both.

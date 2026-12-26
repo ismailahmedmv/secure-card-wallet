@@ -3,9 +3,11 @@
 #
 #   scripts/test.sh            Android everywhere, plus iOS when run on a Mac
 #   scripts/test.sh android    Android unit tests only
-#   scripts/test.sh ios        iOS unit + UI tests (Mac only)
-#   scripts/test.sh ios-unit   iOS unit tests only
-#   scripts/test.sh ios-ui     iOS UI tests only
+#   scripts/test.sh ios        iPhone unit + UI tests (Mac only)
+#   scripts/test.sh ios-unit   iPhone unit tests only
+#   scripts/test.sh ios-ui     iPhone UI tests only
+#   scripts/test.sh ipad       iPad unit + layout tests (also ipad-unit, ipad-layout)
+#   scripts/test.sh mac        compile the app for Apple silicon Macs ("Designed for iPad")
 #
 # Needs: JDK 17 for Android; Xcode + XcodeGen (brew install xcodegen) for iOS.
 # No secrets are needed. Live Firebase tests stay off unless TEST_RUNNER_SCW_LIVE=1.
@@ -30,32 +32,34 @@ ios_project() {
 }
 
 ios_simulator() {
-  # Newest iPhone simulator on this machine, so a new Xcode needs no edit here.
+  # Newest simulator of that kind ("iPhone" or "iPad") on this machine, so a new Xcode needs no edit here.
   xcrun simctl list devices available -j | python3 -c '
 import json, sys
 d = json.load(sys.stdin)["devices"]
 ios = sorted((k for k in d if "iOS" in k), key=lambda k: [int(x) for x in k.split("iOS-")[-1].split("-")])
 for rt in reversed(ios):
     for dev in d[rt]:
-        if dev["name"].startswith("iPhone"):
+        if dev["name"].startswith(sys.argv[1]):
             print(dev["udid"]); sys.exit()
-sys.exit("No iPhone simulator found. Install one in Xcode > Settings > Components.")
-'
+sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Settings > Components.")
+' "$1"
 }
 
-ios() {
-  local only=()
-  case "${1:-}" in
-    unit) only=(-only-testing:SecureCardWalletTests) ;;
-    ui)   only=(-only-testing:SecureCardWalletUITests) ;;
+# ios_tests <iPhone|iPad> <unit|ui|layout|all>
+ios_tests() {
+  local device="$1" suite="$2" only=()
+  case "$suite" in
+    unit)   only=(-only-testing:SecureCardWalletTests) ;;
+    ui)     only=(-only-testing:SecureCardWalletUITests) ;;
+    layout) only=(-only-testing:SecureCardWalletUITests/AdaptiveLayoutTests) ;;
   esac
   [ "$(uname)" = Darwin ] || { echo "iOS tests need a Mac; skipping."; return 0; }
-  echo "==> iOS tests ${1:-all}"
+  echo "==> $device tests: $suite"
   ios_project
-  local udid; udid="$(ios_simulator)"
+  local udid; udid="$(ios_simulator "$device")"
   local results="${RESULTS_DIR:-$ROOT/build/test-results}"
   mkdir -p "$results"
-  local bundle="$results/ios-${1:-all}.xcresult"
+  local bundle="$results/$device-$suite.xcresult"
   rm -rf "$bundle"
   set -o pipefail
   xcodebuild test \
@@ -65,7 +69,7 @@ ios() {
     ${only[@]+"${only[@]}"} \
     -resultBundlePath "$bundle" \
     DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
-    | tee "$results/xcodebuild-${1:-all}.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)'
+    | tee "$results/xcodebuild-$device-$suite.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)'
   # First run after a Google Sign-In bump: save the exact package versions so they can be committed.
   local resolved=SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
   if [ ! -f Package.resolved ] && [ -f "$resolved" ]; then
@@ -74,12 +78,31 @@ ios() {
   fi
 }
 
+mac_build() {
+  # The iPhone and iPad app runs on Apple silicon Macs as is. Signing is off, so this only proves that it compiles.
+  [ "$(uname)" = Darwin ] || { echo "The Mac build needs a Mac; skipping."; return 0; }
+  echo "==> Mac (Designed for iPad) build"
+  ios_project
+  local results="${RESULTS_DIR:-$ROOT/build/test-results}"
+  mkdir -p "$results"
+  xcodebuild build \
+    -project SecureCardWallet.xcodeproj \
+    -scheme SecureCardWallet \
+    -destination 'platform=macOS,arch=arm64,variant=Designed for iPad' \
+    CODE_SIGNING_ALLOWED=NO \
+    | tee "$results/xcodebuild-mac.log" | grep -E '(error:|\*\* BUILD)'
+}
+
 case "$what" in
-  android)  android ;;
-  ios)      ios ;;
-  ios-unit) ios unit ;;
-  ios-ui)   ios ui ;;
-  all)      android; ios ;;
-  *) echo "Usage: $0 [all|android|ios|ios-unit|ios-ui]" >&2; exit 2 ;;
+  android)     android ;;
+  ios)         ios_tests iPhone all ;;
+  ios-unit)    ios_tests iPhone unit ;;
+  ios-ui)      ios_tests iPhone ui ;;
+  ipad)        ios_tests iPad unit; ios_tests iPad layout ;;
+  ipad-unit)   ios_tests iPad unit ;;
+  ipad-layout) ios_tests iPad layout ;;
+  mac)         mac_build ;;
+  all)         android; ios_tests iPhone all; ios_tests iPad unit; ios_tests iPad layout; mac_build ;;
+  *) echo "Usage: $0 [all|android|ios|ios-unit|ios-ui|ipad|ipad-unit|ipad-layout|mac]" >&2; exit 2 ;;
 esac
 echo "==> All requested tests passed"

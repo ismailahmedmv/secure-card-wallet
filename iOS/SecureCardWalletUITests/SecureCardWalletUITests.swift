@@ -19,6 +19,20 @@ final class SecureCardWalletUITests: XCTestCase {
             }
         }
     }
+    /// Fills a text field and reads it back, clearing and retyping if the simulator dropped a keystroke.
+    private func fillChecked(_ e: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        func current() -> String { let v = (e.value as? String) ?? ""; return v == e.placeholderValue ? "" : v }
+        for _ in 0..<3 {
+            let old = current()
+            if old == text { return }
+            if !old.isEmpty {
+                if (e.value(forKey: "hasKeyboardFocus") as? Bool) != true { e.tap(); usleep(500_000) }
+                e.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+            }
+            fill(e, text)
+        }
+        XCTAssertEqual(current(), text, "field never held the typed text", file: file, line: line)
+    }
     private func enter(_ pin: String, _ app: XCUIApplication) { for d in pin { app.buttons["key.\(d)"].tap() } }
 
     func testCreatePINThenAddBankCard() {
@@ -100,10 +114,14 @@ final class SecureCardWalletUITests: XCTestCase {
         XCTAssertTrue(app.buttons["googleButton"].exists)
         app.buttons["emailButton"].tap()
         let email = app.textFields["field.email"]; XCTAssertTrue(email.waitForExistence(timeout: 4))
-        fill(email, "new.user@example.com")
-        let pw = app.secureTextFields["field.password"]; fill(pw, "goodpass123")
-        let pw2 = app.secureTextFields["field.password2"]; fill(pw2, "goodpass123")
-        app.buttons["emailSubmit"].tap()
+        fillChecked(email, "new.user@example.com")
+        // In UI-test mode the password fields are plain text fields so their contents can be checked.
+        fillChecked(app.textFields["field.password"], "goodpass123")
+        fillChecked(app.textFields["field.password2"], "goodpass123")
+        let submit = app.buttons["emailSubmit"]
+        XCTAssertFalse(app.staticTexts["Passwords don't match."].exists)
+        XCTAssertTrue(submit.isEnabled, "both passwords must be filled and match")
+        submit.tap()
         let codeEl = app.descendants(matching: .any)["recoveryCode"].firstMatch
         XCTAssertTrue(codeEl.waitForExistence(timeout: 10))
         let v = (codeEl.value as? String) ?? ""; let code = v.count == 29 ? v : codeEl.label
@@ -137,7 +155,9 @@ final class SecureCardWalletUITests: XCTestCase {
         reveal(restore, in: app); sleep(1); restore.tap()
         if !app.buttons["restore.Test storage"].waitForExistence(timeout: 3) { reveal(restore, in: app); sleep(1); restore.tap() }
         let src = app.buttons["restore.Test storage"]; XCTAssertTrue(src.waitForExistence(timeout: 6)); src.tap()
-        XCTAssertTrue(app.staticTexts["Restored 0 items (0 new)."].waitForExistence(timeout: 8))
+        let result = app.staticTexts["restoreMessage"]
+        XCTAssertTrue(result.waitForExistence(timeout: 8), "no restore message shown")
+        XCTAssertEqual(result.label, "Restored 0 items (0 new).", "restoring the backup just made must change nothing")
         app.buttons["restoreDone"].tap()
     }
 }

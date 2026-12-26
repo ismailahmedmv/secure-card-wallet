@@ -7,7 +7,10 @@ import Observation
 enum Keychain {
     static let service = "com.picad.securecardwallet"
     private static func base(_ key: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]
+        // kSecUseDataProtectionKeychain makes a Mac (Designed for iPad) use the same iOS-style keychain,
+        // with the same per-device accessibility rules, instead of the legacy file-based macOS keychain.
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key,
+         kSecUseDataProtectionKeychain as String: true]
     }
     /// Replaces the value. Returns whether it was stored.
     @discardableResult static func set(_ data: Data, for key: String) -> Bool {
@@ -109,10 +112,8 @@ enum PINHasher {
     func lock() { isUnlocked = false }
 
     var biometryAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) }
-    var biometrySymbol: String {
-        let c = LAContext(); _ = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return c.biometryType == .touchID ? "touchid" : "faceid"
-    }
+    var biometry: Biometry { Biometry.current }
+    var biometrySymbol: String { biometry.symbol }
     func unlockWithBiometrics() async {
         let c = LAContext()
         if (try? await c.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your vault")) == true {

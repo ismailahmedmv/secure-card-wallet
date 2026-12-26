@@ -229,7 +229,7 @@ struct Share: Identifiable, Equatable {
     /// Removes everything sharing keeps for an account: its key pair, its directory entry and every share
     /// it sent or received. Takes an explicit token so it also works right after the account is deleted.
     @MainActor func deleteAll(uid: String, email: String, token: String) async {
-        guard !disabled else { return }
+        guard !offForTests else { return }
         let fs = FirestoreREST(token: token)
         for field in ["from", "to"] {
             for (id, _) in (try? await fs.query("shares", field, uid)) ?? [] { try? await fs.delete("shares/\(id)") }

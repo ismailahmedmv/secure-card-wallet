@@ -44,25 +44,30 @@ jobs:
           retention-days: 7
 
   ios:
-    name: iPhone ${{ matrix.suite }} tests
+    name: ${{ matrix.name }}
     if: ${{ !github.event.repository.private && inputs.platform != 'android' }}
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, ui]
+        include:
+          - { name: iPhone unit tests, suite: ios-unit }
+          - { name: iPhone UI tests, suite: ios-ui }
+          - { name: iPad unit tests, suite: ipad-unit }
+          - { name: iPad layout tests, suite: ipad-layout }
+          - { name: Mac (Designed for iPad) build, suite: mac }
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Test
-        run: scripts/test.sh ios-${{ matrix.suite }}
+        run: scripts/test.sh ${{ matrix.suite }}
       - name: Save the results if a test fails
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: iphone-${{ matrix.suite }}-results
+          name: ${{ matrix.suite }}-results
           path: build/test-results/
           if-no-files-found: ignore
           retention-days: 7

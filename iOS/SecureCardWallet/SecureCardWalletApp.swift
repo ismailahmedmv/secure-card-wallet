@@ -142,11 +142,12 @@ struct MainTabs: View {
             Tab("Notes", systemImage: "note.text", value: 2) { ItemListView(kind: .note) }
             Tab("Settings", systemImage: "gearshape.fill", value: 3) { SettingsView() }
         }
-
+        // iPhone keeps the bottom tab bar. iPad and Mac get a sidebar the user can collapse into a top tab bar.
+        .tabViewStyle(.sidebarAdaptable)
         .task { if !bioAsked && !LaunchArgs.uiTest && lock.biometryAvailable { askBio = true } }
-        .alert("Sign in with Face ID?", isPresented: $askBio) {
+        .alert("Sign in with \(lock.biometry.name)?", isPresented: $askBio) {
             Button("Enable") { bio = true; bioAsked = true }
             Button("Not now", role: .cancel) { bio = false; bioAsked = true }
-        } message: { Text("Unlock Secure Card Wallet with a glance instead of typing your PIN. You can change this in Settings.") }
+        } message: { Text(lock.biometry == .touchID ? "Unlock Secure Card Wallet with your fingerprint instead of typing your PIN. You can change this in Settings." : "Unlock Secure Card Wallet with a glance instead of typing your PIN. You can change this in Settings.") }
     }
 }

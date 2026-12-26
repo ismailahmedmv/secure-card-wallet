@@ -76,7 +76,7 @@ final class SecureCardWalletTests: XCTestCase {
     func testChangingThePINAsksForTheCurrentOneFirst() {
         let l = LockManager(); l.setPIN("2468"); defer { l.resetPIN() }
         var c = PINChange()
-        func enter(_ pin: String) -> Bool { c.enter(pin, verify: { l.verify($0) }, save: { l.setPIN($0) }) }
+        func enter(_ pin: String) -> Bool { c.enter(pin, verify: { l.verify($0) }, wait: { l.secondsLeft() }, save: { l.setPIN($0) }) }
         XCTAssertFalse(enter("1111")); XCTAssertEqual(c.step, .current); XCTAssertEqual(c.message, "Incorrect PIN")
         XCTAssertEqual(l.failedAttempts, 1)   // counts like a wrong PIN on the lock screen
         XCTAssertFalse(enter("2468")); XCTAssertEqual(c.step, .new); XCTAssertEqual(c.message, ""); XCTAssertEqual(l.failedAttempts, 0)
@@ -85,6 +85,11 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertTrue(l.verify("2468"))       // the old PIN works until the new one is saved
         XCTAssertFalse(enter("1357")); XCTAssertTrue(enter("1357"))
         XCTAssertFalse(l.verify("2468")); XCTAssertTrue(l.verify("1357"))
+
+        c = PINChange()
+        for _ in 1...5 { XCTAssertFalse(enter("1111")) }
+        XCTAssertTrue(c.message.hasPrefix("Too many attempts. Try again in"), c.message)
+        XCTAssertFalse(enter("1357")); XCTAssertEqual(c.step, .current); XCTAssertTrue(c.message.hasPrefix("Too many attempts"), c.message)   // not even the right PIN while waiting
     }
     func testPINFieldKeepsFourDigits() {
         XCTAssertEqual(PINChange.digits(""), ""); XCTAssertEqual(PINChange.digits("12"), "12"); XCTAssertEqual(PINChange.digits("1 2a3-45"), "1234")

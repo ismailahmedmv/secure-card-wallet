@@ -165,7 +165,18 @@ enum SyncPlanner {
 
 // MARK: - Sync manager
 
-@Observable final class SyncManager {
+/// Something that is `busy` while it works and never does two things at once.
+protocol Pausable: AnyObject { var busy: Bool { get set } }
+extension Pausable {
+    /// Keeps it from starting anything during `work`, so it can't put back what is being deleted.
+    @MainActor func paused<T>(_ work: @MainActor () async -> T) async -> T {
+        while busy { try? await Task.sleep(for: .milliseconds(100)) }
+        busy = true; defer { busy = false }
+        return await work()
+    }
+}
+
+@Observable final class SyncManager: Pausable {
     var busy = false
     var status: String?
     var needsCode = false        // remote vault is locked with a different recovery code
@@ -271,17 +282,17 @@ enum SyncPlanner {
         return await syncNow(store: store, account: account)
     }
 
-    /// Wipes the synced copy (used when deleting the account).
+    /// Wipes the synced copy (used by "Start fresh"), as far as that works right now.
     @MainActor func deleteRemote(account: AccountStore) async {
         guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
-        await deleteRemote(uid: uid, token: token)
+        try? await deleteRemote(uid: uid, token: token)
     }
-    /// Same, with an explicit token: used after the account itself is deleted, when there is no session left.
-    func deleteRemote(uid: String, token: String) async {
+    /// Same, for deleting the account: throws when something couldn't be deleted.
+    func deleteRemote(uid: String, token: String) async throws {
         guard !offForTests else { return }
         let fs = FirestoreREST(token: token)
-        for (id, _) in (try? await fs.list("vaults/\(uid)/items")) ?? [] { try? await fs.delete("vaults/\(uid)/items/\(id)") }
-        try? await fs.delete("vaults/\(uid)")
+        for (id, _) in try await fs.list("vaults/\(uid)/items") { try await fs.delete("vaults/\(uid)/items/\(id)") }
+        try await fs.delete("vaults/\(uid)")
     }
 }
 

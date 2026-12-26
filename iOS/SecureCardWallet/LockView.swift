@@ -103,10 +103,12 @@ struct PINChange {
     }
 
     /// Takes the PIN that was typed for this step. Returns true once the new PIN has been saved.
-    mutating func enter(_ pin: String, verify: (String) -> Bool, save: (String) -> Void) -> Bool {
+    /// `wait` is how many seconds are left after too many wrong tries.
+    mutating func enter(_ pin: String, verify: (String) -> Bool, wait: () -> Int, save: (String) -> Void) -> Bool {
         message = ""
         switch step {
-        case .current: if verify(pin) { step = .new } else { message = "Incorrect PIN" }
+        case .current:
+            if verify(pin) { step = .new } else { let left = wait(); message = left > 0 ? LockView.waitMessage(left) : "Incorrect PIN" }
         case .new: first = pin; step = .confirm
         case .confirm:
             if pin == first { save(pin); return true }
@@ -145,7 +147,7 @@ struct ChangePINSheet: View {
                 let pin = PINChange.digits(entry)
                 guard pin.count == 4 else { entry = pin; return }
                 entry = ""
-                if change.enter(pin, verify: { lock.verify($0) }, save: { lock.setPIN($0) }) { dismiss() }
+                if change.enter(pin, verify: { lock.verify($0) }, wait: { lock.secondsLeft() }, save: { lock.setPIN($0) }) { dismiss() }
             }
         }
     }

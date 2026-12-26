@@ -57,7 +57,7 @@ enum ShareCrypto {
 }
 
 enum ShareError: LocalizedError {
-    case noUser, selfShare, notReady, unreadable, unconfirmed, otherCode, noEmail
+    case noUser, selfShare, notReady, unreadable, unconfirmed, otherCode, noEmail, notDeleted
     var errorDescription: String? {
         switch self {
         case .noUser: "No Secure Card Wallet user with that email. Ask them to update the app, open Settings and confirm their email if asked."
@@ -67,6 +67,7 @@ enum ShareError: LocalizedError {
         case .otherCode: "Enter the recovery code from your other device first, in Settings → Sync."
         case .noEmail: "Sharing needs an email address. Add one in Settings → Sign-in methods."
         case .unreadable: "This share couldn't be opened. Ask the sender to share it again."
+        case .notDeleted: "Some shares couldn't be deleted. Try again."
         }
     }
 }
@@ -102,6 +103,10 @@ extension FirestoreREST {
             return (String(name.split(separator: "/").last ?? ""), d["fields"] as? [String: Any] ?? [:])
         }
     }
+    /// Shares sent to this account.
+    func receivedShares(_ uid: String) async throws -> [(String, [String: Any])] {
+        try await query("shares", "to", uid, above: Share.asksOnlyForUnexpired ? Share.unexpired(at: PortableItem.ms(Date())) : nil)
+    }
 }
 
 struct Share: Identifiable, Equatable {
@@ -127,6 +132,17 @@ struct Share: Identifiable, Equatable {
     }
 }
 
+/// Lets one piece of work in at a time. The rest wait for their turn.
+final class OneAtATime {
+    private var running = false, waiting: [CheckedContinuation<Void, Never>] = []
+    @MainActor func run<T>(_ work: @MainActor () async throws -> T) async rethrows -> T {
+        if running { await withCheckedContinuation { waiting.append($0) } }
+        running = true
+        defer { if waiting.isEmpty { running = false } else { waiting.removeFirst().resume() } }
+        return try await work()
+    }
+}
+
 @Observable final class ShareCenter {
     var inbox: [Share] = []
     var sent: [Share] = []
@@ -148,7 +164,11 @@ struct Share: Identifiable, Equatable {
     /// A device still holding a different code (sync asks for the right one) must leave the existing pair alone.
     static func mayCreateKey(code: String, vault: SyncManager.Meta?) -> Bool { vault.map { SyncManager.verify(code: code, meta: $0) } ?? true }
 
-    /// Loads (or creates) this account's sharing key pair and publishes the public key in the directory.
+    /// Held while a key pair or share is being written, and during account deletion, so nothing is published again after it was deleted.
+    private let writing = OneAtATime()
+    @MainActor func paused<T>(_ work: @MainActor () async -> T) async -> T { await writing.run(work) }
+
+    /// Loads (or creates) this account's sharing key pair and publishes the public key in the directory. Call it inside `writing`.
     @MainActor private func myKey(_ account: AccountStore, _ fs: FirestoreREST) async throws -> P256.KeyAgreement.PrivateKey {
         guard let uid = account.session?.uid, let code = account.recoveryCode, account.recoveryReady else { throw ShareError.notReady }
         let key: P256.KeyAgreement.PrivateKey
@@ -187,19 +207,21 @@ struct Share: Identifiable, Equatable {
             guard let me = account.session else { throw ShareError.notReady }
             guard !me.email.isEmpty else { throw ShareError.noEmail }
             let fs = FirestoreREST(token: try await account.freshToken())
-            _ = try await myKey(account, fs)
-            guard !needsConfirmation else { throw ShareError.unconfirmed }
             let target = email.trimmingCharacters(in: .whitespaces).lowercased()
-            guard let d = try await fs.get("directory/\(ShareCrypto.emailHash(target))"), let uid = FirestoreREST.str(d, "uid"),
-                  let pub = FirestoreREST.str(d, "pub").flatMap({ Data(base64Encoded: $0) }) else { throw ShareError.noUser }
-            guard uid != me.uid else { throw ShareError.selfShare }
-            let sealed = try ShareCrypto.seal(try JSONEncoder().encode(SharePayload(item)), to: pub)
-            let now = PortableItem.ms(Date())
-            try await fs.create("shares", ["from": FirestoreREST.str(me.uid), "fromEmail": FirestoreREST.str(me.email), "to": FirestoreREST.str(uid),
-                "toEmail": FirestoreREST.str(target), "mode": FirestoreREST.str(once ? "once" : "keep"), "kind": FirestoreREST.str(item.kind.rawValue),
-                "epk": FirestoreREST.str(sealed.epk.base64EncodedString()), "salt": FirestoreREST.str(sealed.salt.base64EncodedString()),
-                "box": FirestoreREST.str(sealed.box), "createdAt": FirestoreREST.int(now),
-                "expiresAt": FirestoreREST.int(now + (once ? 24 : 24 * 30) * 3_600_000)])
+            try await writing.run {
+                _ = try await myKey(account, fs)
+                guard !needsConfirmation else { throw ShareError.unconfirmed }
+                guard let d = try await fs.get("directory/\(ShareCrypto.emailHash(target))"), let uid = FirestoreREST.str(d, "uid"),
+                      let pub = FirestoreREST.str(d, "pub").flatMap({ Data(base64Encoded: $0) }) else { throw ShareError.noUser }
+                guard uid != me.uid else { throw ShareError.selfShare }
+                let sealed = try ShareCrypto.seal(try JSONEncoder().encode(SharePayload(item)), to: pub)
+                let now = PortableItem.ms(Date())
+                try await fs.create("shares", ["from": FirestoreREST.str(me.uid), "fromEmail": FirestoreREST.str(me.email), "to": FirestoreREST.str(uid),
+                    "toEmail": FirestoreREST.str(target), "mode": FirestoreREST.str(once ? "once" : "keep"), "kind": FirestoreREST.str(item.kind.rawValue),
+                    "epk": FirestoreREST.str(sealed.epk.base64EncodedString()), "salt": FirestoreREST.str(sealed.salt.base64EncodedString()),
+                    "box": FirestoreREST.str(sealed.box), "createdAt": FirestoreREST.int(now),
+                    "expiresAt": FirestoreREST.int(now + (once ? 24 : 24 * 30) * 3_600_000)])
+            }
             message = once ? "Sent a one-time view to \(target)." : "Shared a copy with \(target)."
             await refresh(account: account)
             return true
@@ -217,9 +239,9 @@ struct Share: Identifiable, Equatable {
     @MainActor func refresh(account: AccountStore) async {
         guard !disabled, account.recoveryReady, let uid = account.session?.uid, let t = try? await account.freshToken() else { return }
         let fs = FirestoreREST(token: t)
-        _ = try? await myKey(account, fs)   // make sure others can find us
+        _ = try? await writing.run { try await myKey(account, fs) }   // make sure others can find us
         let now = PortableItem.ms(Date())
-        if let rows = try? await fs.query("shares", "to", uid, above: Share.asksOnlyForUnexpired ? Share.unexpired(at: now) : nil) {
+        if let rows = try? await fs.receivedShares(uid) {
             var keep: [Share] = []
             for (id, f) in rows { let s = Share(id: id, f: f); if s.expiresAt < now || finished.contains(id) { try? await fs.delete("shares/\(id)") } else { keep.append(s) } }
             inbox = keep.filter { !finished.contains($0.id) }.sorted { $0.createdAt > $1.createdAt }
@@ -233,24 +255,26 @@ struct Share: Identifiable, Equatable {
 
     @MainActor func open(_ s: Share, account: AccountStore) async throws -> SharePayload {
         let fs = FirestoreREST(token: try await account.freshToken())
-        let key = try await myKey(account, fs)
+        let key = try await writing.run { try await myKey(account, fs) }
         guard let epk = Data(base64Encoded: s.epk), let salt = Data(base64Encoded: s.salt),
               let plain = try? ShareCrypto.open(epk: epk, salt: salt, box: s.box, with: key),
               let p = try? JSONDecoder().decode(SharePayload.self, from: plain) else { throw ShareError.unreadable }
         return p
     }
 
-    /// Removes everything sharing keeps for an account: its key pair, its directory entry and every share
-    /// it sent or received. Takes an explicit token so it also works right after the account is deleted.
-    @MainActor func deleteAll(uid: String, email: String, token: String) async {
+    /// Removes this account's directory entry, every share it sent or received, and its key pair. Throws when something couldn't be deleted.
+    @MainActor func deleteAll(uid: String, email: String, token: String) async throws {
         guard !offForTests else { return }
+        keyCache = nil; published = nil   // first, so a deletion that stops halfway is published again
         let fs = FirestoreREST(token: token)
-        for field in ["from", "to"] {
-            for (id, _) in (try? await fs.query("shares", field, uid)) ?? [] { try? await fs.delete("shares/\(id)") }
-        }
-        if !email.isEmpty { try? await fs.delete("directory/\(ShareCrypto.emailHash(email))") }
-        try? await fs.delete("keys/\(uid)")
-        inbox = []; sent = []; keyCache = nil; published = nil
+        // The directory entry first, so nobody can send this account anything new. The server refuses to delete one that isn't there.
+        let entry = "directory/\(ShareCrypto.emailHash(email))"
+        if !email.isEmpty, let d = try await fs.get(entry), FirestoreREST.str(d, "uid") == uid { try await fs.delete(entry) }
+        func shares() async throws -> [String] { try await (fs.query("shares", "from", uid) + fs.receivedShares(uid)).map { $0.0 } }
+        for id in try await shares() { try? await fs.delete("shares/\(id)") }   // the other person may have just deleted it
+        guard try await shares().isEmpty else { throw ShareError.notDeleted }
+        try await fs.delete("keys/\(uid)")
+        inbox = []; sent = []
     }
 
     @MainActor func remove(_ s: Share, account: AccountStore) async {

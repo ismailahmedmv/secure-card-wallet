@@ -100,7 +100,8 @@ class BackupManager(private val prefs: Prefs, val drive: BackupProvider) {
     var lastBackup by mutableStateOf(prefs.getLong("backup.last", 0L)); private set
     fun setDrive(on: Boolean) { driveOn = on; prefs.edit().putBoolean("drive.on", on).apply() }
 
-    suspend fun findExisting(uid: String): ByteArray? = runCatching { drive.download(uid) }.getOrNull()
+    /** Null only when there is no backup. Throws when that can't be checked. */
+    suspend fun findExisting(uid: String): ByteArray? = drive.download(uid)
 
     suspend fun backupNow(store: VaultStore, account: AccountStore): Boolean {
         val s = account.session ?: return false; val code = account.recoveryCode ?: return false

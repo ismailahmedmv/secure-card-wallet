@@ -138,16 +138,18 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
     companion object {
         fun meta(uid: String, fs: Firestore): Meta? {
             val f = fs.get("vaults/$uid") ?: return null
-            val salt = Firestore.str(f, "salt")?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() } ?: return null
-            return Meta(salt, Firestore.str(f, "check") ?: return null)
+            // Damaged isn't the same as missing: "missing" makes a new vault key.
+            val salt = Firestore.str(f, "salt")?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+            return Meta(salt ?: throw SyncException("Your synced vault couldn't be read."), Firestore.str(f, "check") ?: throw SyncException("Your synced vault couldn't be read."))
         }
         fun verify(code: String, meta: Meta) = SyncCrypto.open(meta.check, SyncCrypto.key(code, meta.salt))?.decodeToString() == SyncCrypto.CHECK
     }
 
+    /** Null only when the server says this account has no synced vault. Throws when that can't be checked. */
     suspend fun remoteMeta(account: AccountStore): Meta? {
         if (disabled) return null
-        val uid = account.session?.uid ?: return null; val t = account.freshToken() ?: return null
-        return withContext(Dispatchers.IO) { runCatching { meta(uid, Firestore(t)) }.getOrNull() }
+        val uid = account.session?.uid ?: return null; val t = account.freshToken() ?: throw SyncException("Couldn't reach your account.")
+        return withContext(Dispatchers.IO) { meta(uid, Firestore(t)) }
     }
 
     suspend fun syncNow(store: VaultStore, account: AccountStore) {

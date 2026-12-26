@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val Dim: Color @Composable @ReadOnlyComposable get() = LocalContentColor.current.copy(alpha = 0.65f)
@@ -122,15 +123,38 @@ fun RecoveryFlowScreen(account: AccountStore, backup: BackupManager, store: Vaul
     val uid = account.session?.uid ?: return
     var state by remember { mutableStateOf("checking") }
     var meta by remember { mutableStateOf<SyncManager.Meta?>(null) }
-    LaunchedEffect(uid) {
-        meta = sync.remoteMeta(account)
-        state = if (meta != null) "synced" else if (backup.driveOn && backup.findExisting(uid) != null) "restore" else "create"
+    var attempt by remember { mutableIntStateOf(0) }
+    // Failing to check must never look like "nothing there": a new recovery code can't open the existing vault or backup.
+    LaunchedEffect(uid, attempt) {
+        state = "checking"
+        state = try {
+            meta = sync.remoteMeta(account)
+            if (meta != null) "synced" else try { if (backup.driveOn && backup.findExisting(uid) != null) "restore" else "create" }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { "noDrive" }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { "noSync" }
     }
     when (state) {
         "checking" -> AppBackground { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(); Text("Looking for a backup…", Modifier.padding(12.dp)) } }
         "synced" -> RestoreFromSyncScreen(meta!!, sync, account, store, onFresh = { state = if (backup.driveOn) "restore" else "create" })
         "restore" -> RestoreScreen(account, backup, store, onFresh = { state = "create" })
+        "noSync" -> CheckFailedScreen("We couldn't check whether you already have a synced vault. Check your internet connection and try again.",
+            onRetry = { attempt++ }, other = "Use a different account", onOther = { account.signOut() })
+        "noDrive" -> CheckFailedScreen("We couldn't check Google Drive for a backup. If you continue without it, you get a new recovery code, and an older backup there will be replaced.",
+            onRetry = { attempt++ }, other = "Continue without the backup", onOther = { state = "create" })
         else -> RecoveryCreateScreen(account)
+    }
+}
+
+@Composable
+private fun CheckFailedScreen(message: String, onRetry: () -> Unit, other: String, onOther: () -> Unit) {
+    AppBackground {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+            Icon(Icons.Rounded.CloudOff, null, Modifier.size(44.dp))
+            Text("Can't check your account", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(message, color = Dim)
+            PrimaryButton("Try again", Modifier.testTag("retryCheck"), light = true, onClick = onRetry)
+            TextButton(onClick = onOther, modifier = Modifier.fillMaxWidth()) { Text(other) }
+        }
     }
 }
 

@@ -171,9 +171,11 @@ enum SyncPlanner {
     var needsCode = false        // remote vault is locked with a different recovery code
     var lastSync: Date? { didSet { UserDefaults.standard.set(lastSync, forKey: "sync.last") } }
     private var pending: Task<Void, Never>?
-    let disabled: Bool
+    private let offForTests: Bool
+    /// Off in UI tests, or for everyone when the remote "sync" switch is off.
+    var disabled: Bool { offForTests || !RemoteSwitches.sync }
 
-    init(disabled: Bool = false) { self.disabled = disabled; lastSync = UserDefaults.standard.object(forKey: "sync.last") as? Date }
+    init(disabled: Bool = false) { offForTests = disabled; lastSync = UserDefaults.standard.object(forKey: "sync.last") as? Date }
 
     struct Meta { var salt: Data; var check: String }
 
@@ -297,7 +299,7 @@ struct SyncSection: View {
             }
             if let s = sync.status { Text(s).font(.footnote).foregroundStyle(sync.needsCode ? .orange : .secondary) }
         } header: { Text("Sync") } footer: {
-            Text("Your cards sync end-to-end encrypted between your iPhone, iPad, Mac and Android devices signed in to this account. Only your recovery code can unlock them.")
+            Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.")
         }
         .sheet(isPresented: $enterCode) { SyncCodeSheet() }
     }

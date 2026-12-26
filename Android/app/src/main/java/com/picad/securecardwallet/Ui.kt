@@ -515,7 +515,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
                 Spacer(Modifier.width(14.dp))
                 Column { Text("Secure Card Wallet", fontWeight = FontWeight.SemiBold); Text("${store.items.size} items · AES-256-GCM encrypted", color = White.copy(alpha = 0.6f), fontSize = 13.sp) }
             }
-            AccountSettings(account, backup, store, google, lock, sync, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
+            AccountSettings(account, backup, store, google, lock, sync, shares, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SignInMethods(account, google, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SharingSettings(shares, account, store, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SyncSettings(sync, store, account, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
@@ -527,6 +527,14 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
             Section("Vault") {
                 ItemKind.entries.forEach { k -> RowItem(Icons.Rounded.Folder, k.title + "s", trailing = { Text("${store.itemsOf(k).size}") }) }
                 RowItem(Icons.Rounded.EventBusy, "Expiring / expired cards", trailing = { Text("${store.expiringCount}", color = if (store.expiringCount > 0) Color(0xFFFF9500) else White) })
+            }
+            Section("Privacy") {
+                val ctx = LocalContext.current
+                val prefs = remember { ctx.getSharedPreferences("scw", android.content.Context.MODE_PRIVATE) }
+                var crashReports by remember { mutableStateOf(CrashReporting.userEnabled(prefs)) }
+                RowItem(Icons.Rounded.BugReport, "Send crash reports", trailing = { Switch(crashReports, { on -> crashReports = on; CrashReporting.setUserEnabled(ctx.applicationContext, prefs, on) }) })
+                Text("Only the crash type, where in the code it happened, the app version and the device model. Never your cards, passwords, notes, email or screen.",
+                    fontSize = 13.sp, color = White.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 10.dp))
             }
             Section("About security") {
                 Text("Everything is encrypted on this device with AES-256-GCM using a key held in the Android Keystore. Backups are encrypted on your device with a key derived from your recovery code before they reach Google Drive, so nobody else — including us — can read them. Your PIN is salted and hashed, screenshots are blocked, and copied secrets clear from the clipboard after 60 seconds.",

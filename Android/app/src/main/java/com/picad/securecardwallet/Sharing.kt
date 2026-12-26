@@ -102,7 +102,9 @@ private fun Firestore.Companion.query(token: String, collection: String, field: 
     return (0 until arr.length()).mapNotNull { arr.getJSONObject(it).optJSONObject("document") }.map { it.getString("name").substringAfterLast('/') to (it.optJSONObject("fields") ?: JSONObject()) }
 }
 
-class ShareCenter(val disabled: Boolean = false) {
+class ShareCenter(private val offForTests: Boolean = false) {
+    /** Off in tests, or for everyone when the remote "sharing" switch is off. */
+    val disabled get() = offForTests || !RemoteSwitches.sharing
     var inbox by mutableStateOf(listOf<Share>()); private set
     var sent by mutableStateOf(listOf<Share>()); private set
     var busy by mutableStateOf(false); private set
@@ -133,6 +135,7 @@ class ShareCenter(val disabled: Boolean = false) {
     }
 
     suspend fun send(item: VaultItem, email: String, once: Boolean, account: AccountStore): Boolean {
+        if (disabled) { message = "Sharing is paused for maintenance. Please try again later."; return false }
         busy = true; message = null
         return try {
             val me = account.session ?: throw SyncException("Sign in first."); val t = account.freshToken() ?: throw SyncException("Sign in again.")
@@ -173,6 +176,18 @@ class ShareCenter(val disabled: Boolean = false) {
         return withContext(Dispatchers.IO) { runCatching {
             val d = Base64.getDecoder(); val k = myKey(account, t)
             ShareCrypto.open(d.decode(s.epk), d.decode(s.salt), s.box, k)?.let { SharePayload.decode(it.decodeToString()) } }.getOrNull() }
+    }
+
+    /** Removes this account's key pair, directory entry and every share it sent or received. Works right after the account is deleted. */
+    suspend fun deleteAll(uid: String, email: String, t: String) {
+        if (disabled) return
+        withContext(Dispatchers.IO) {
+            val fs = Firestore(t)
+            for (field in listOf("from", "to")) runCatching { Firestore.query(t, "shares", field, uid).forEach { (id, _) -> runCatching { fs.delete("shares/$id") } } }
+            if (email.isNotBlank()) runCatching { fs.delete("directory/${ShareCrypto.emailHash(email)}") }
+            runCatching { fs.delete("keys/$uid") }
+        }
+        inbox = emptyList(); sent = emptyList(); cache = null; published = null
     }
 
     suspend fun remove(s: Share, account: AccountStore) {

@@ -129,7 +129,9 @@ object SyncPlanner {
 
 // MARK: manager
 
-class SyncManager(private val prefs: SharedPreferences, val disabled: Boolean = false) {
+class SyncManager(private val prefs: SharedPreferences, private val offForTests: Boolean = false) {
+    /** Off in tests, or for everyone when the remote "sync" switch is off. */
+    val disabled get() = offForTests || !RemoteSwitches.sync
     data class Meta(val salt: ByteArray, val check: String)
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf<String?>(null)
@@ -189,6 +191,11 @@ class SyncManager(private val prefs: SharedPreferences, val disabled: Boolean = 
     suspend fun deleteRemote(account: AccountStore) {
         if (disabled) return
         val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
+        deleteRemote(uid, t)
+    }
+    /** Same, with an explicit token: used right after the account itself is deleted. */
+    suspend fun deleteRemote(uid: String, t: String) {
+        if (disabled) return
         withContext(Dispatchers.IO) { runCatching { val fs = Firestore(t)
             fs.list("vaults/$uid/items").forEach { (id, _) -> runCatching { fs.delete("vaults/$uid/items/$id") } }; fs.delete("vaults/$uid") } }
     }

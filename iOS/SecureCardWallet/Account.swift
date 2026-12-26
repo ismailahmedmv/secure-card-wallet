@@ -155,6 +155,11 @@ struct FirebaseAuthREST {
         struct R: Decodable { let email: String? }
         let _: R = try await post("accounts:sendOobCode", ["requestType": "PASSWORD_RESET", "email": email])
     }
+    /// Emails a link that confirms the address belongs to this person.
+    func sendConfirmation(idToken: String) async throws {
+        struct R: Decodable { let email: String? }
+        let _: R = try await post("accounts:sendOobCode", ["requestType": "VERIFY_EMAIL", "idToken": idToken])
+    }
     func deleteAccount(idToken: String) async throws {
         struct R: Decodable { let kind: String? }
         let _: R = try await post("accounts:delete", ["idToken": idToken])
@@ -172,6 +177,18 @@ struct FirebaseAuthREST {
         var n = s; n.idToken = r.id_token; n.refreshToken = r.refresh_token
         n.expiresAt = Date().addingTimeInterval(Double(r.expires_in) ?? 3600)
         return n
+    }
+}
+
+enum IDToken {
+    /// Whether the token says its email is confirmed. Only used to guide the person; the server's rules decide.
+    static func emailConfirmed(_ token: String) -> Bool {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return false }
+        var b = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b.count % 4 != 0 { b += "=" }
+        guard let d = Data(base64Encoded: b), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
+        return j["email_verified"] as? Bool ?? false
     }
 }
 
@@ -323,12 +340,22 @@ enum AppleNonce {
     var providers: [String] = []
     var linkMessage: String?
 
-    @MainActor func freshToken() async throws -> String {
+    /// `renew` asks for a new token even if this one is still valid, to pick up a just-confirmed email.
+    @MainActor func freshToken(renew: Bool = false) async throws -> String {
         guard var s = session else { throw AuthError.notConfigured }
         if mock { return s.idToken }
         guard let api else { throw AuthError.notConfigured }
-        if s.expiresAt.timeIntervalSinceNow < 120 { s = try await api.refresh(s); set(s) }
+        if renew || s.expiresAt.timeIntervalSinceNow < 120 { s = try await api.refresh(s); set(s) }
         return s.idToken
+    }
+
+    /// Sends the confirmation link; returns what to tell the person.
+    @MainActor func sendConfirmation() async -> String {
+        do {
+            guard let api else { throw AuthError.notConfigured }
+            try await api.sendConfirmation(idToken: try await freshToken())
+            return "Link sent to \(session?.email ?? "your email"). Open it, then come back and tap “I've confirmed”."
+        } catch { return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
     }
 
     @MainActor func refreshProviders() async {

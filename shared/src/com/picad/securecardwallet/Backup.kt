@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
@@ -28,6 +28,22 @@ class BackupException(msg: String) : Exception(msg)
 @Serializable data class BackupPayload(val version: Int = 1, val items: List<VaultItem>, val createdAt: Long, val device: String = "Android")
 @Serializable data class BackupEnvelope(val format: String = "securecardwallet-backup", val version: Int = 1, val uid: String, val createdAt: Long, val itemCount: Int, val salt: String, val box: String)
 
+/**
+ * iPhone and Android use the same backup file but write it differently: iPhone has "bankCard" for the kind, capital
+ * letters in ids and dates with fractions. This reads both. What Android and Windows write is unchanged.
+ */
+private object EitherFormat {
+    private fun millis(e: JsonElement?) = JsonPrimitive((e as JsonPrimitive).double.toLong())
+    private fun JsonObject.with(vararg p: Pair<String, JsonElement>) = JsonObject(this + p)
+    fun envelope(e: JsonElement) = e.jsonObject.with("createdAt" to millis(e.jsonObject["createdAt"]))
+    fun payload(e: JsonElement) = envelope(e).with("items" to JsonArray(e.jsonObject.getValue("items").jsonArray.map { item(it.jsonObject) }))
+    private fun item(o: JsonObject): JsonObject {
+        val kind = o.getValue("kind").jsonPrimitive.content
+        return o.with("id" to JsonPrimitive(o.getValue("id").jsonPrimitive.content.lowercase()),
+            "kind" to JsonPrimitive(PortableItem.kindOf(kind)?.name ?: kind), "updated" to millis(o["updated"]))
+    }
+}
+
 object BackupCrypto {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     fun hkdf(ikm: ByteArray, salt: ByteArray, info: ByteArray, len: Int = 32): ByteArray {
@@ -48,7 +64,7 @@ object BackupCrypto {
         val b64 = Base64.getEncoder()
         return json.encodeToString(BackupEnvelope.serializer(), BackupEnvelope(uid = uid, createdAt = now, itemCount = items.size, salt = b64.encodeToString(salt), box = b64.encodeToString(box))).toByteArray()
     }
-    fun envelope(data: ByteArray): BackupEnvelope = runCatching { json.decodeFromString(BackupEnvelope.serializer(), data.decodeToString()) }.getOrElse { throw BackupException("The backup file is damaged.") }
+    fun envelope(data: ByteArray): BackupEnvelope = runCatching { json.decodeFromJsonElement(BackupEnvelope.serializer(), EitherFormat.envelope(json.parseToJsonElement(data.decodeToString()))) }.getOrElse { throw BackupException("The backup file is damaged.") }
     fun open(data: ByteArray, code: String): BackupPayload {
         val env = envelope(data)
         val d = Base64.getDecoder(); val box = d.decode(env.box)
@@ -56,7 +72,7 @@ object BackupCrypto {
             val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, key(code, d.decode(env.salt)), GCMParameterSpec(128, box, 0, 12))
             c.doFinal(box, 12, box.size - 12)
         } catch (e: Exception) { throw BackupException("That recovery code doesn't match this backup.") }
-        return runCatching { json.decodeFromString(BackupPayload.serializer(), plain.decodeToString()) }.getOrElse { throw BackupException("This backup was made on another platform and can't be read here yet.") }
+        return runCatching { json.decodeFromJsonElement(BackupPayload.serializer(), EitherFormat.payload(json.parseToJsonElement(plain.decodeToString()))) }.getOrElse { throw BackupException("This backup can't be read by this version of the app.") }
     }
 }
 

@@ -27,4 +27,4 @@ See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
 
 ## CI
 
-There's no automatic CI, to save GitHub Actions minutes. Run `scripts/test.sh` on the Mac before each release. GitHub Actions will hold only the Windows build once it exists.
+The Tests workflow (`.github/workflows/ci.yml`) runs the Android and iPhone tests on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes.

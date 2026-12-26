@@ -265,7 +265,7 @@ struct SyncSection: View {
             }
             if let s = sync.status { Text(s).font(.footnote).foregroundStyle(sync.needsCode ? .orange : .secondary) }
         } header: { Text("Sync") } footer: {
-            Text("Your cards sync end-to-end encrypted between your iPhone, iPad, Mac and Android devices signed in to this account. Only your recovery code can unlock them.")
+            Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.")
         }
         .sheet(isPresented: $enterCode) { SyncCodeSheet() }
     }

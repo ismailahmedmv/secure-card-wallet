@@ -393,7 +393,7 @@ struct SettingsView: View {
                 }
                 BackupSection()
                 Section("Appearance") {
-                    NavigationLink { ThemePicker() } label: { LabeledContent { Text(ThemeSettings.shared.style == .refined27 ? "iOS 27" : "iOS 26") } label: { TileLabel("Theme", systemImage: "paintbrush.fill") } }.accessibilityIdentifier("themeLink")
+                    NavigationLink { ThemePicker() } label: { LabeledContent { Text(ThemeSettings.shared.style.title) } label: { TileLabel("Theme", systemImage: "paintbrush.fill") } }.accessibilityIdentifier("themeLink")
                     NavigationLink { AppIconPicker() } label: { TileLabel("App Icon", systemImage: "app.badge.fill") }.accessibilityIdentifier("appIconLink")
                 }
                 Section("Vault") {

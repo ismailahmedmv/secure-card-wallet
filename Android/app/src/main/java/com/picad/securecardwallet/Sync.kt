@@ -191,6 +191,11 @@ class SyncManager(private val prefs: SharedPreferences, private val offForTests:
     suspend fun deleteRemote(account: AccountStore) {
         if (disabled) return
         val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
+        deleteRemote(uid, t)
+    }
+    /** Same, with an explicit token: used right after the account itself is deleted. */
+    suspend fun deleteRemote(uid: String, t: String) {
+        if (disabled) return
         withContext(Dispatchers.IO) { runCatching { val fs = Firestore(t)
             fs.list("vaults/$uid/items").forEach { (id, _) -> runCatching { fs.delete("vaults/$uid/items/$id") } }; fs.delete("vaults/$uid") } }
     }

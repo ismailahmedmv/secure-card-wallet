@@ -178,6 +178,18 @@ class ShareCenter(private val offForTests: Boolean = false) {
             ShareCrypto.open(d.decode(s.epk), d.decode(s.salt), s.box, k)?.let { SharePayload.decode(it.decodeToString()) } }.getOrNull() }
     }
 
+    /** Removes this account's key pair, directory entry and every share it sent or received. Works right after the account is deleted. */
+    suspend fun deleteAll(uid: String, email: String, t: String) {
+        if (disabled) return
+        withContext(Dispatchers.IO) {
+            val fs = Firestore(t)
+            for (field in listOf("from", "to")) runCatching { Firestore.query(t, "shares", field, uid).forEach { (id, _) -> runCatching { fs.delete("shares/$id") } } }
+            if (email.isNotBlank()) runCatching { fs.delete("directory/${ShareCrypto.emailHash(email)}") }
+            runCatching { fs.delete("keys/$uid") }
+        }
+        inbox = emptyList(); sent = emptyList(); cache = null; published = null
+    }
+
     suspend fun remove(s: Share, account: AccountStore) {
         val t = account.freshToken() ?: return
         withContext(Dispatchers.IO) { runCatching { Firestore(t).delete("shares/${s.id}") } }

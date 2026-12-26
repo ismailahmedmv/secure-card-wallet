@@ -1,10 +1,10 @@
 # Release checks (every major release)
 
-Run these before a major release goes to TestFlight / a Play testing track, and again before production. Everything here is free. Nothing runs on GitHub Actions: all of it runs on the Mac when it's this project's turn. Phased (staged) release is deliberately not used.
+Run these before a major release goes to TestFlight / a Play testing track, and again before production. Everything here is free. The tests run on GitHub's standard machines, started by hand and only while the repository is public. The other checks are scripts that run on a computer with the right tools and sign-ins. Phased (staged) release is deliberately not used.
 
 | # | Check | How | Who |
 |---|---|---|---|
-| 1 | Tests | `scripts/test.sh` | Claude on the Mac |
+| 1 | Tests | On GitHub: Actions, Tests, Run workflow. `scripts/test.sh` runs the same tests on a computer. | Claude |
 | 2 | Secret scan | `scripts/check.sh secrets` (gitleaks, whole history). Once per Mac: `scripts/check.sh hook` blocks commits with secrets. | Claude |
 | 3 | Lint | `scripts/check.sh lint` (SwiftLint bug/privacy rules incl. "no console logging"; Android Lint incl. accessibility). Old findings are in baselines; only new ones fail. | Claude |
 | 4 | Accessibility | `scripts/check.sh a11y` runs Apple's accessibility audit on the main screens. Android: Google's Accessibility Scanner app on the QA build, plus the accessibility part of the pre-launch report (#6). | Claude; Scanner needs a phone |

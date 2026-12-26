@@ -1,10 +1,5 @@
 package com.picad.securecardwallet
 
-import android.app.Activity
-import android.content.ComponentName
-import android.content.Context
-import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -115,8 +110,8 @@ object Validation {
     fun password(s: String) = s.length >= 8 && s.any { it.isLetter() } && s.any { it.isDigit() }
 }
 
-/** Stores secrets in SharedPreferences sealed with the Android Keystore key. */
-class SecurePrefs(private val prefs: SharedPreferences, private val sealer: Sealer?) {
+/** Stores secrets in the preferences, sealed with the device key. */
+class SecurePrefs(private val prefs: Prefs, private val sealer: Sealer?) {
     fun put(key: String, value: String?) {
         if (value == null) { prefs.edit().remove(key).apply(); return }
         val data = sealer?.seal(value.encodeToByteArray()) ?: value.encodeToByteArray()
@@ -128,7 +123,7 @@ class SecurePrefs(private val prefs: SharedPreferences, private val sealer: Seal
     }
 }
 
-class AccountStore(private val prefs: SharedPreferences, private val secure: SecurePrefs) {
+class AccountStore(private val prefs: Prefs, private val secure: SecurePrefs) {
     var session by mutableStateOf(secure.get("auth.session")?.let { Session.fromJson(it) }); private set
     var recoveryCode by mutableStateOf(secure.get("recovery.code")); private set
     var recoveryConfirmed by mutableStateOf(prefs.getBoolean("recovery.confirmed", false)); private set
@@ -229,26 +224,5 @@ object AccountDeletion {
     }
 }
 
-/** Launcher icon variants backed by activity-aliases in the manifest. */
-data class IconOption(val id: String, val name: String, val mipmap: Int)
-object AppIcons {
-    val all = listOf(
-        IconOption("Midnight", "Midnight", R.drawable.icon_preview_midnight), IconOption("Ocean", "Ocean", R.drawable.icon_preview_ocean),
-        IconOption("Emerald", "Emerald", R.drawable.icon_preview_emerald), IconOption("Sunset", "Sunset", R.drawable.icon_preview_sunset),
-        IconOption("Rose", "Rose", R.drawable.icon_preview_rose), IconOption("Graphite", "Graphite", R.drawable.icon_preview_graphite),
-        IconOption("Aurora", "Aurora", R.drawable.icon_preview_aurora), IconOption("Gold", "Gold", R.drawable.icon_preview_gold),
-    )
-    fun current(ctx: Context) = ctx.getSharedPreferences("scw", Context.MODE_PRIVATE).getString("icon", "Midnight")!!
-    fun set(ctx: Context, id: String) {
-        val pm = ctx.packageManager
-        all.forEach { o ->
-            pm.setComponentEnabledSetting(ComponentName(ctx, "${ctx.packageName}.Icon${o.id}"),
-                if (o.id == id) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP)
-        }
-        ctx.getSharedPreferences("scw", Context.MODE_PRIVATE).edit().putString("icon", id).apply()
-    }
-}
-
-/** Bridge for Google authorization (needs an Activity to show the consent screen). */
-interface GoogleAuthorizer { suspend fun accessToken(interactive: Boolean): String? ; fun signOut() }
+/** Bridge for Google authorization: each platform shows the consent screen its own way. */
+interface GoogleAuthorizer { val available: Boolean get() = true; suspend fun accessToken(interactive: Boolean): String? ; fun signOut() }

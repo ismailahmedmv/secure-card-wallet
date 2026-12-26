@@ -1,6 +1,5 @@
 package com.picad.securecardwallet
 
-import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -129,7 +128,7 @@ object SyncPlanner {
 
 // MARK: manager
 
-class SyncManager(private val prefs: SharedPreferences, val disabled: Boolean = false) {
+class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
     data class Meta(val salt: ByteArray, val check: String)
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf<String?>(null)
@@ -210,12 +209,12 @@ fun SyncSettings(sync: SyncManager, store: VaultStore, account: AccountStore,
     section("Sync") {
         row(Icons.Rounded.CloudSync, "Sync across devices", ink, {
             if (sync.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text(if (sync.lastSync > 0) android.text.format.DateUtils.getRelativeTimeSpanString(sync.lastSync).toString() else "Not yet", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+            else Text(if (sync.lastSync > 0) LocalPlatform.current.relativeTime(sync.lastSync) else "Not yet", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
         }, null)
         row(Icons.Rounded.Sync, "Sync now", ink, {}) { scope.launch { sync.syncNow(store, account) } }
         if (sync.needsCode) row(Icons.Rounded.Key, "Enter recovery code", ink, {}) { enter = true }
         sync.status?.let { Text(it, fontSize = 12.sp, color = if (sync.needsCode) Color(0xFFFF9500) else ink.copy(alpha = 0.6f)) }
-        Text("Your cards sync end-to-end encrypted between your Android, iPhone, iPad and Mac devices signed in to this account. Only your recovery code can unlock them.",
+        Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.",
             fontSize = 12.sp, color = ink.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 8.dp))
     }
     if (enter) SyncCodeDialog(sync, store, account) { enter = false }
@@ -278,6 +277,7 @@ fun SignInMethods(account: AccountStore, google: GoogleAuthorizer,
         all.forEach { (id, name, icon) ->
             val linked = id in account.providers
             if (id == "apple.com" && !linked) return@forEach   // Apple can only be added from an Apple device
+            if (id == "google.com" && !linked && !google.available) return@forEach
             row(icon, name, ink, {
                 when {
                     linked && account.providers.size > 1 -> TextButton(onClick = { remove = id }) { Text("Remove", color = Color(0xFFFF6B6B)) }

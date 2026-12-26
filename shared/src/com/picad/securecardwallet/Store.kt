@@ -1,9 +1,5 @@
 package com.picad.securecardwallet
 
-import android.content.SharedPreferences
-import android.os.SystemClock
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -12,10 +8,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
@@ -32,19 +26,7 @@ class AesGcm(private val key: SecretKey) : Sealer {
     }
 }
 
-object KeystoreKey {
-    private const val ALIAS = "scw.key"
-    fun getOrCreate(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        kg.init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
-        return kg.generateKey()
-    }
-}
-
-class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boolean = false, private val prefs: SharedPreferences? = null) {
+class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boolean = false, private val prefs: Prefs? = null) {
     var items by mutableStateOf(listOf<VaultItem>()); private set
     private val tombSer = kotlinx.serialization.builtins.MapSerializer(String.serializer(), Long.serializer())
     /** id → deletion time (ms), uploaded to sync then cleared. */
@@ -93,13 +75,14 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
     }
 }
 
-class LockManager(private val prefs: SharedPreferences) {
+/** [uptime]: milliseconds since the device started, including sleep. */
+class LockManager(private val prefs: Prefs, uptime: () -> Long) {
     var unlocked by mutableStateOf(false)
     private val limiter = PinLimiter(object : LongStore {
         override fun get(key: String) = prefs.getLong(key, 0)
         // Saved before the result is shown, so closing the app right after a miss doesn't lose it.
         override fun put(values: Map<String, Long>) { prefs.edit().apply { values.forEach { (k, v) -> putLong(k, v) } }.commit() }
-    }, SystemClock::elapsedRealtime)
+    }, uptime)
     var failed by mutableIntStateOf(limiter.failed); private set
     fun secondsLeft() = limiter.secondsLeft()
     private fun clearFailures() { limiter.reset(); failed = 0 }

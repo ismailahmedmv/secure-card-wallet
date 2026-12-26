@@ -3,7 +3,6 @@ package com.picad.securecardwallet
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -95,7 +94,7 @@ class DriveBackupProvider(private val auth: GoogleAuthorizer, private val intera
     override suspend fun delete(uid: String) { val t = token(); withContext(Dispatchers.IO) { find(t, uid)?.let { Http.call("DELETE", "$api/drive/v3/files/$it", headers = mapOf("Authorization" to "Bearer $t")) } } }
 }
 
-class BackupManager(private val prefs: SharedPreferences, val drive: BackupProvider) {
+class BackupManager(private val prefs: Prefs, val drive: BackupProvider) {
     var driveOn by mutableStateOf(prefs.getBoolean("drive.on", false)); private set
     var status by mutableStateOf(""); var busy by mutableStateOf(false)
     var lastBackup by mutableStateOf(prefs.getLong("backup.last", 0L)); private set

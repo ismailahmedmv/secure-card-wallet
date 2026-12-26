@@ -1,6 +1,5 @@
 package com.picad.securecardwallet
 
-import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +27,7 @@ import androidx.compose.ui.unit.sp
 enum class ThemeStyle(val title: String, val sub: String) { REFINED27("Refined Glass", "Tinted, high-contrast glass"), GLASS26("Clear Glass", "Clear glass over colour") }
 enum class ThemeMode(val title: String) { SYSTEM("Automatic"), LIGHT("Light"), DARK("Dark") }
 
-class ThemeSettings(private val prefs: SharedPreferences?) {
+class ThemeSettings(private val prefs: Prefs?) {
     var style by mutableStateOf(prefs?.getString("theme.style", null)?.let { runCatching { ThemeStyle.valueOf(it) }.getOrNull() } ?: ThemeStyle.REFINED27); private set
     var mode by mutableStateOf(prefs?.getString("theme.mode", null)?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM); private set
     fun set(style: ThemeStyle = this.style, mode: ThemeMode = this.mode) {
@@ -78,7 +77,8 @@ fun AppBackground(content: @Composable BoxScope.() -> Unit) {
         } else if (!p.dark) {
             Box(Modifier.size(420.dp).offset((-160).dp, (-120).dp).background(Brush.radialGradient(listOf(p.accent.copy(0.10f), Color.Transparent))))
         } else Box(Modifier.size(420.dp).offset((-160).dp, (-120).dp).background(Brush.radialGradient(listOf(p.accent.copy(0.16f), Color.Transparent))))
-        content()
+        // Android fills the window; on a wide desktop window the content stays readable in the middle.
+        Box(Modifier.align(Alignment.TopCenter).widthIn(max = LocalPlatform.current.maxContentWidth).fillMaxSize(), content = content)
     }
 }
 

@@ -1,0 +1,55 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+// The Windows app. Logic and screens come from ../shared, the same files the Android app uses.
+plugins {
+    kotlin("jvm") version "2.2.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.0"
+    id("org.jetbrains.kotlin.plugin.serialization") version "2.2.0"
+    id("org.jetbrains.compose") version "1.8.2"
+}
+
+val appVersion = "1.1.0"
+
+kotlin {
+    jvmToolchain(21)
+    sourceSets {
+        main { kotlin.srcDir("../shared/src") }
+        test { kotlin.srcDir("../shared/test") }
+    }
+}
+
+dependencies {
+    implementation(compose.desktop.windows_x64)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
+    implementation("org.json:json:20240303")   // built into Android; a normal library here
+    implementation("net.java.dev.jna:jna-platform:5.17.0")
+    testImplementation("junit:junit:4.13.2")
+}
+
+// Build settings the app reads at run time.
+val appConfig by tasks.registering(WriteProperties::class) {
+    destinationFile = layout.buildDirectory.file("generated/appconfig/app.properties")
+    property("version", appVersion)
+    property("google.clientId", providers.gradleProperty("scw.google.clientId").getOrElse(""))
+    property("google.clientSecret", providers.gradleProperty("scw.google.clientSecret").getOrElse(""))
+}
+sourceSets.main { resources.srcDir(files(layout.buildDirectory.dir("generated/appconfig")).builtBy(appConfig)) }
+
+compose.desktop {
+    application {
+        mainClass = "com.picad.securecardwallet.MainKt"
+        nativeDistributions {
+            // The Store package is made from createDistributable's folder by packaging/make-msix.ps1.
+            targetFormats(TargetFormat.Msi)
+            packageName = "SecureCardWallet"
+            packageVersion = appVersion
+            vendor = "PICAD PVT LTD"
+            modules("jdk.crypto.ec", "jdk.unsupported")
+            windows { iconFile = project.file("packaging/icon.ico") }
+        }
+        buildTypes.release.proguard { isEnabled = false }   // JNA and serialization find classes by name
+    }
+}

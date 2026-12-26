@@ -2,15 +2,6 @@
 
 package com.picad.securecardwallet
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.os.PersistableBundle
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -43,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -65,12 +55,7 @@ fun cardBrush(i: Int) = Brush.linearGradient(CardGradients[Math.floorMod(i, Card
 @Composable
 fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup: BackupManager, google: GoogleAuthorizer, sync: SyncManager, shares: ShareCenter, theme: ThemeSettings, onBiometric: () -> Unit) {
     val palette = rememberPalette(theme)
-    val view = androidx.compose.ui.platform.LocalView.current
-    if (!view.isInEditMode) SideEffect {
-        (view.context as? android.app.Activity)?.window?.let { w ->
-            androidx.core.view.WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = !palette.dark; isAppearanceLightNavigationBars = !palette.dark }
-        }
-    }
+    LocalPlatform.current.WindowChrome(palette)
     CompositionLocalProvider(LocalPalette provides palette, LocalThemeSettings provides theme) {
     MaterialTheme(colorScheme = palette.scheme) {
         CompositionLocalProvider(LocalContentColor provides palette.ink) {
@@ -111,6 +96,7 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
         if (entry.length < 4) { entry += d; if (entry.length == 4) submit() }
     }
 
+    LocalPlatform.current.PinKeys(onDigit = { tap(it.toString()) }, onDelete = { entry = entry.dropLast(1) })
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f))
@@ -129,7 +115,7 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit) {
                 Spacer(Modifier.height(18.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                if (!setup && lock.biometricEnabled) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(76.dp))
+                if (!setup && lock.biometricEnabled && LocalPlatform.current.hasBiometrics) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(76.dp))
                 Key("0") { tap("0") }
                 KeyIcon(Icons.AutoMirrored.Rounded.Backspace, "Delete") { entry = entry.dropLast(1) }
             }
@@ -161,10 +147,10 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
     val newItem: (ItemKind) -> Unit = { editing = VaultItem(kind = it, colorIndex = Random.nextInt(CardGradients.size)) }
 
     if (e != null) {
-        BackHandler { editing = null }
+        LocalPlatform.current.BackHandler { editing = null }
         EditorScreen(e, isNew = store.items.none { it.id == e.id }, onCancel = { editing = null }, onSave = { store.upsert(it); editing = null })
     } else if (detail != null) {
-        BackHandler { detailId = null }
+        LocalPlatform.current.BackHandler { detailId = null }
         sharing?.let { ShareItemDialog(it, shares, account) { sharing = null } }
         DetailScreen(detail, onShare = { sharing = detail }, onBack = { detailId = null }, onEdit = { editing = detail }, onDelete = { store.delete(detail); detailId = null })
     } else AppBackground {
@@ -297,20 +283,12 @@ private fun GlassButton(text: String, icon: ImageVector, tint: Color = White, on
     }
 }
 
-private fun copySecure(ctx: Context, label: String, value: String) {
-    val cm = ctx.getSystemService(ClipboardManager::class.java)
-    val clip = ClipData.newPlainText(label, value)
-    if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    cm.setPrimaryClip(clip)
-    Handler(Looper.getMainLooper()).postDelayed({ if (Build.VERSION.SDK_INT >= 28) runCatching { cm.clearPrimaryClip() } }, 60_000)
-}
-
 @Composable
 fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var reveal by remember { mutableStateOf(false) }
     var flipped by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val ctx = LocalContext.current
+    val platform = LocalPlatform.current
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val fields = fieldsOf(item)
@@ -351,7 +329,7 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
                                 Text(f.label, fontSize = 12.sp, color = White.copy(alpha = 0.6f))
                                 Text(if (f.secret && !reveal) "•".repeat(f.value.length.coerceIn(4, 16)) else f.value, fontFamily = FontFamily.Monospace)
                             }
-                            IconButton(onClick = { copySecure(ctx, f.label, f.value); scope.launch { snack.showSnackbar("${f.label} copied · clears in 60s") } }) {
+                            IconButton(onClick = { platform.copySecret(f.label, f.value, 60_000); scope.launch { snack.showSnackbar("${f.label} copied · clears in 60s") } }) {
                                 Icon(Icons.Rounded.ContentCopy, "Copy ${f.label}", tint = Accent)
                             }
                         }
@@ -410,7 +388,7 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                                 .border(if (item.colorIndex == i) 3.dp else 0.dp, White, CircleShape).clickable { item = item.copy(colorIndex = i) })
                         }
                     }
-                    ScanControls(item) { item = it }
+                    LocalPlatform.current.ScanControls(item) { item = it }
                 }
                 F(if (item.kind == ItemKind.PASSWORD) "Service name" else "Name", item.title, modifier = Modifier.fillMaxWidth().testTag("field.title")) { item = item.copy(title = it) }
                 when (item.kind) {
@@ -523,7 +501,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
             SharingSettings(shares, account, store, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SyncSettings(sync, store, account, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             Section("Security") {
-                RowItem(Icons.Rounded.Fingerprint, "Sign in with fingerprint / face", trailing = { Switch(lock.biometricEnabled, { lock.setBiometric(it) }) })
+                if (LocalPlatform.current.hasBiometrics) RowItem(Icons.Rounded.Fingerprint, "Sign in with fingerprint / face", trailing = { Switch(lock.biometricEnabled, { lock.setBiometric(it) }) })
                 RowItem(Icons.Rounded.Pin, "Change PIN") { lock.resetPin(); lock.lock() }
                 RowItem(Icons.Rounded.Lock, "Lock now") { lock.lock() }
             }
@@ -532,11 +510,11 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
                 RowItem(Icons.Rounded.EventBusy, "Expiring / expired cards", trailing = { Text("${store.expiringCount}", color = if (store.expiringCount > 0) Color(0xFFFF9500) else White) })
             }
             Section("About security") {
-                Text("Everything is encrypted on this device with AES-256-GCM using a key held in the Android Keystore. Backups are encrypted on your device with a key derived from your recovery code before they reach Google Drive, so nobody else — including us — can read them. Your PIN is salted and hashed, screenshots are blocked, and copied secrets clear from the clipboard after 60 seconds.",
+                Text("Everything is encrypted on this device with AES-256-GCM using a key ${LocalPlatform.current.keyStorage}. Backups are encrypted on your device with a key derived from your recovery code before they reach Google Drive, so nobody else — including us — can read them. Your PIN is salted and hashed, screenshots are blocked, and copied secrets clear from the clipboard after 60 seconds.",
                     fontSize = 13.sp, color = White.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 10.dp))
             }
             Section("Danger zone") { RowItem(Icons.Rounded.DeleteForever, "Erase all data", Color(0xFFFF6B6B)) { confirmErase = true } }
-            Text("Version 1.1.0", fontSize = 12.sp, color = White.copy(alpha = 0.5f), modifier = Modifier.padding(8.dp))
+            Text("Version ${LocalPlatform.current.appVersion}", fontSize = 12.sp, color = White.copy(alpha = 0.5f), modifier = Modifier.padding(8.dp))
         }
     }
     if (confirmErase) AlertDialog(onDismissRequest = { confirmErase = false }, title = { Text("Erase every card, password and note?") },

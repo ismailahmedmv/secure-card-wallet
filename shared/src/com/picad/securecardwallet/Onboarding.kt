@@ -1,11 +1,5 @@
 package com.picad.securecardwallet
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,9 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,13 +49,13 @@ fun WelcomeScreen(account: AccountStore, google: GoogleAuthorizer, backup: Backu
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f))
-            Image(painterResource(R.drawable.icon_preview_midnight), null, Modifier.size(110.dp).clip(RoundedCornerShape(26.dp)))
+            Image(LocalPlatform.current.logo(), null, Modifier.size(110.dp).clip(RoundedCornerShape(26.dp)))
             Spacer(Modifier.height(20.dp))
             Text("Secure Card Wallet", fontSize = 30.sp, fontWeight = FontWeight.Bold)
             Text("Your cards, passwords and notes — encrypted and backed up safely.", color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
             Spacer(Modifier.weight(1f))
             error?.let { Text(it, color = Color(0xFFFF6B6B), textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp)) }
-            PrimaryButton(if (busy) "Connecting…" else "Continue with Google", Modifier.testTag("googleButton"), enabled = !busy, light = true, icon = Icons.Rounded.AccountCircle) {
+            if (google.available) PrimaryButton(if (busy) "Connecting…" else "Continue with Google", Modifier.testTag("googleButton"), enabled = !busy, light = true, icon = Icons.Rounded.AccountCircle) {
                 busy = true; error = null
                 scope.launch {
                     try {
@@ -85,7 +77,7 @@ fun EmailAuthScreen(account: AccountStore, onBack: () -> Unit) {
     var email by remember { mutableStateOf("") }; var pw by remember { mutableStateOf("") }; var pw2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }; var info by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    androidx.activity.compose.BackHandler(onBack = onBack)
+    LocalPlatform.current.BackHandler(onBack)
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("‹ Back") }
@@ -138,7 +130,7 @@ fun RecoveryFlowScreen(account: AccountStore, backup: BackupManager, store: Vaul
 fun RecoveryCreateScreen(account: AccountStore) {
     val code = remember { account.recoveryCode ?: RecoveryCode.generate() }
     var saved by remember { mutableStateOf(false) }; var verify by remember { mutableStateOf("") }
-    val ctx = LocalContext.current
+    val platform = LocalPlatform.current
     val last4 = code.takeLast(4)
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -149,9 +141,9 @@ fun RecoveryCreateScreen(account: AccountStore) {
                 Text(code, fontFamily = FontFamily.Monospace, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("recoveryCode"))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("Copy", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy) { copyExpiring(ctx, code, 120_000) }
-                PrimaryButton("Share", Modifier.weight(1f), icon = Icons.Rounded.Share) {
-                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Secure Card Wallet recovery code: $code"), "Save recovery code"))
+                PrimaryButton("Copy", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy) { platform.copySecret("Recovery code", code, 120_000) }
+                if (platform.canShareText) PrimaryButton("Share", Modifier.weight(1f), icon = Icons.Rounded.Share) {
+                    platform.shareText("Save recovery code", "Secure Card Wallet recovery code: $code")
                 }
             }
             Row(Modifier.fillMaxWidth().clickable { saved = !saved }, verticalAlignment = Alignment.CenterVertically) {
@@ -186,18 +178,11 @@ fun RestoreScreen(account: AccountStore, backup: BackupManager, store: VaultStor
     }
 }
 
-fun copyExpiring(ctx: Context, value: String, ms: Long) {
-    val cm = ctx.getSystemService(ClipboardManager::class.java)
-    cm.setPrimaryClip(ClipData.newPlainText("Recovery code", value).apply {
-        description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } })
-    Handler(Looper.getMainLooper()).postDelayed({ runCatching { cm.clearPrimaryClip() } }, ms)
-}
-
 @Composable
 fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultStore, google: GoogleAuthorizer, lock: LockManager, sync: SyncManager, shares: ShareCenter,
                     row: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, Color, (@Composable () -> Unit), (() -> Unit)?) -> Unit,
                     section: @Composable (String, @Composable ColumnScope.() -> Unit) -> Unit) {
-    val scope = rememberCoroutineScope(); val ctx = LocalContext.current
+    val scope = rememberCoroutineScope(); val platform = LocalPlatform.current
     var showCode by remember { mutableStateOf(false) }; var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }; var deleteError by remember { mutableStateOf<String?>(null) }; var reauth by remember { mutableStateOf(false) }
     // Deletes the Firebase account first; only then its synced vault, sharing data, Drive backup and this device's data.
@@ -215,7 +200,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         }
         deleting = false } }
     var restoreMsg by remember { mutableStateOf<String?>(null) }; var iconPicker by remember { mutableStateOf(false) }
-    var currentIcon by remember { mutableStateOf(AppIcons.current(ctx)) }; var themePicker by remember { mutableStateOf(false) }
+    var currentIcon by remember { mutableStateOf(platform.currentIcon()) }; var themePicker by remember { mutableStateOf(false) }
     val themeSettings = LocalThemeSettings.current
     val s = account.session
     section("Account") {
@@ -236,17 +221,17 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
             scope.launch { restoreMsg = try { backup.restore(store, account) } catch (e: Exception) { e.message } }
         }
         row(Icons.Rounded.Key, "View recovery code", LocalContentColor.current, {}) { showCode = true }
-        val last = if (backup.lastBackup > 0) "Last backup " + android.text.format.DateUtils.getRelativeTimeSpanString(backup.lastBackup) else "Not backed up yet"
+        val last = if (backup.lastBackup > 0) "Last backup " + platform.relativeTime(backup.lastBackup) else "Not backed up yet"
         Text(backup.status.ifBlank { last }, fontSize = 12.sp, color = Dim, modifier = Modifier.padding(bottom = 8.dp).testTag("backupStatus"))
     }
     section("Appearance") {
         row(Icons.Rounded.Contrast, "Theme", LocalContentColor.current, { Text(LocalThemeSettings.current.style.title.substringBefore(" ") + " " + LocalThemeSettings.current.style.title.split(" ")[1] + " · " + LocalThemeSettings.current.mode.title, color = Dim, fontSize = 13.sp) }) { themePicker = true }
-        row(Icons.Rounded.Palette, "App icon", LocalContentColor.current, { Text(currentIcon, color = Dim) }) { iconPicker = true }
+        if (platform.icons.isNotEmpty()) row(Icons.Rounded.Palette, "App icon", LocalContentColor.current, { Text(currentIcon, color = Dim) }) { iconPicker = true }
     }
     if (themePicker) ThemePickerDialog(themeSettings) { themePicker = false }
     if (showCode) AlertDialog(onDismissRequest = { showCode = false }, title = { Text("Recovery code") },
         text = { Text(account.recoveryCode ?: "", fontFamily = FontFamily.Monospace, fontSize = 18.sp) },
-        confirmButton = { TextButton(onClick = { copyExpiring(ctx, account.recoveryCode ?: "", 120_000); showCode = false }) { Text("Copy") } },
+        confirmButton = { TextButton(onClick = { platform.copySecret("Recovery code", account.recoveryCode ?: "", 120_000); showCode = false }) { Text("Copy") } },
         dismissButton = { TextButton(onClick = { showCode = false }) { Text("Close") } })
     restoreMsg?.let { m -> AlertDialog(onDismissRequest = { restoreMsg = null }, title = { Text("Restore") }, text = { Text(m) }, confirmButton = { TextButton(onClick = { restoreMsg = null }) { Text("OK") } }) }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete your account?") },
@@ -255,10 +240,10 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
     if (reauth) ReauthDialog(account, google, onDismiss = { reauth = false }) { reauth = false; deleteAccount() }
     if (iconPicker) AlertDialog(onDismissRequest = { iconPicker = false }, title = { Text("App icon") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { AppIcons.all.chunked(4).forEach { rowIcons ->
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { platform.icons.chunked(4).forEach { rowIcons ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { rowIcons.forEach { o ->
-                Column(Modifier.clickable { AppIcons.set(ctx, o.id); currentIcon = o.id; iconPicker = false }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(painterResource(o.mipmap), o.name, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
+                Column(Modifier.clickable { platform.setIcon(o.id); currentIcon = o.id; iconPicker = false }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(o.preview(), o.name, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
                     Text(o.name, fontSize = 11.sp, color = if (o.id == currentIcon) Color(0xFF64A0FF) else LocalContentColor.current)
                 } } }
         } }

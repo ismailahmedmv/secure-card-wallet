@@ -7,7 +7,7 @@ func post(_ url: String, _ body: [String: Any], _ tok: String? = nil, method: St
     if let tok { r.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization") }
     return try JSONSerialization.jsonObject(with: try await URLSession.shared.data(for: r).0)
 }
-let auth = try await post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyA-0EHDIAMe-uF0coZ7SvsBBigyfrZF1EE", ["email": email, "password": "QaTest2026", "returnSecureToken": true]) as! [String: Any]
+let auth = try await post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyA-0EHDIAMe-uF0coZ7SvsBBigyfrZF1EE", ["email": email, "password": ProcessInfo.processInfo.environment["SCW_TEST_PASSWORD"]!, "returnSecureToken": true]) as! [String: Any]
 let tok = auth["idToken"] as! String, uid = auth["localId"] as! String
 let base = "https://firestore.googleapis.com/v1/projects/card-wallet-c992e/databases/(default)/documents"
 let meta = (try await post("\(base)/vaults/\(uid)", [:], tok, method: "GET") as! [String: Any])["fields"] as! [String: Any]

@@ -1,15 +1,17 @@
 # Card sharing protocol v1 (iOS + Android must match exactly)
 
 Backend: Cloud Firestore (default) in asia-south1, project card-wallet-c992e. Accessed with Firebase ID token via REST
-`https://firestore.googleapis.com/v1/projects/card-wallet-c992e/databases/(default)/documents`. Rules: firebase/firestore.rules (tested by firebase/rules_test.py — 11/11 pass).
+`https://firestore.googleapis.com/v1/projects/card-wallet-c992e/databases/(default)/documents`. Rules: firebase/firestore.rules (tested on the emulator by firebase/rules_test.py).
 
 ## Keys (per user, P-256)
 - Generate P-256 key pair once. `pub` = base64(X9.63 uncompressed point, 65 bytes). `priv` = raw 32-byte scalar.
 - Protect: k = HKDF-SHA256(ikm = normalized recovery code, salt = 16 random, info = "securecardwallet-share-key-v1", 32); box = AES-GCM(k, priv) as nonce12||ct||tag.
 - `/keys/{uid}` = { pub, salt(b64), box(b64), updatedAt } — only owner can read/write. New device: download & decrypt with recovery code; if absent, generate.
-- `/directory/{sha256hex(lowercase(trim(email)))}` = { uid, pub, updatedAt } — get-only (no listing); only writable by the account whose token email hashes to the doc id.
+- `/directory/{sha256hex(lowercase(trim(email)))}` = { uid, pub, updatedAt } — get-only (no listing); only writable by the account whose token email hashes to the doc id and is confirmed (`email_verified`).
 
 ## Share
+- Needs a confirmed email. Google and Apple sign-in emails arrive confirmed; email/password accounts get a link from Settings → Sharing or the share screen (`accounts:sendOobCode`, `VERIFY_EMAIL`), then renew their token.
+- The rules only accept a share whose `fromEmail` is the sender's own confirmed email, and only the fields listed below.
 - Plain payload JSON (platform neutral): {"v":1,"kind":"bankCard|discountCard|password|note","title","number","holder","expiry","cvv","pin","login","secret","website","notes","colorIndex"}
 - Sender: ephemeral P-256 key e; z = ECDH(e.priv, recipient.pub); salt = 16 random; k = HKDF-SHA256(z, salt, info = "securecardwallet-share-v1" || e.pub(65) || recipient.pub(65), 32); box = AES-GCM(k, payload).
 - `/shares/{auto}` = { from: uid, fromEmail, to: recipientUid, toEmail (shown in sender's Sent list), mode: "once"|"keep", kind, epk: b64(e.pub), salt, box, createdAt ms, expiresAt ms }

@@ -81,6 +81,8 @@ object FirebaseAuthRest {
         .put("postBody", "access_token=${URLEncoder.encode(accessToken, "UTF-8")}&providerId=google.com")
         .put("requestUri", "http://localhost").put("returnSecureToken", true).put("returnIdpCredential", true)), "Google")
     suspend fun resetPassword(email: String) { post("sendOobCode", JSONObject().put("requestType", "PASSWORD_RESET").put("email", email)) }
+    /** Emails a link that confirms the address belongs to this person. */
+    suspend fun sendConfirmation(idToken: String) { post("sendOobCode", JSONObject().put("requestType", "VERIFY_EMAIL").put("idToken", idToken)) }
     suspend fun delete(idToken: String) { post("delete", JSONObject().put("idToken", idToken)) }
     suspend fun refresh(refresh: String): Pair<String, String> = withContext(Dispatchers.IO) {
         val r = Http.call("POST", "https://securetoken.googleapis.com/v1/token?key=$FIREBASE_API_KEY",
@@ -95,6 +97,13 @@ data class Session(val uid: String, val email: String, val provider: String, val
     companion object {
         fun fromJson(s: String) = runCatching { JSONObject(s).let { Session(it.getString("uid"), it.optString("email"), it.optString("provider"), it.optString("idToken"), it.optString("refreshToken"), it.optLong("issued")) } }.getOrNull()
     }
+}
+
+object IdToken {
+    /** Whether the token says its email is confirmed. Only used to guide the person; the server's rules decide. */
+    fun emailConfirmed(token: String): Boolean = runCatching {
+        JSONObject(Base64.getUrlDecoder().decode(token.split(".")[1]).decodeToString()).optBoolean("email_verified")
+    }.getOrDefault(false)
 }
 
 object Validation {
@@ -127,11 +136,17 @@ class AccountStore(private val prefs: SharedPreferences, private val secure: Sec
         recoveryCode = code; recoveryConfirmed = confirmed
         secure.put("recovery.code", code); prefs.edit().putBoolean("recovery.confirmed", confirmed).apply()
     }
-    suspend fun freshToken(): String? {
+    /** `renew` asks for a new token even if this one is still valid, to pick up a just-confirmed email. */
+    suspend fun freshToken(renew: Boolean = false): String? {
         val s = session ?: return null
-        if (System.currentTimeMillis() - s.issued < 45 * 60_000L) return s.idToken
+        if (!renew && System.currentTimeMillis() - s.issued < 45 * 60_000L) return s.idToken
         return runCatching { val (id, rt) = FirebaseAuthRest.refresh(s.refreshToken); saveSession(s.copy(idToken = id, refreshToken = rt, issued = System.currentTimeMillis())); id }.getOrNull()
     }
+    /** Sends the confirmation link; returns what to tell the person. */
+    suspend fun sendConfirmation(): String = try {
+        FirebaseAuthRest.sendConfirmation(freshToken() ?: throw AuthException("Session expired. Please sign in again."))
+        "Link sent to ${session?.email}. Open it, then come back and tap \"I've confirmed\"."
+    } catch (e: Exception) { e.message ?: "Couldn't send the link." }
     var providers by mutableStateOf(listOf<String>()); private set
     var linkMessage by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false); private set

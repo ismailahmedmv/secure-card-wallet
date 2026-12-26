@@ -25,7 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-enum class ThemeStyle(val title: String, val sub: String) { REFINED27("iOS 27 Refined Glass", "Tinted, high-contrast glass"), GLASS26("iOS 26 Liquid Glass", "Clear glass over colour") }
+enum class ThemeStyle(val title: String, val sub: String) { REFINED27("Refined Glass", "Tinted, high-contrast glass"), GLASS26("Clear Glass", "Clear glass over colour") }
 enum class ThemeMode(val title: String) { SYSTEM("Automatic"), LIGHT("Light"), DARK("Dark") }
 
 class ThemeSettings(private val prefs: SharedPreferences?) {

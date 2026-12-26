@@ -19,6 +19,8 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "1.1.0"
+        // Sentry DSN for crash reports (send-only, safe to commit). Empty = reporting off.
+        buildConfigField("String", "SENTRY_DSN", "\"https://0e25efb749c6c089f066fd34ba7e510e@o4512606591647744.ingest.us.sentry.io/4512606595252224\"")
     }
     signingConfigs {
         create("release") {
@@ -47,7 +49,15 @@ android {
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    // Android Lint (run by scripts/check.sh). Old findings live in lint-baseline.xml,
+    // so only new problems fail; accessibility and security checks are errors.
+    lint {
+        baseline = file("lint-baseline.xml")
+        abortOnError = true
+        checkReleaseBuilds = true
+        error += listOf("ContentDescription", "ClickableViewAccessibility", "HardcodedDebugMode", "SetJavaScriptEnabled", "TrustAllX509TrustManager", "LogConditional")
+    }
 }
 
 dependencies {
@@ -64,6 +74,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
     implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Crash reporting only (no replay, NDK or performance modules)
+    implementation("io.sentry:sentry-android-core:8.68.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

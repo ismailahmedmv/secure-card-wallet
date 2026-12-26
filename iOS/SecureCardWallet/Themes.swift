@@ -4,7 +4,7 @@ import Observation
 enum ThemeStyle: String, CaseIterable, Identifiable {
     case refined27, glass26
     var id: String { rawValue }
-    var title: String { self == .refined27 ? "iOS 27 Refined Glass" : "iOS 26 Liquid Glass" }
+    var title: String { self == .refined27 ? "Refined Glass" : "Clear Glass" }
     var subtitle: String { self == .refined27 ? "Frosted, high contrast, calm" : "Clear, colourful, playful" }
 }
 

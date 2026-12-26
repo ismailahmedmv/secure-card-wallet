@@ -367,6 +367,7 @@ struct SettingsView: View {
     @Environment(LockManager.self) private var lock
     @AppStorage("bio") private var bio = true
     @AppStorage("hideOnSwitch") private var privacyBlur = true
+    @State private var crashReports = CrashReporting.userEnabled
     @State private var confirmErase = false
     @State private var confirmPIN = false
 
@@ -392,12 +393,17 @@ struct SettingsView: View {
                 }
                 BackupSection()
                 Section("Appearance") {
-                    NavigationLink { ThemePicker() } label: { LabeledContent { Text(ThemeSettings.shared.style == .refined27 ? "iOS 27" : "iOS 26") } label: { TileLabel("Theme", systemImage: "paintbrush.fill") } }.accessibilityIdentifier("themeLink")
+                    NavigationLink { ThemePicker() } label: { LabeledContent { Text(ThemeSettings.shared.style.title) } label: { TileLabel("Theme", systemImage: "paintbrush.fill") } }.accessibilityIdentifier("themeLink")
                     NavigationLink { AppIconPicker() } label: { TileLabel("App Icon", systemImage: "app.badge.fill") }.accessibilityIdentifier("appIconLink")
                 }
                 Section("Vault") {
                     ForEach(ItemKind.allCases) { k in LabeledContent { Text("\(store.items(of: k).count)") } label: { TileLabel(k.title + "s", systemImage: k.symbol) } }
                     LabeledContent { Text("\(store.expiringCount)").foregroundStyle(store.expiringCount > 0 ? .orange : .secondary) } label: { TileLabel("Expiring / expired cards", systemImage: "calendar.badge.exclamationmark") }
+                }
+                Section(footer: Text("Only the crash type, where in the code it happened, the app version and the device model. Never your cards, passwords, notes, email or screen.")) {
+                    Toggle(isOn: $crashReports) { TileLabel("Send crash reports", systemImage: "ladybug.fill") }
+                        .accessibilityIdentifier("toggle.crashReports")
+                        .onChange(of: crashReports) { _, on in CrashReporting.userEnabled = on }
                 }
                 Section("About security") {
                     Text("Everything is encrypted on this device with AES-256-GCM. The key lives in the Keychain (this device only) and your PIN is salted and hashed. Backups are encrypted with your recovery code before they leave the device, so nobody else — including us — can read them.")

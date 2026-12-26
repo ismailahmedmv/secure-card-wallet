@@ -1,0 +1,12 @@
+# Secret scanning config for gitleaks (run by scripts/check.sh on the Mac).
+title = "Secure Card Wallet"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public by design: the Firebase web API key ships inside the apps and only identifies the Firebase project. Access is controlled by Firestore rules and Firebase Auth. Plus a Swift type name that looks like a key."
+regexes = [
+  '''^AIzaSyA-0EHDIAMe-uF0coZ7SvsBBigyfrZF1EE$''',
+  '''^P256\.KeyAgreement\.PrivateKey$''',
+]

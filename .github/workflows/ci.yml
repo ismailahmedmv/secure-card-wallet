@@ -1,0 +1,68 @@
+name: Tests
+
+# Started by hand only: Actions tab > Tests > Run workflow.
+# Run it only while the repository is public, when standard machines are free.
+# In a private repository every run uses the account's monthly minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: What to test
+        type: choice
+        options: [all, android, ios]
+        default: all
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android unit tests
+    if: ${{ !github.event.repository.private && inputs.platform != 'ios' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        run: scripts/test.sh android
+      - name: Save the report if a test fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-report
+          path: Android/app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ios:
+    name: iPhone ${{ matrix.suite }} tests
+    if: ${{ !github.event.repository.private && inputs.platform != 'android' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, ui]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Test
+        run: scripts/test.sh ios-${{ matrix.suite }}
+      - name: Save the results if a test fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-${{ matrix.suite }}-results
+          path: build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

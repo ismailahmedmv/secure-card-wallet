@@ -194,11 +194,26 @@ fun copyExpiring(ctx: Context, value: String, ms: Long) {
 }
 
 @Composable
-fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultStore, google: GoogleAuthorizer, lock: LockManager, sync: SyncManager,
+fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultStore, google: GoogleAuthorizer, lock: LockManager, sync: SyncManager, shares: ShareCenter,
                     row: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, Color, (@Composable () -> Unit), (() -> Unit)?) -> Unit,
                     section: @Composable (String, @Composable ColumnScope.() -> Unit) -> Unit) {
     val scope = rememberCoroutineScope(); val ctx = LocalContext.current
     var showCode by remember { mutableStateOf(false) }; var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }; var deleteError by remember { mutableStateOf<String?>(null) }; var reauth by remember { mutableStateOf(false) }
+    // Deletes the Firebase account first; only then its synced vault, sharing data, Drive backup and this device's data.
+    fun deleteAccount() { if (deleting) return; deleting = true; deleteError = null; scope.launch {
+        val driveWasOn = backup.driveOn
+        val outcome = AccountDeletion.run(deleteAuth = { account.deleteAuthAccount() },
+            removeData = { d ->
+                sync.deleteRemote(d.uid, d.token); shares.deleteAll(d.uid, d.email, d.token)
+                if (driveWasOn) runCatching { backup.drive.delete(d.uid) } },
+            wipeLocal = { store.eraseAll(); lock.resetPin(); google.signOut(); backup.setDrive(false) })
+        when (outcome) {
+            is AccountDeletion.Outcome.NeedsReauth -> reauth = true
+            is AccountDeletion.Outcome.Failed -> deleteError = outcome.message
+            else -> {}
+        }
+        deleting = false } }
     var restoreMsg by remember { mutableStateOf<String?>(null) }; var iconPicker by remember { mutableStateOf(false) }
     var currentIcon by remember { mutableStateOf(AppIcons.current(ctx)) }; var themePicker by remember { mutableStateOf(false) }
     val themeSettings = LocalThemeSettings.current
@@ -208,7 +223,8 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         row(Icons.AutoMirrored.Rounded.Logout, "Back up & sign out", LocalContentColor.current, {}) {
             scope.launch { sync.syncNow(store, account); if (backup.driveOn) backup.backupNow(store, account); store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
         }
-        row(Icons.Rounded.PersonRemove, "Delete account", Color(0xFFFF6B6B), {}) { confirmDelete = true }
+        row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", Color(0xFFFF6B6B), {}) { if (!deleting) confirmDelete = true }
+        deleteError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFFA94D), modifier = Modifier.padding(bottom = 8.dp).testTag("deleteError")) }
     }
     section("Encrypted backup") {
         row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { Switch(backup.driveOn, { on ->
@@ -235,11 +251,9 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     restoreMsg?.let { m -> AlertDialog(onDismissRequest = { restoreMsg = null }, title = { Text("Restore") }, text = { Text(m) }, confirmButton = { TextButton(onClick = { restoreMsg = null }) { Text("OK") } }) }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete your account?") },
         text = { Text("This deletes your account, your Google Drive backup and everything on this device. It can't be undone.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch {
-            runCatching { account.session?.uid?.let { if (backup.driveOn) backup.drive.delete(it) } }
-            sync.deleteRemote(account)
-            runCatching { account.deleteAccount() }; account.signOut(); store.eraseAll(); lock.resetPin(); google.signOut(); backup.setDrive(false) } }) { Text("Delete", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; deleteAccount() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
+    if (reauth) ReauthDialog(account, google, onDismiss = { reauth = false }) { reauth = false; deleteAccount() }
     if (iconPicker) AlertDialog(onDismissRequest = { iconPicker = false }, title = { Text("App icon") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { AppIcons.all.chunked(4).forEach { rowIcons ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { rowIcons.forEach { o ->
@@ -249,4 +263,29 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
                 } } }
         } }
     }, confirmButton = { TextButton(onClick = { iconPicker = false }) { Text("Done") } })
+}
+
+/** Asks the person to confirm their sign-in again before the account is deleted (Firebase requires a recent sign-in). */
+@Composable
+fun ReauthDialog(account: AccountStore, google: GoogleAuthorizer, onDismiss: () -> Unit, onConfirmed: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var pw by remember { mutableStateOf("") }; var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { account.refreshProviders() }
+    val s = account.session
+    val hasPassword = "password" in account.providers || (account.providers.isEmpty() && s?.provider == "Email")
+    val hasGoogle = "google.com" in account.providers || s?.provider == "Google"
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Confirm it's you") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("For your security, confirm it's you to delete ${s?.email?.ifBlank { null } ?: "this account"}. Nothing has been deleted yet.")
+            if (hasPassword) OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth().testTag("reauthPassword"))
+            if (hasGoogle) OutlinedButton(onClick = { scope.launch { error = account.reauthenticateGoogle(google); if (error == null) onConfirmed() } },
+                enabled = !account.busy, modifier = Modifier.fillMaxWidth()) { Text("Confirm with Google") }
+            if (account.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let { Text(it, color = Color(0xFFFFA94D), fontSize = 13.sp, modifier = Modifier.testTag("reauthError")) }
+        }
+    }, confirmButton = { if (hasPassword) TextButton(onClick = { scope.launch { error = account.reauthenticatePassword(pw); if (error == null) onConfirmed() } },
+            enabled = pw.isNotEmpty() && !account.busy, modifier = Modifier.testTag("reauthConfirm")) { Text("Confirm and delete", color = Color(0xFFFF6B6B)) } },
+       dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

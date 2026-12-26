@@ -25,6 +25,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import org.json.JSONArray
@@ -123,7 +125,11 @@ class ShareCenter(val disabled: Boolean = false) {
         fun mayCreateKey(code: String, vault: SyncManager.Meta?) = vault == null || SyncManager.verify(code, vault)
     }
 
-    /** Load or create this account's key pair (private key sealed with the recovery code) and publish the public key. */
+    /** Held while a key pair or share is being written, and during account deletion, so nothing is published again after it was deleted. */
+    private val writing = Mutex()
+    suspend fun <T> paused(work: suspend () -> T): T = writing.withLock { work() }
+
+    /** Load or create this account's key pair (private key sealed with the recovery code) and publish the public key. Call with [writing] held. */
     private fun myKey(account: AccountStore, token: String): ShareKey {
         val s = account.session ?: throw SyncException("Sign in first."); val code = account.recoveryCode ?: throw SyncException("Set up your recovery code first.")
         val fs = Firestore(token)
@@ -157,7 +163,7 @@ class ShareCenter(val disabled: Boolean = false) {
             if (me.email.isBlank()) throw SyncException("Sharing needs an email address. Add one in Settings → Sign-in methods.")
             val t = account.freshToken() ?: throw SyncException("Sign in again.")
             val target = email.trim().lowercase()
-            withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) { writing.withLock {
                 myKey(account, t)
                 if (needsConfirmation) throw SyncException("Confirm your email address first.")
                 val d = Firestore(t).get("directory/${ShareCrypto.emailHash(target)}") ?: throw SyncException("No Secure Card Wallet user with that email. Ask them to update the app, open Settings and confirm their email if asked.")
@@ -169,7 +175,7 @@ class ShareCenter(val disabled: Boolean = false) {
                     .put("toEmail", Firestore.str(target)).put("mode", Firestore.str(if (once) "once" else "keep")).put("kind", Firestore.str(PortableItem.of(item).kind))
                     .put("epk", Firestore.str(b.encodeToString(sealed.epk))).put("salt", Firestore.str(b.encodeToString(sealed.salt))).put("box", Firestore.str(sealed.box))
                     .put("createdAt", Firestore.int(now)).put("expiresAt", Firestore.int(now + (if (once) 24L else 24L * 30) * 3_600_000L)))
-            }
+            } }
             message = if (once) "Sent a one-time view to $target." else "Shared a copy with $target."
             refresh(account); true
         } catch (e: Exception) { message = e.message ?: "Sharing failed."; false } finally { busy = false }
@@ -190,7 +196,7 @@ class ShareCenter(val disabled: Boolean = false) {
         val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
         val now = System.currentTimeMillis()
         withContext(Dispatchers.IO) {
-            runCatching { myKey(account, t) }
+            runCatching { writing.withLock { myKey(account, t) } }
             runCatching { Firestore.query(t, "shares", "to", uid).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
                 rows.filter { it.expiresAt < now || it.id in finished }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
                 withContext(Dispatchers.Main) { inbox = rows.filter { it.expiresAt >= now && it.id !in finished }.sortedByDescending { it.createdAt } } }
@@ -203,22 +209,27 @@ class ShareCenter(val disabled: Boolean = false) {
     suspend fun open(s: Share, account: AccountStore): SharePayload {
         val t = account.freshToken() ?: throw SyncException("Couldn't reach the server. Try again.")
         return withContext(Dispatchers.IO) {
-            val d = Base64.getDecoder(); val k = myKey(account, t)
+            val d = Base64.getDecoder(); val k = writing.withLock { myKey(account, t) }
             runCatching { ShareCrypto.open(d.decode(s.epk), d.decode(s.salt), s.box, k)?.let { SharePayload.decode(it.decodeToString()) } }.getOrNull()
                 ?: throw SyncException("This share couldn't be opened. Ask the sender to share it again.")
         }
     }
 
-    /** Removes this account's key pair, directory entry and every share it sent or received. Works right after the account is deleted. */
+    /** Removes this account's directory entry, every share it sent or received, and its key pair. Throws when something couldn't be deleted. */
     suspend fun deleteAll(uid: String, email: String, t: String) {
         if (disabled) return
+        cache = null; published = null   // first, so a deletion that stops halfway is published again
         withContext(Dispatchers.IO) {
             val fs = Firestore(t)
-            for (field in listOf("from", "to")) runCatching { Firestore.query(t, "shares", field, uid).forEach { (id, _) -> runCatching { fs.delete("shares/$id") } } }
-            if (email.isNotBlank()) runCatching { fs.delete("directory/${ShareCrypto.emailHash(email)}") }
-            runCatching { fs.delete("keys/$uid") }
+            // The directory entry first, so nobody can send this account anything new. The server refuses to delete one that isn't there.
+            val entry = "directory/${ShareCrypto.emailHash(email)}"
+            if (email.isNotBlank() && fs.get(entry)?.let { Firestore.str(it, "uid") } == uid) fs.delete(entry)
+            fun shares() = listOf("from", "to").flatMap { Firestore.query(t, "shares", it, uid) }.map { it.first }
+            shares().forEach { runCatching { fs.delete("shares/$it") } }   // the other person may have just deleted it
+            if (shares().isNotEmpty()) throw SyncException("Some shares couldn't be deleted.")
+            fs.delete("keys/$uid")
         }
-        inbox = emptyList(); sent = emptyList(); cache = null; published = null
+        inbox = emptyList(); sent = emptyList()
     }
 
     suspend fun remove(s: Share, account: AccountStore) {

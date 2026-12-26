@@ -27,8 +27,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Dim: Color @Composable @ReadOnlyComposable get() = LocalContentColor.current.copy(alpha = 0.65f)
 
@@ -218,20 +220,22 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     val scope = rememberCoroutineScope(); val platform = LocalPlatform.current
     var showCode by remember { mutableStateOf(false) }; var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }; var deleteError by remember { mutableStateOf<String?>(null) }; var reauth by remember { mutableStateOf(false) }
-    // Deletes the Firebase account first; only then its synced vault, sharing data, Drive backup and this device's data.
-    fun deleteAccount() { if (deleting) return; deleting = true; deleteError = null; scope.launch {
-        val driveWasOn = backup.driveOn
-        val outcome = AccountDeletion.run(deleteAuth = { account.deleteAuthAccount() },
-            removeData = { d ->
-                sync.deleteRemote(d.uid, d.token); shares.deleteAll(d.uid, d.email, d.token)
-                if (driveWasOn) runCatching { backup.drive.delete(d.uid) } },
-            wipeLocal = { store.eraseAll(); lock.resetPin(); google.signOut(); backup.setDrive(false) })
+    // Runs to the end even if this screen closes.
+    fun deleteAccount() { if (deleting) return; deleting = true; deleteError = null; scope.launch { withContext(NonCancellable) {
+        while (backup.busy) delay(100)
+        val outcome = sync.paused { shares.paused { AccountDeletion.run(prepare = account::deletionAccess,
+            removeData = { a ->
+                shares.deleteAll(a.uid, a.email, a.token); sync.deleteRemote(a.uid, a.token)
+                // The person's own Drive. If Google refuses, that mustn't keep them from deleting the account.
+                if (backup.driveOn) runCatching { backup.drive.delete(a.uid) } },
+            deleteAuth = account::deleteAuthAccount,
+            wipeLocal = { store.eraseAll(); lock.resetPin(); google.signOut(); backup.setDrive(false) }) } }
         when (outcome) {
             is AccountDeletion.Outcome.NeedsReauth -> reauth = true
             is AccountDeletion.Outcome.Failed -> deleteError = outcome.message
             else -> {}
         }
-        deleting = false } }
+        deleting = false } } }
     var restoreMsg by remember { mutableStateOf<String?>(null) }; var iconPicker by remember { mutableStateOf(false) }
     var currentIcon by remember { mutableStateOf(platform.currentIcon()) }; var themePicker by remember { mutableStateOf(false) }
     val themeSettings = LocalThemeSettings.current
@@ -308,7 +312,7 @@ fun ReauthDialog(account: AccountStore, google: GoogleAuthorizer, onDismiss: () 
     val hasGoogle = "google.com" in account.providers || s?.provider == "Google"
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Confirm it's you") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("For your security, confirm it's you to delete ${s?.email?.ifBlank { null } ?: "this account"}. Nothing has been deleted yet.")
+            Text("For your security, confirm it's you to delete ${s?.email?.ifBlank { null } ?: "this account"}. Your account hasn't been deleted yet.")
             if (hasPassword) OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth().testTag("reauthPassword"))

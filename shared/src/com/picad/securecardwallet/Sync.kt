@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -204,13 +205,22 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
     suspend fun deleteRemote(account: AccountStore) {
         if (disabled) return
         val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
-        deleteRemote(uid, t)
+        runCatching { deleteRemote(uid, t) }
     }
-    /** Same, with an explicit token: used right after the account itself is deleted. */
+    /** Same, for deleting the account: throws when something couldn't be deleted. */
     suspend fun deleteRemote(uid: String, t: String) {
         if (disabled) return
-        withContext(Dispatchers.IO) { runCatching { val fs = Firestore(t)
-            fs.list("vaults/$uid/items").forEach { (id, _) -> runCatching { fs.delete("vaults/$uid/items/$id") } }; fs.delete("vaults/$uid") } }
+        withContext(Dispatchers.IO) {
+            val fs = Firestore(t)
+            fs.list("vaults/$uid/items").forEach { (id, _) -> fs.delete("vaults/$uid/items/$id") }
+            fs.delete("vaults/$uid")
+        }
+    }
+    /** Keeps sync from running during [work], so it can't put back what is being deleted. */
+    suspend fun <T> paused(work: suspend () -> T): T {
+        while (busy) delay(100)
+        busy = true
+        return try { work() } finally { busy = false }
     }
 }
 

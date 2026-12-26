@@ -3,6 +3,7 @@ package com.picad.securecardwallet
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -99,9 +100,12 @@ data class Session(val uid: String, val email: String, val provider: String, val
 }
 
 object IdToken {
+    private fun claims(token: String) = JSONObject(Base64.getUrlDecoder().decode(token.split(".")[1]).decodeToString())
+    /** Seconds between the last real sign-in and this token. Uses the server's times only, so a wrong clock here doesn't matter. */
+    fun signInAge(token: String): Long? = runCatching { claims(token).let { it.getLong("iat") - it.getLong("auth_time") } }.getOrNull()
     /** Whether the token says its email is confirmed. Only used to guide the person; the server's rules decide. */
     fun emailConfirmed(token: String): Boolean = runCatching {
-        JSONObject(Base64.getUrlDecoder().decode(token.split(".")[1]).decodeToString()).optBoolean("email_verified")
+        claims(token).optBoolean("email_verified")
     }.getOrDefault(false)
 }
 
@@ -178,19 +182,16 @@ class AccountStore(private val prefs: Prefs, private val secure: SecurePrefs) {
         prefs.edit().remove("recovery.confirmed").remove("drive.on").apply()
     }
 
-    /**
-     * Deletes the Firebase account only, and signs out. Throws [AuthException] and changes nothing if Firebase refuses
-     * (for example CREDENTIAL_TOO_OLD_LOGIN_AGAIN when the last sign-in is over about 5 minutes old).
-     * Returns a token that stays valid for about an hour, so the caller can still remove the account's data.
-     */
-    suspend fun deleteAuthAccount(): AccountDeletion.Deleted {
+    /** A new token for deleting this account. Throws, with nothing deleted, when the sign-in is too old for Firebase to allow it. */
+    suspend fun deletionAccess(): AccountDeletion.Access {
         val s = session ?: throw AuthException("Sign in again to delete your account.", "NO_SESSION")
         val (id, rt) = FirebaseAuthRest.refresh(s.refreshToken)
         saveSession(s.copy(idToken = id, refreshToken = rt, issued = System.currentTimeMillis()))
-        FirebaseAuthRest.delete(id)
-        signOut()
-        return AccountDeletion.Deleted(s.uid, s.email, id)
+        if (!AccountDeletion.recentSignIn(id)) "CREDENTIAL_TOO_OLD_LOGIN_AGAIN".let { throw AuthException(FirebaseAuthRest.friendly(it), it) }
+        return AccountDeletion.Access(s.uid, s.email, id)
     }
+    /** Deletes the Firebase account and signs out. */
+    suspend fun deleteAuthAccount(access: AccountDeletion.Access) { FirebaseAuthRest.delete(access.token); signOut() }
 
     /** Confirms the signed-in person again. Only the same account is accepted; returns an error message or null. */
     private suspend fun reauthenticate(work: suspend () -> Session): String? {
@@ -207,18 +208,22 @@ class AccountStore(private val prefs: Prefs, private val secure: SecurePrefs) {
         val access = google.accessToken(true) ?: throw AuthException("Google sign-in was cancelled."); FirebaseAuthRest.signInGoogle(access) }
 }
 
-/** Order of an account deletion: the Firebase account first, then its data. A refusal leaves everything untouched. */
+/** Order of an account deletion: its data first, then the account, so nothing is left on the server without an owner. */
 object AccountDeletion {
-    data class Deleted(val uid: String, val email: String, val token: String)
+    data class Access(val uid: String, val email: String, val token: String)
     sealed class Outcome { object Done : Outcome(); object NeedsReauth : Outcome(); data class Failed(val message: String) : Outcome() }
     private val reauthCodes = listOf("CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED", "USER_TOKEN_EXPIRED", "INVALID_ID_TOKEN")
     fun needsReauth(code: String) = reauthCodes.any { code.startsWith(it) }
+    /** Firebase's limit is 5 minutes. The last one is kept for deleting the data. */
+    fun recentSignIn(token: String) = (IdToken.signInAge(token) ?: Long.MAX_VALUE) < 4 * 60
 
-    suspend fun run(deleteAuth: suspend () -> Deleted, removeData: suspend (Deleted) -> Unit, wipeLocal: () -> Unit): Outcome {
-        val gone = try { deleteAuth() }
-            catch (e: AuthException) { return if (needsReauth(e.code)) Outcome.NeedsReauth else Outcome.Failed(e.message ?: "Couldn't delete your account.") }
-            catch (e: Exception) { return Outcome.Failed(e.message ?: "Couldn't delete your account.") }
-        runCatching { removeData(gone) }   // the account is gone either way; best effort for its data
+    /** A failure stops everything after it. The account and this device's items are still there then, so the person can try again. */
+    suspend fun run(prepare: suspend () -> Access, removeData: suspend (Access) -> Unit, deleteAuth: suspend (Access) -> Unit, wipeLocal: () -> Unit): Outcome {
+        try { val access = prepare(); removeData(access); deleteAuth(access) }
+        catch (e: CancellationException) { throw e }
+        catch (e: AuthException) { return if (needsReauth(e.code)) Outcome.NeedsReauth else Outcome.Failed(e.message ?: "Couldn't delete your account.") }
+        catch (e: SyncException) { return Outcome.Failed("Couldn't delete all your data, so your account is still here. Try again.") }
+        catch (e: Exception) { return Outcome.Failed("No connection. Check your internet and try again.") }
         wipeLocal()
         return Outcome.Done
     }

@@ -23,8 +23,13 @@ on:
         type: boolean
         default: true
 
-  # From the Tests workflow, which has no Store values: this makes the signed copy too.
+  # From the Tests workflow, which has no Store values.
   workflow_call:
+    inputs:
+      signed_copy:
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -56,10 +61,10 @@ jobs:
       - name: Test and build the app
         run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain test createDistributable --no-daemon --stacktrace
 
-      # The self-signed certificate's private key can't be exported and disappears with this machine.
+      # The self-signed certificate's private key can't be exported, and check-signed-copy.ps1 deletes it.
       - name: Make the package
         env:
-          SIGNED_COPY: ${{ inputs.signed_copy != false }}
+          SIGNED_COPY: ${{ inputs.signed_copy }}
           IDENTITY_NAME: ${{ inputs.identity_name || vars.MSIX_IDENTITY_NAME || 'PICAD.SecureCardWallet' }}
           PUBLISHER: ${{ inputs.publisher || vars.MSIX_PUBLISHER || 'CN=PICAD PVT LTD' }}
           PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || vars.MSIX_PUBLISHER_DISPLAY_NAME || 'PICAD PVT LTD' }}
@@ -67,7 +72,7 @@ jobs:
 
       # Windows PowerShell, because the app package commands don't work in every PowerShell 7.
       - name: Install the signed copy and open it
-        if: ${{ inputs.signed_copy != false }}
+        if: ${{ inputs.signed_copy }}
         shell: powershell
         run: ./packaging/check-signed-copy.ps1
 
@@ -78,5 +83,5 @@ jobs:
             Windows/build/msix/*.msix
             Windows/build/msix/*.cer
           if-no-files-found: error
-          retention-days: 5
+          retention-days: 14
           compression-level: 0

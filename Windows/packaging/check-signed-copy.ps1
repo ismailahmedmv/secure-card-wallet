@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
   Installs the signed copy made by "make-msix.ps1 -TestSign", opens it, checks that it runs, and removes it again.
+  Also deletes the private key it was signed with.
 .DESCRIPTION
   Made for GitHub's throwaway machines. Needs Windows PowerShell as administrator. It stops if the app is already installed,
   because removing the app also deletes its vault.
@@ -17,7 +18,18 @@ if (Get-AppxPackage -Name $name) { throw "$name is already installed here. Nothi
 Add-Type -Namespace Scw -Name Display -MemberDefinition '[DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr window, out uint affinity);'
 $hiddenFromCapture = 0x11   # WDA_EXCLUDEFROMCAPTURE
 
-$cert = Import-Certificate -FilePath (Join-Path $msixDir 'test-certificate.cer') -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+# The files people download hold only the public part. The private key was needed once, so it goes now.
+$certFile = Join-Path $msixDir 'test-certificate.cer'
+if ((New-Object Security.Cryptography.X509Certificates.X509Certificate2 $certFile).HasPrivateKey) { throw "$certFile holds the private key." }
+$signature = Get-AuthenticodeSignature $packages[0].FullName
+$thumbprint = $signature.SignerCertificate.Thumbprint
+$key = Get-Item "Cert:\CurrentUser\My\$thumbprint"
+if (-not $key.HasPrivateKey) { throw 'The signing certificate was not found on this machine.' }
+Remove-Item $key.PSPath -DeleteKey
+if (Test-Path "Cert:\CurrentUser\My\$thumbprint") { throw 'The signing key is still on this machine.' }
+Write-Host "Signed by $($signature.SignerCertificate.Subject). Private key deleted."
+
+$cert = Import-Certificate -FilePath $certFile -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 try {
     Add-AppxPackage -Path $packages[0].FullName
     $package = Get-AppxPackage -Name $name

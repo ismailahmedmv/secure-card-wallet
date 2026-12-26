@@ -29,6 +29,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
+tasks.test { testLogging { events("passed", "skipped", "failed") } }
+
 // Build settings the app reads at run time.
 val appConfig by tasks.registering(WriteProperties::class) {
     destinationFile = layout.buildDirectory.file("generated/appconfig/app.properties")

@@ -80,12 +80,18 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
         setContent {
             CompositionLocalProvider(LocalPlatform provides platform) { VaultApp(store, lock, account, backup, this, sync, shares, theme, onBiometric = ::biometric) }
         }
+        if (savedInstanceState == null) deleteScanPhoto(this)
         if (account.recoveryReady && lock.hasPin && lock.biometricEnabled) biometric()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (ScanVisit.expired) { ScanVisit.end(); lock.lock() }
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && pending == null) lock.lock()
+        if (!isChangingConfigurations && pending == null && !ScanVisit.open) lock.lock()
     }
 
     private fun biometric() {

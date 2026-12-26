@@ -6,6 +6,7 @@ import android.net.Uri
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,6 +76,22 @@ object PhotoCardReader {
     }
 }
 
+/**
+ * Set while the camera, photo picker or barcode scanner is open for us. Those are other apps' screens, so Android stops
+ * ours; locking then would throw the scan away. After two minutes the app locks as usual.
+ */
+object ScanVisit {
+    private var since: Long? = null
+    fun begin() { since = SystemClock.elapsedRealtime() }
+    fun end() { since = null }
+    val open get() = since != null
+    val expired get() = since?.let { SystemClock.elapsedRealtime() - it > 2 * 60_000 } ?: false
+}
+
+private fun scanFolder(ctx: Context) = File(ctx.cacheDir, "scan")
+/** The camera's picture shows a real card, so it never stays on the device longer than needed. */
+fun deleteScanPhoto(ctx: Context) { scanFolder(ctx).deleteRecursively() }
+
 // ---------------------------------------------------------------- editor UI
 
 @Composable
@@ -100,32 +117,40 @@ fun CameraAndNfcControls(item: VaultItem, onChange: (VaultItem) -> Unit) {
         busy = true; message = null
         scope.launch {
             runCatching { PhotoCardReader.read(ctx, uri, barcode = !bank) }.onSuccess(::apply).onFailure { message = "Couldn't read that image." }
+            deleteScanPhoto(ctx)
             busy = false
         }
     }
 
-    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) photoUri?.let(::readUri) }
-    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(::readUri) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        ScanVisit.end(); val uri = photoUri
+        if (ok && uri != null) readUri(uri) else deleteScanPhoto(ctx)
+    }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> ScanVisit.end(); uri?.let(::readUri) }
 
     DisposableEffect(Unit) { onDispose { activity?.let(NfcCardReader::stop) } }
 
     Text(if (bank) "ADD FASTER" else "SCAN", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (bank) ScanTile("Camera", Icons.Rounded.PhotoCamera, Modifier.weight(1f).testTag("scan.camera")) {
-            val f = File(ctx.cacheDir, "scan").apply { mkdirs() }.let { File(it, "card.jpg") }
+            val f = scanFolder(ctx).apply { mkdirs() }.let { File(it, "card.jpg") }
             val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".scan", f)
             photoUri = uri; message = null
-            runCatching { takePicture.launch(uri) }.onFailure { message = "No camera app available." }
+            ScanVisit.begin()
+            runCatching { takePicture.launch(uri) }.onFailure { ScanVisit.end(); message = "No camera app available." }
         } else ScanTile("Barcode", Icons.Rounded.QrCodeScanner, Modifier.weight(1f).testTag("scan.camera")) {
             message = null
             scope.launch {
-                runCatching { GmsBarcodeScanning.getClient(ctx).startScan().await() }
+                ScanVisit.begin()
+                try { runCatching { GmsBarcodeScanning.getClient(ctx).startScan().await() }
                     .onSuccess { b -> b.rawValue?.takeIf(String::isNotBlank)?.let { apply(CardScanResult(number = it)) } }
                     .onFailure { e -> if (e.message?.contains("cancel", true) != true) message = "Barcode scanner unavailable. Try Photo instead." }
+                } finally { ScanVisit.end() }
             }
         }
         ScanTile("Photo", Icons.Rounded.PhotoLibrary, Modifier.weight(1f).testTag("scan.photo")) {
-            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            ScanVisit.begin()
+            runCatching { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.onFailure { ScanVisit.end(); message = "No photo app available." }
         }
         if (bank && NfcCardReader.available(ctx)) ScanTile(if (nfcWaiting) "Cancel" else "Tap card", Icons.Rounded.Contactless, Modifier.weight(1f).testTag("scan.nfc")) {
             val a = activity ?: return@ScanTile

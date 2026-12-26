@@ -33,7 +33,9 @@ settings:
 packages:
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS
-    from: 8.0.0
+    # Pinned exactly so a new release can't change the build on its own.
+    # Bump on purpose once a year (see MAINTENANCE.md).
+    exactVersion: 8.0.0
 targets:
   SecureCardWallet:
     type: application

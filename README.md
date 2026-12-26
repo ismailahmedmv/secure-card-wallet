@@ -19,6 +19,12 @@ These files are kept out of git and must be placed by hand:
 
 ## Build and test
 
-- iOS: `cd iOS && xcodegen generate && xcodebuild test -project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination 'platform=iOS Simulator,name=iPhone 17'`
-- Android: `cd Android && ./gradlew testDebugUnitTest` (add `bundleRelease` for a signed bundle).
+- Every test: `scripts/test.sh` (Android anywhere; iOS too when run on a Mac). Pass `android`, `ios`, `ios-unit` or `ios-ui` to run one part.
+- Release files: `scripts/release.sh android` (signed `.aab`) or `scripts/release.sh ios` (archive and upload to TestFlight with the App Store Connect API key).
 - Live Firebase tests (`LiveCloudTests`) only run with `TEST_RUNNER_SCW_LIVE=1`.
+
+See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
+
+## CI
+
+The Tests workflow (`.github/workflows/ci.yml`) runs the Android and iPhone tests on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes.

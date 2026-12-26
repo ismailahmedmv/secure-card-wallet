@@ -80,6 +80,7 @@ ios_tests() {
 
 mac_build() {
   # The iPhone and iPad app runs on Apple silicon Macs as is. Signing is off, so this only proves that it compiles.
+  # It builds the Release version, because the tests only compile the Debug one.
   [ "$(uname)" = Darwin ] || { echo "The Mac build needs a Mac; skipping."; return 0; }
   echo "==> Mac (Designed for iPad) build"
   ios_project
@@ -88,6 +89,7 @@ mac_build() {
   xcodebuild build \
     -project SecureCardWallet.xcodeproj \
     -scheme SecureCardWallet \
+    -configuration Release \
     -destination 'platform=macOS,arch=arm64,variant=Designed for iPad' \
     CODE_SIGNING_ALLOWED=NO \
     | tee "$results/xcodebuild-mac.log" | grep -E '(error:|\*\* BUILD)'

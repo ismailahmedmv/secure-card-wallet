@@ -159,6 +159,15 @@ struct FirebaseAuthREST {
         struct R: Decodable { let kind: String? }
         let _: R = try await post("accounts:delete", ["idToken": idToken])
     }
+    /// Ends this app's "Sign in with Apple" link for the person, as Apple asks when an account is deleted.
+    /// To be called while deleting an account that has Apple as a sign-in method: after the person confirmed with Apple again, which gives the code
+    /// (it works once, for 5 minutes), and before `deleteAccount`, while the account that the ID token belongs to still exists.
+    /// Firebase does this with the Services ID, team ID, key ID and private key entered in its console under Sign-in method → Apple.
+    func revokeApple(idToken: String, authorizationCode: String) async throws {
+        struct R: Decodable {}
+        let _: R = try await post("accounts:revokeToken", ["providerId": "apple.com", "tokenType": "CODE", "token": authorizationCode, "idToken": idToken],
+                                  host: "https://identitytoolkit.googleapis.com/v2/")
+    }
     func refresh(_ s: AuthSession) async throws -> AuthSession {
         var req = URLRequest(url: URL(string: "https://securetoken.googleapis.com/v1/token?key=\(apiKey)")!)
         req.httpMethod = "POST"
@@ -183,6 +192,11 @@ enum AppleNonce {
         return String((0..<length).map { _ in chars[Int.random(in: 0..<chars.count)] })
     }
     static func sha256(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+}
+
+extension ASAuthorizationAppleIDCredential {
+    /// The code for `FirebaseAuthREST.revokeApple`, as text.
+    var authorizationCodeText: String? { authorizationCode.flatMap { String(data: $0, encoding: .utf8) } }
 }
 
 // MARK: - Google

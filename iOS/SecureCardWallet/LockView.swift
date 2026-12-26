@@ -83,3 +83,63 @@ struct LockView: View {
         entry = ""
     }
 }
+
+/// The steps of changing the PIN: the current one, a new one, and the new one again. The old PIN works until the new one is saved.
+struct PINChange {
+    enum Step { case current, new, confirm }
+    private(set) var step = Step.current
+    private(set) var message = ""
+    private var first = ""
+
+    var title: String {
+        switch step { case .current: "Enter your current PIN"; case .new: "Enter a new PIN"; case .confirm: "Enter the new PIN again" }
+    }
+
+    /// Takes the PIN that was typed for this step. Returns true once the new PIN has been saved.
+    mutating func enter(_ pin: String, verify: (String) -> Bool, save: (String) -> Void) -> Bool {
+        message = ""
+        switch step {
+        case .current: if verify(pin) { step = .new } else { message = "Incorrect PIN" }
+        case .new: first = pin; step = .confirm
+        case .confirm:
+            if pin == first { save(pin); return true }
+            message = "PINs didn't match. Try again."; step = .new
+        }
+        return false
+    }
+
+    /// The digits of what was typed, at most four. The lock screen has only the keys 0 to 9.
+    static func digits(_ typed: String) -> String { String(typed.filter { $0.isASCII && $0.isNumber }.prefix(4)) }
+}
+
+struct ChangePINSheet: View {
+    @Environment(LockManager.self) private var lock
+    @Environment(\.dismiss) private var dismiss
+    @State private var change = PINChange()
+    @State private var entry = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("4 digits", text: $entry).keyboardType(.asciiCapableNumberPad).focused($focused).accessibilityIdentifier("changePINField")
+                } header: { Text(change.title) } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !change.message.isEmpty { Text(change.message).foregroundStyle(.orange) }
+                        if change.step == .current { Text("Forgot it? Sign out, then sign in again to set a new one.") }
+                    }
+                }
+            }
+            .navigationTitle("Change PIN").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .onAppear { focused = true }
+            .onChange(of: entry) {
+                let pin = PINChange.digits(entry)
+                guard pin.count == 4 else { entry = pin; return }
+                entry = ""
+                if change.enter(pin, verify: { lock.verify($0) }, save: { lock.setPIN($0) }) { dismiss() }
+            }
+        }
+    }
+}

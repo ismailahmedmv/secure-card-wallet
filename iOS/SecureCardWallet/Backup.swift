@@ -262,9 +262,10 @@ final class LocalBackupProvider: BackupProvider {
         return nil
     }
 
-    @MainActor func backupNow(items: [VaultItem], uid: String, code: String, interactive: Bool = true) async {
+    /// Returns whether at least one provider stored the backup.
+    @discardableResult @MainActor func backupNow(items: [VaultItem], uid: String, code: String, interactive: Bool = true) async -> Bool {
         let providers = enabledProviders
-        guard !providers.isEmpty else { status = "Turn on iCloud or Google Drive backup first."; return }
+        guard !providers.isEmpty else { status = "Turn on iCloud or Google Drive backup first."; return false }
         busy = true; defer { busy = false }
         do {
             let data = try BackupCrypto.seal(items: items, uid: uid, code: code)
@@ -275,15 +276,17 @@ final class LocalBackupProvider: BackupProvider {
             }
             if !done.isEmpty { lastBackup = Date() }
             status = failed.isEmpty ? "Backed up to \(done.joined(separator: " and "))" : (done.isEmpty ? "" : "Backed up to \(done.joined(separator: " and ")). ") + failed.joined(separator: " ")
-        } catch { status = error.localizedDescription }
+            return !done.isEmpty
+        } catch { status = error.localizedDescription; return false }
     }
 
-    func scheduleAutoBackup(items: @escaping () -> [VaultItem], uid: String, code: String) {
+    /// `items` returns nil if the account has signed out by then. The wiped device must not replace the backup with an empty one.
+    func scheduleAutoBackup(items: @escaping () -> [VaultItem]?, uid: String, code: String, delay: Double = 4) {
         pending?.cancel()
         pending = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, let self else { return }
-            await self.backupNow(items: items(), uid: uid, code: code, interactive: false)
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, let latest = items() else { return }
+            await self.backupNow(items: latest, uid: uid, code: code, interactive: false)
         }
     }
 

@@ -8,6 +8,8 @@ struct AccountSection: View {
     @Environment(BackupManager.self) private var backup
     @Environment(SyncManager.self) private var sync
     @State private var confirmSignOut = false
+    @State private var signingOut = false
+    @State private var confirmUnsaved = false
     @State private var confirmDelete = false
 
     var body: some View {
@@ -15,22 +17,20 @@ struct AccountSection: View {
             LabeledContent { Text(account.session?.providerName ?? "") } label: {
                 TileLabel(account.session?.email.isEmpty == false ? account.session!.email : "Signed in", systemImage: "person.crop.circle.fill")
             }
-            Button { confirmSignOut = true } label: { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right") }
+            Button { confirmSignOut = true } label: { HStack { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right"); Spacer(); if signingOut { ProgressView() } } }
                 .accessibilityIdentifier("signOut")
             Button(role: .destructive) { confirmDelete = true } label: { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark") }
             if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
-        }
+        }.disabled(signingOut)
         SignInMethodsSection()
         SyncSection()
         .confirmationDialog("Sign out? Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Back up & sign out", role: .destructive) {
-                Task {
-                    await sync.syncNow(store: store, account: account)
-                    if let s = account.session, let code = account.recoveryCode { await backup.backupNow(items: store.items, uid: s.uid, code: code, interactive: false) }
-                    wipeAndSignOut()
-                }
-            }
+            Button("Back up & sign out", role: .destructive) { Task { await signOut() } }
         }
+        .alert("Your items aren't backed up", isPresented: $confirmUnsaved) {
+            Button("Sign out anyway", role: .destructive) { wipeAndSignOut() }
+            Button("Stay signed in", role: .cancel) {}
+        } message: { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") }
         .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
                 Task {
@@ -43,6 +43,22 @@ struct AccountSection: View {
         }
     }
     @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); lock.lock() }
+    /// Wipes this device only when its items were just synced or backed up. Otherwise it asks again first.
+    @MainActor private func signOut() async {
+        guard !signingOut else { return }
+        signingOut = true; defer { signingOut = false }
+        if await Self.syncAndBackUp(store: store, account: account, sync: sync, backup: backup) { wipeAndSignOut() } else { confirmUnsaved = true }
+    }
+    /// Returns whether the items on this device are now stored in at least one of the two places, or there are none.
+    @MainActor static func syncAndBackUp(store: VaultStore, account: AccountStore, sync: SyncManager, backup: BackupManager) async -> Bool {
+        var saved = false, items = store.items
+        repeat {   // once more if something was changed while this was working
+            saved = await sync.syncWhenFree(store: store, account: account); items = store.items
+            if !items.isEmpty, let s = account.session, let code = account.recoveryCode,   // an empty wallet never replaces the backup here
+               await backup.backupNow(items: items, uid: s.uid, code: code, interactive: false) { saved = true }
+        } while store.items != items
+        return saved || items.isEmpty
+    }
 }
 
 struct BackupSection: View {

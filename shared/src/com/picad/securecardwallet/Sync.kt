@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -152,6 +153,15 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
         return withContext(Dispatchers.IO) { meta(uid, Firestore(t)) }
     }
 
+    /** Switches this device to the synced vault's code. Returns what to tell the person, or null when it worked. */
+    suspend fun useCode(code: String, store: VaultStore, account: AccountStore): String? {
+        val m = try { remoteMeta(account) } catch (e: CancellationException) { throw e } catch (e: Exception) { return "Couldn't reach the server. Try again." }
+        if (m == null) return "This account has no synced vault any more. Close this and choose Sync now."
+        if (!verify(code, m)) return "That code doesn't match your account."
+        account.storeRecoveryCode(RecoveryCode.normalize(code).chunked(4).joinToString("-"), true); syncNow(store, account)
+        return null
+    }
+
     /** True when everything on this device is now also on the server. */
     suspend fun syncNow(store: VaultStore, account: AccountStore): Boolean {
         if (disabled || busy || !account.recoveryReady) return false
@@ -235,11 +245,8 @@ fun SyncCodeDialog(sync: SyncManager, store: VaultStore, account: AccountStore, 
             error?.let { Text(it, color = Color(0xFFFF9500)) }
         }
     }, confirmButton = { TextButton(enabled = RecoveryCode.isValid(code) && !busy, onClick = { busy = true; scope.launch {
-        val m = sync.remoteMeta(account)
-        when { m == null -> error = "Couldn't reach the server. Try again."
-            !SyncManager.verify(code, m) -> error = "That code doesn't match your account."
-            else -> { account.storeRecoveryCode(RecoveryCode.normalize(code).chunked(4).joinToString("-"), true); sync.syncNow(store, account); onDone() } }
-        busy = false } }) { Text("Unlock") } }, dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } })
+        error = null; error = sync.useCode(code, store, account)
+        busy = false; if (error == null) onDone() } }) { Text("Unlock") } }, dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } })
 }
 
 @Composable

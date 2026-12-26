@@ -40,6 +40,28 @@ struct BackupPayload: Codable {
     var createdAt: Date
     var device: String
 }
+extension BackupPayload {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version); createdAt = try c.decode(Date.self, forKey: .createdAt); device = try c.decode(String.self, forKey: .device)
+        items = try c.decode([BackupItem].self, forKey: .items).compactMap(\.vaultItem)
+    }
+}
+
+/// An item as either app writes it: the Android app names the kinds "BANK_CARD" and so on, and older iPhone backups have fractions of a millisecond in `updated`.
+struct BackupItem: Decodable {
+    /// nil when the id isn't a UUID or the kind is unknown.
+    let vaultItem: VaultItem?
+    private enum Keys: String, CodingKey { case updated }
+    private static let androidKinds = ["BANK_CARD": "bankCard", "DISCOUNT_CARD": "discountCard", "PASSWORD": "password", "NOTE": "note"]
+
+    init(from d: Decoder) throws {
+        var p = try PortableItem(from: d)   // fills in missing fields
+        p.kind = Self.androidKinds[p.kind] ?? p.kind
+        p.updated = (try? d.container(keyedBy: Keys.self).decode(Double.self, forKey: .updated)).flatMap { Int64(exactly: $0.rounded()) } ?? 0
+        vaultItem = p.vaultItem
+    }
+}
 
 struct BackupEnvelope: Codable {
     var format = "securecardwallet-backup"
@@ -74,7 +96,7 @@ enum BackupCrypto {
     static func seal(items: [VaultItem], uid: String, code: String, now: Date = Date()) throws -> Data {
         var salt = Data(count: 16)
         _ = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-        let payload = BackupPayload(items: items, createdAt: now, device: UIDevice.current.model)
+        let payload = BackupPayload(items: items, createdAt: now, device: DeviceCapabilities.deviceName)
         let plain = try JSONEncoder.backup.encode(payload)
         let box = try AES.GCM.seal(plain, using: key(code: code, salt: salt)).combined!
         let env = BackupEnvelope(uid: uid, createdAt: now, itemCount: items.count, salt: salt.base64EncodedString(), box: box.base64EncodedString())
@@ -94,7 +116,8 @@ enum BackupCrypto {
     }
 }
 
-extension JSONEncoder { static var backup: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .millisecondsSince1970; e.outputFormatting = .sortedKeys; return e } }
+/// Dates are whole milliseconds: the Android app can't read fractions.
+extension JSONEncoder { static var backup: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .custom { d, enc in var c = enc.singleValueContainer(); try c.encode(PortableItem.ms(d)) }; e.outputFormatting = .sortedKeys; return e } }
 extension JSONDecoder { static var backup: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .millisecondsSince1970; return d } }
 
 // MARK: - Providers

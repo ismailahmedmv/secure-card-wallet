@@ -155,6 +155,11 @@ struct FirebaseAuthREST {
         struct R: Decodable { let email: String? }
         let _: R = try await post("accounts:sendOobCode", ["requestType": "PASSWORD_RESET", "email": email])
     }
+    /// Emails a link that confirms the address belongs to this person.
+    func sendConfirmation(idToken: String) async throws {
+        struct R: Decodable { let email: String? }
+        let _: R = try await post("accounts:sendOobCode", ["requestType": "VERIFY_EMAIL", "idToken": idToken])
+    }
     func deleteAccount(idToken: String) async throws {
         struct R: Decodable { let kind: String? }
         let _: R = try await post("accounts:delete", ["idToken": idToken])
@@ -172,6 +177,18 @@ struct FirebaseAuthREST {
         var n = s; n.idToken = r.id_token; n.refreshToken = r.refresh_token
         n.expiresAt = Date().addingTimeInterval(Double(r.expires_in) ?? 3600)
         return n
+    }
+}
+
+enum IDToken {
+    /// Whether the token says its email is confirmed. Only used to guide the person; the server's rules decide.
+    static func emailConfirmed(_ token: String) -> Bool {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return false }
+        var b = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b.count % 4 != 0 { b += "=" }
+        guard let d = Data(base64Encoded: b), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
+        return j["email_verified"] as? Bool ?? false
     }
 }
 
@@ -228,6 +245,7 @@ enum AppleNonce {
         let fresh = try await u.refreshTokensIfNeeded()
         return fresh.accessToken.tokenString
     }
+    static var hasDrive: Bool { GIDSignIn.sharedInstance.currentUser?.grantedScopes?.contains(AppConfig.driveScope) == true }
     static var connectedEmail: String? { GIDSignIn.sharedInstance.currentUser?.profile?.email }
     static func signOut() { GIDSignIn.sharedInstance.signOut() }
 }
@@ -255,9 +273,16 @@ enum AppleNonce {
             mockCode = signedIn ? "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01" : nil
             recoveryReady = signedIn
         } else {
-            session = Keychain.get("auth.session").flatMap { try? JSONDecoder().decode(AuthSession.self, from: $0) }
-            recoveryReady = Keychain.get("recovery.code") != nil && UserDefaults.standard.bool(forKey: "recovery.confirmed")
+            recoveryReady = false
+            reload()
         }
+    }
+
+    /// Reads the saved sign-in. Called again when it couldn't be read at launch, because the device was locked.
+    func reload() {
+        guard persist, session == nil else { return }
+        session = Keychain.get("auth.session").flatMap { try? JSONDecoder().decode(AuthSession.self, from: $0) }
+        recoveryReady = Keychain.get("recovery.code") != nil && UserDefaults.standard.bool(forKey: "recovery.confirmed")
     }
 
     private var api: FirebaseAuthREST? { AppConfig.firebaseAPIKey.map { FirebaseAuthREST(apiKey: $0) } }
@@ -323,12 +348,22 @@ enum AppleNonce {
     var providers: [String] = []
     var linkMessage: String?
 
-    @MainActor func freshToken() async throws -> String {
+    /// `renew` asks for a new token even if this one is still valid, to pick up a just-confirmed email.
+    @MainActor func freshToken(renew: Bool = false) async throws -> String {
         guard var s = session else { throw AuthError.notConfigured }
         if mock { return s.idToken }
         guard let api else { throw AuthError.notConfigured }
-        if s.expiresAt.timeIntervalSinceNow < 120 { s = try await api.refresh(s); set(s) }
+        if renew || s.expiresAt.timeIntervalSinceNow < 120 { s = try await api.refresh(s); set(s) }
         return s.idToken
+    }
+
+    /// Sends the confirmation link; returns what to tell the person.
+    @MainActor func sendConfirmation() async -> String {
+        do {
+            guard let api else { throw AuthError.notConfigured }
+            try await api.sendConfirmation(idToken: try await freshToken())
+            return "Link sent to \(session?.email ?? "your email"). Open it, then come back and tap “I've confirmed”."
+        } catch { return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
     }
 
     @MainActor func refreshProviders() async {
@@ -401,21 +436,73 @@ enum AppleNonce {
         mockCode = nil; recoveryReady = false
     }
 
-    @MainActor func signOut() {
-        GoogleAuth.signOut()
+    /// `google: false` keeps the Google connection, for a caller that still has to reach Google Drive and signs out of Google itself.
+    @MainActor func signOut(google: Bool = true) {
+        if google { GoogleAuth.signOut() }
         clearRecovery()
         set(nil)
     }
 
-    @MainActor func deleteAccount() async -> Bool {
-        guard let s = session else { return false }
-        if mock { signOut(); return true }
-        guard let api else { return false }
+    static let reauthCodes = ["CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED", "USER_TOKEN_EXPIRED", "INVALID_ID_TOKEN"]
+    /// Set when Firebase refuses a sensitive change because the last sign-in is too old (over about 5 minutes).
+    var needsReauth = false
+
+    /// Confirms the signed-in person again (Firebase asks for this before deleting an account).
+    /// Only succeeds for the same account; nothing on this device changes otherwise.
+    @MainActor private func reauthenticate(_ work: (FirebaseAuthREST) async throws -> AuthSession) async -> Bool {
+        guard let old = session else { return false }
+        if mock { needsReauth = false; return true }
+        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return false }
+        busy = true; errorMessage = nil
+        defer { busy = false }
+        do {
+            var n = try await work(api)
+            guard n.uid == old.uid else {
+                errorMessage = "That's a different account. Confirm with the sign-in you use for \(old.email.isEmpty ? "this wallet" : old.email)."
+                return false
+            }
+            n.provider = old.provider; if n.email.isEmpty { n.email = old.email }
+            set(n); needsReauth = false
+            return true
+        } catch AuthError.cancelled { return false }
+        catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return false }
+    }
+    @MainActor func reauthenticate(password: String) async -> Bool {
+        let e = session?.email ?? ""
+        return await reauthenticate { try await $0.signIn(email: e, password: password) }
+    }
+    @MainActor func reauthenticateGoogle() async -> Bool {
+        await reauthenticate { api in
+            let (id, access, _) = try await GoogleAuth.signIn(includeDrive: GoogleAuth.hasDrive)   // keep Drive access: its backup is deleted next
+            return try await api.signInWithIdp(provider: "google.com", idToken: id, accessToken: access)
+        }
+    }
+    @MainActor func reauthenticate(apple result: Result<ASAuthorization, Error>, rawNonce: String) async -> Bool {
+        guard case .success(let auth) = result, let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+              let d = cred.identityToken, let token = String(data: d, encoding: .utf8) else { return false }
+        return await reauthenticate { try await $0.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce) }
+    }
+
+    /// Deletes the Firebase account. Nothing else is touched if this fails.
+    /// On success returns the account's uid, email and an ID token that stays valid for about an hour,
+    /// so the caller can still remove the account's synced data and shares. Google stays connected for the
+    /// Drive backup: the caller deletes that and then calls `GoogleAuth.signOut()`.
+    @MainActor func deleteAccount() async -> (uid: String, email: String, token: String)? {
+        guard let s = session else { return nil }
+        errorMessage = nil
+        if mock { signOut(google: false); return (s.uid, s.email, s.idToken) }
+        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return nil }
         busy = true; defer { busy = false }
         do {
             let fresh = try await api.refresh(s)
+            set(fresh)
             try await api.deleteAccount(idToken: fresh.idToken)
-            signOut(); return true
-        } catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return false }
+            signOut(google: false)
+            return (fresh.uid, fresh.email, fresh.idToken)
+        } catch AuthError.server(let code) where Self.reauthCodes.contains(where: code.hasPrefix) {
+            needsReauth = true; return nil
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return nil
+        }
     }
 }

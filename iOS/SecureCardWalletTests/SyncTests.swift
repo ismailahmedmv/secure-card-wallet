@@ -35,6 +35,20 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(plan.applyLocal.map(\.title), ["edited later"])  // edit elsewhere beats older delete
     }
 
+    func testRestoredItemIsUploadedAgain() {
+        let deleted = ["a": rec(nil, 200, deleted: true)]
+        let plan = SyncPlanner.plan(local: [p("a", 100)], tombstones: [:], remote: deleted, restored: ["a"], decrypt: dec)
+        XCTAssertEqual(plan, SyncPlan(push: [p("a", 201)]))                 // just newer than the delete
+        XCTAssertEqual(SyncPlanner.plan(local: [p("a", 300)], tombstones: [:], remote: deleted, restored: ["a"], decrypt: dec), SyncPlan(push: [p("a", 300)]))
+        let sent = p("a", 201)
+        XCTAssertEqual(SyncPlanner.plan(local: [sent], tombstones: [:], remote: ["a": rec(sent, 201)], decrypt: dec), SyncPlan())   // the next sync has nothing to do
+    }
+
+    func testDeletedItemThatWasNotRestoredIsRemoved() {
+        let plan = SyncPlanner.plan(local: [p("a", 100)], tombstones: [:], remote: ["a": rec(nil, 200, deleted: true)], restored: ["b"], decrypt: dec)
+        XCTAssertEqual(plan, SyncPlan(removeLocal: ["a"]))
+    }
+
     func testUndecryptableIsNeverApplied() {
         let plan = SyncPlanner.plan(local: [], tombstones: [:], remote: ["z": RemoteRecord(updated: 1, deleted: false, box: "garbage")], decrypt: dec)
         XCTAssertTrue(plan.applyLocal.isEmpty)
@@ -46,4 +60,35 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(SyncManager.verify(code: code.lowercased(), meta: meta))
         XCTAssertFalse(SyncManager.verify(code: RecoveryCode.generate(), meta: meta))
     }
+
+    func testLookUpRemoteTellsNoneFromFailed() async {
+        XCTAssertTrue(URLProtocol.registerClass(StubServer.self)); defer { URLProtocol.unregisterClass(StubServer.self) }
+        func look(_ reply: (Int, String)?, disabled: Bool = false, signedIn: Bool = true) async -> String {
+            StubServer.reply = reply
+            switch await SyncManager(disabled: disabled).lookUpRemote(account: AccountStore(mock: true, signedIn: signedIn)) {
+            case .found(let meta): return "found \(meta.check)"
+            case .none: return "none"
+            case .failed: return "failed"
+            }
+        }
+        let vault = #"{"fields":{"salt":{"stringValue":"AAAA"},"check":{"stringValue":"c"}}}"#
+        let cases: [(reply: (Int, String)?, want: String)] = [((200, vault), "found c"), ((404, "{}"), "none"), ((200, #"{"fields":{}}"#), "none"),
+                                                              ((503, ""), "failed"), ((401, "{}"), "failed"), (nil, "failed")]
+        for c in cases { let got = await look(c.reply); XCTAssertEqual(got, c.want, "\(String(describing: c.reply))") }
+        let off = await look(nil, disabled: true), signedOut = await look((200, vault), signedIn: false)
+        XCTAssertEqual(off, "none"); XCTAssertEqual(signedOut, "failed")
+    }
+}
+
+/// Answers the requests of the mock account ("Bearer t"). `reply` is a status and a body, or nil for no connection.
+private final class StubServer: URLProtocol {
+    static var reply: (Int, String)?
+    override class func canInit(with request: URLRequest) -> Bool { request.value(forHTTPHeaderField: "Authorization") == "Bearer t" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let (status, body) = Self.reply else { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8)); client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

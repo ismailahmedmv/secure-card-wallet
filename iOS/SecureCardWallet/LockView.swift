@@ -39,7 +39,7 @@ struct LockView: View {
                         key("0")
                         Button { if !entry.isEmpty { entry.removeLast() } } label: {
                             Image(systemName: "delete.left").font(.title2).frame(width: 76, height: 76).contentShape(Circle())
-                        }.buttonStyle(.plain).foregroundStyle(.primary).accessibilityIdentifier("key.delete")
+                        }.buttonStyle(.plain).foregroundStyle(.primary).keyboardShortcut(.delete, modifiers: []).accessibilityIdentifier("key.delete")
                     }
                 }
             }
@@ -59,13 +59,19 @@ struct LockView: View {
         }
         .buttonStyle(.plain).foregroundStyle(.primary)
         .appGlass(in: .circle, interactive: true)
+        .keyboardShortcut(KeyEquivalent(Character(d)), modifiers: [])   // type the PIN on a Mac or iPad keyboard
         .accessibilityIdentifier("key.\(d)")
     }
 
     private func tap(_ d: String) {
+        if !settingUp, lock.secondsLeft() > 0 { message = Self.waitMessage(lock.secondsLeft()); entry = ""; return }
         guard entry.count < 4 else { return }
         entry += d
         if entry.count == 4 { submit() }
+    }
+
+    static func waitMessage(_ seconds: Int) -> String {
+        "Too many attempts. Try again in " + (seconds < 60 ? "\(seconds) s" : "\((seconds + 59) / 60) min") + "."
     }
 
     private func submit() {
@@ -77,7 +83,8 @@ struct LockView: View {
         } else if lock.verify(entry) {
             lock.isUnlocked = true
         } else {
-            message = lock.failedAttempts >= 3 ? "Incorrect PIN (\(lock.failedAttempts) attempts)" : "Incorrect PIN"
+            let wait = lock.secondsLeft()
+            message = wait > 0 ? Self.waitMessage(wait) : lock.failedAttempts >= 3 ? "Incorrect PIN (\(lock.failedAttempts) attempts)" : "Incorrect PIN"
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
         entry = ""

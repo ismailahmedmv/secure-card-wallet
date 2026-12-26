@@ -27,4 +27,10 @@ class ShareTest {
         val k = ShareCrypto.generate(); val code = RecoveryCode.generate(); val salt = SyncCrypto.randomSalt()
         assertArrayEquals(k.priv, SyncCrypto.open(SyncCrypto.seal(k.priv, ShareCrypto.keyBoxKey(code, salt)), ShareCrypto.keyBoxKey(code.lowercase(), salt)))
     }
+    @Test fun onlyTheAccountsOwnCodeMayReplaceTheKeyPair() {
+        val code = RecoveryCode.generate(); val salt = SyncCrypto.randomSalt()
+        val vault = SyncManager.Meta(salt, SyncCrypto.seal(SyncCrypto.CHECK.toByteArray(), SyncCrypto.key(code, salt)))
+        assertTrue(ShareCenter.mayCreateKey(code, null)); assertTrue(ShareCenter.mayCreateKey(code, vault))
+        assertFalse(ShareCenter.mayCreateKey(RecoveryCode.generate(), vault))
+    }
 }

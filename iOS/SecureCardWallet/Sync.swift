@@ -123,7 +123,8 @@ struct SyncPlan: Equatable {
 
 enum SyncPlanner {
     /// `decrypt` returns nil for records that can't be opened (skipped, never overwritten).
-    static func plan(local: [PortableItem], tombstones: [String: Int64], remote: [String: RemoteRecord],
+    /// `restored` ids were brought back by a restore: they are uploaded again as newer than an earlier delete.
+    static func plan(local: [PortableItem], tombstones: [String: Int64], remote: [String: RemoteRecord], restored: Set<String> = [],
                      decrypt: (RemoteRecord) -> PortableItem?) -> SyncPlan {
         var p = SyncPlan()
         let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.updated >= b.updated ? a : b })
@@ -135,7 +136,8 @@ enum SyncPlanner {
                 continue
             }
             if r.deleted {
-                if let l, l.updated <= r.updated { p.removeLocal.append(id) }
+                if var l, restored.contains(id) { l.updated = max(l.updated, r.updated + 1); p.push.append(l) }
+                else if let l, l.updated <= r.updated { p.removeLocal.append(id) }
                 else if let l { p.push.append(l) }
                 continue
             }
@@ -178,8 +180,19 @@ enum SyncPlanner {
 
     /// Does this account already have a synced vault (from another device)?
     @MainActor func remoteMeta(account: AccountStore) async -> Meta? {
-        guard !disabled, let uid = account.session?.uid, let token = try? await account.freshToken() else { return nil }
+        guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return nil }
         return try? await Self.meta(uid: uid, fs: FirestoreREST(token: token))
+    }
+
+    /// The same check, but it tells "there is none" apart from "couldn't check".
+    enum RemoteVault { case found(Meta), none, failed }
+    @MainActor func lookUpRemote(account: AccountStore) async -> RemoteVault {
+        guard !offForTests else { return .none }   // still checks while sync is switched off: an existing vault needs its own code
+        guard let uid = account.session?.uid else { return .failed }
+        do {
+            guard let meta = try await Self.meta(uid: uid, fs: FirestoreREST(token: try await account.freshToken())) else { return .none }
+            return .found(meta)
+        } catch { return .failed }
     }
 
     func schedule(store: VaultStore, account: AccountStore, delay: Double = 1.5) {
@@ -193,7 +206,7 @@ enum SyncPlanner {
     }
 
     @MainActor func syncNow(store: VaultStore, account: AccountStore) async {
-        guard !disabled, !busy, account.recoveryReady, let uid = account.session?.uid, let code = account.recoveryCode else { return }
+        guard !disabled, !busy, !store.unavailable, account.recoveryReady, let uid = account.session?.uid, let code = account.recoveryCode else { return }
         busy = true; defer { busy = false }
         do {
             let fs = FirestoreREST(token: try await account.freshToken())
@@ -214,7 +227,8 @@ enum SyncPlanner {
             for (id, f) in try await fs.list("vaults/\(uid)/items") {
                 remote[id] = RemoteRecord(updated: FirestoreREST.int(f, "updated"), deleted: FirestoreREST.bool(f, "deleted"), box: FirestoreREST.str(f, "box") ?? "")
             }
-            let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote) { r in
+            let restored = store.restored
+            let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, restored: restored) { r in
                 (try? SyncCrypto.open(r.box, key)).flatMap { try? JSONDecoder().decode(PortableItem.self, from: $0) }
             }
             for item in plan.push {
@@ -225,6 +239,7 @@ enum SyncPlanner {
                 try await fs.set("vaults/\(uid)/items/\(id)", ["box": FirestoreREST.str(""), "updated": FirestoreREST.int(t), "deleted": FirestoreREST.bool(true)])
             }
             store.clearTombstones(Array(plan.pushDeletes.keys))
+            store.clearRestored(restored, uploaded: plan.push)
             if !plan.applyLocal.isEmpty || !plan.removeLocal.isEmpty {
                 store.applySync(upserts: plan.applyLocal.compactMap(\.vaultItem), removing: Set(plan.removeLocal))
             }
@@ -238,7 +253,12 @@ enum SyncPlanner {
 
     /// Wipes the synced copy (used when deleting the account).
     @MainActor func deleteRemote(account: AccountStore) async {
-        guard !disabled, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
+        guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
+        await deleteRemote(uid: uid, token: token)
+    }
+    /// Same, with an explicit token: used after the account itself is deleted, when there is no session left.
+    func deleteRemote(uid: String, token: String) async {
+        guard !offForTests else { return }
         let fs = FirestoreREST(token: token)
         for (id, _) in (try? await fs.list("vaults/\(uid)/items")) ?? [] { try? await fs.delete("vaults/\(uid)/items/\(id)") }
         try? await fs.delete("vaults/\(uid)")
@@ -313,6 +333,7 @@ struct SyncCodeSheet: View {
 struct RestoreFromSyncView: View {
     @Environment(AccountStore.self) private var account
     @Environment(SyncManager.self) private var sync
+    @Environment(ShareCenter.self) private var shares
     @Environment(VaultStore.self) private var store
     let meta: SyncManager.Meta
     var startFresh: () -> Void
@@ -341,7 +362,7 @@ struct RestoreFromSyncView: View {
             .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .confirmationDialog("Start with an empty wallet? Items synced from your other devices can't be recovered without the code.", isPresented: $confirmFresh, titleVisibility: .visible) {
-            Button("Start fresh", role: .destructive) { Task { await sync.deleteRemote(account: account); startFresh() } }
+            Button("Start fresh", role: .destructive) { Task { await shares.removeKeys(account: account); await sync.deleteRemote(account: account); startFresh() } }
         }
     }
 }

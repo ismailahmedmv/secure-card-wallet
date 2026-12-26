@@ -116,7 +116,9 @@ object SyncPlanner {
                 if (item != null) apply += item else if (!r.deleted || r.updated < t) del[id] = t
                 continue
             }
-            if (r.deleted) { if (l != null) { if (l.updated <= r.updated && id !in restored) remove += id else push += l }; continue }
+            if (r.deleted) { if (l != null) {
+                // Newer than the deletion, so a device that hasn't sent its own deletion yet doesn't win either.
+                if (id in restored) push += l.copy(updated = maxOf(l.updated, r.updated + 1)) else if (l.updated <= r.updated) remove += id else push += l }; continue }
             if (l != null) {
                 if (r.updated > l.updated) decrypt(r)?.let { apply += it } else if (l.updated > r.updated) push += l
             } else decrypt(r)?.let { apply += it }
@@ -190,7 +192,7 @@ class SyncManager(private val prefs: Prefs, val disabled: Boolean = false) {
             }
             if (result == null) { needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return false }
             needsCode = false
-            store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored)
+            store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored, result.push)
             if (result.applyLocal.isNotEmpty() || result.removeLocal.isNotEmpty()) store.applySync(result.applyLocal.mapNotNull { it.toVaultItem() }, result.removeLocal.toSet())
             lastSync = System.currentTimeMillis(); prefs.edit().putLong("sync.last", lastSync).apply()
             val n = result.applyLocal.size + result.removeLocal.size

@@ -37,7 +37,13 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
     /** Items brought back from a backup and not synced yet: they win over an earlier deletion on another device. */
     var restored: Set<String> = prefs?.getString("sync.restored", null)?.split(',')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet(); private set
     private fun setRestored(ids: Set<String>) { restored = ids; prefs?.edit()?.putString("sync.restored", ids.joinToString(","))?.apply() }
-    fun clearRestored(ids: Set<String>) { if (ids.isNotEmpty()) setRestored(restored - ids) }
+    /** Called once they are synced. Takes over the new times they were [uploaded] with. */
+    fun clearRestored(ids: Set<String>, uploaded: List<PortableItem> = emptyList()) {
+        if (ids.isEmpty()) return
+        val times = uploaded.filter { it.id in ids }.associate { it.id to it.updated }
+        items = items.map { i -> times[i.id]?.takeIf { it > i.updated }?.let { i.copy(updated = it) } ?: i }
+        setRestored(restored - ids); save()
+    }
     fun clearTombstones(ids: Set<String>) { if (ids.isEmpty()) return; tombstones = tombstones - ids; saveTombs() }
     /** Apply changes pulled from sync without touching `updated`. */
     fun applySync(upserts: List<VaultItem>, removing: Set<String>) {

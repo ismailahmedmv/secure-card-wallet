@@ -48,8 +48,9 @@ class SyncTest {
         val s = VaultStore(null, null); s.merge(listOf(old)); s.delete(old); s.merge(listOf(old))
         assertTrue(s.tombstones.isEmpty()); assertEquals(setOf("a"), s.restored)
         val remote = mapOf("a" to rec(null, 9, true)); val local = s.items.map(PortableItem::of)
-        SyncPlanner.plan(local, s.tombstones, remote, dec, s.restored).let { assertEquals(listOf("a"), it.push.map { i -> i.id }); assertTrue(it.removeLocal.isEmpty()) }
-        s.clearRestored(setOf("a"))
+        SyncPlanner.plan(local, s.tombstones, remote, dec, s.restored).let { assertEquals(listOf("a" to 10L), it.push.map { i -> i.id to i.updated }); assertTrue(it.removeLocal.isEmpty())
+            s.clearRestored(setOf("a"), it.push) }
+        assertEquals(10L, s.items.single().updated); assertTrue(s.restored.isEmpty())
         assertEquals(listOf("a"), SyncPlanner.plan(local, s.tombstones, remote, dec, s.restored).removeLocal)
     }
     @Test fun storeTombstones() {

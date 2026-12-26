@@ -33,7 +33,8 @@ class BackupException(msg: String) : Exception(msg)
  * letters in ids and dates with fractions. This reads both. What Android and Windows write is unchanged.
  */
 private object EitherFormat {
-    private fun millis(e: JsonElement?) = JsonPrimitive((e as JsonPrimitive).double.toLong())
+    /** 0 when it is missing, so one odd item can't block the whole restore. */
+    private fun millis(e: JsonElement?) = JsonPrimitive((e as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L)
     private fun JsonObject.with(vararg p: Pair<String, JsonElement>) = JsonObject(this + p)
     fun envelope(e: JsonElement) = e.jsonObject.with("createdAt" to millis(e.jsonObject["createdAt"]))
     fun payload(e: JsonElement) = envelope(e).with("items" to JsonArray(e.jsonObject.getValue("items").jsonArray.map { item(it.jsonObject) }))

@@ -175,6 +175,19 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertEqual(LockManager.lockout(afterFailures: 20), 3600)
     }
 
+    func testPINWaitSurvivesRelaunchAndRestart() {
+        let l = LockManager(); l.setPIN("2468"); defer { l.setPIN("2468"); l.resetPIN() }
+        for _ in 0..<6 { _ = l.verify("1111", uptime: 1_000 + 31 * Double(l.failedAttempts)) }
+        let start = 1_000 + 31 * 5.0
+        XCTAssertEqual(l.failedAttempts, 6)
+        XCTAssertFalse(l.verify("2468", uptime: start + 59)); XCTAssertEqual(l.failedAttempts, 6)   // still waiting, not counted
+        XCTAssertEqual(LockManager().secondsLeft(uptime: start + 10), 50)   // relaunch
+        let restarted = LockManager()
+        XCTAssertEqual(restarted.secondsLeft(uptime: 5), 60)                // phone restarted: the wait starts again
+        XCTAssertTrue(restarted.verify("2468", uptime: 65)); XCTAssertEqual(restarted.failedAttempts, 0)
+        XCTAssertEqual(LockManager().secondsLeft(uptime: 66), 0)
+    }
+
     func testDeleteAllLeavesTombstonesSoSyncPropagatesTheErase() {
         let store = VaultStore(inMemory: true)
         let a = VaultItem(kind: .note, title: "A"), b = VaultItem(kind: .password, title: "B")

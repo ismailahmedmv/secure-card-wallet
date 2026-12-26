@@ -223,8 +223,8 @@ struct Share: Identifiable, Equatable {
         return p
     }
 
-    /// Deletes a share. A received one leaves the inbox at once, so it can't be opened again meanwhile.
     @MainActor func remove(_ s: Share, account: AccountStore) async {
+        // A received share leaves the inbox at once, so it can't be opened again meanwhile.
         if s.to == account.session?.uid { finished.insert(s.id); inbox.removeAll { $0.id == s.id } }
         guard let t = try? await account.freshToken(), (try? await FirestoreREST(token: t).delete("shares/\(s.id)")) != nil else { return }
         sent.removeAll { $0.id == s.id }

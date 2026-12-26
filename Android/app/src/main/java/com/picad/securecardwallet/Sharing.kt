@@ -209,6 +209,16 @@ class ShareCenter(val disabled: Boolean = false) {
         }
     }
 
+    suspend fun remove(s: Share, account: AccountStore) {
+        // A received share leaves the inbox at once, so it can't be opened again meanwhile. The rest finishes even if the caller's screen closes.
+        if (s.to == account.session?.uid) { finished += s.id; inbox = inbox.filterNot { it.id == s.id } }
+        withContext(NonCancellable) {
+            val t = account.freshToken() ?: return@withContext
+            val deleted = withContext(Dispatchers.IO) { runCatching { Firestore(t).delete("shares/${s.id}") }.isSuccess }
+            if (deleted) sent = sent.filterNot { it.id == s.id }
+        }
+    }
+
     /** "Start fresh": the old key pair can't be opened without the lost code, so remove it and stop others from sending to it. */
     suspend fun removeKeys(account: AccountStore) {
         if (disabled) return
@@ -218,14 +228,6 @@ class ShareCenter(val disabled: Boolean = false) {
             runCatching { Firestore(t).delete("keys/${s.uid}") }
         }
         cache = null; published = null
-    }
-
-    /** Deletes a share. A received one leaves the inbox at once, so it can't be opened again meanwhile. Finishes even if the caller's screen closes. */
-    suspend fun remove(s: Share, account: AccountStore) = withContext(NonCancellable) {
-        if (s.to == account.session?.uid) { finished += s.id; inbox = inbox.filterNot { it.id == s.id } }
-        val t = account.freshToken() ?: return@withContext
-        val deleted = withContext(Dispatchers.IO) { runCatching { Firestore(t).delete("shares/${s.id}") }.isSuccess }
-        if (deleted) sent = sent.filterNot { it.id == s.id }
     }
 }
 

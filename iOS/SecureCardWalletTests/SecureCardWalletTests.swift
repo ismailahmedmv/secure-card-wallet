@@ -182,6 +182,7 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertEqual(l.failedAttempts, 6)
         XCTAssertFalse(l.verify("2468", uptime: start + 59)); XCTAssertEqual(l.failedAttempts, 6)   // still waiting, not counted
         XCTAssertEqual(LockManager().secondsLeft(uptime: start + 10), 50)   // relaunch
+        for k in ["pin.failed", "pin.wait", "pin.waitStart"] { XCTAssertNotNil(Keychain.get(k), k) }   // beside the PIN, so a reinstall keeps them
         let restarted = LockManager()
         XCTAssertEqual(restarted.secondsLeft(uptime: 5), 60)                // phone restarted: the wait starts again
         XCTAssertTrue(restarted.verify("2468", uptime: 65)); XCTAssertEqual(restarted.failedAttempts, 0)

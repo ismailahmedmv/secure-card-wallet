@@ -49,14 +49,14 @@ enum PINHasher {
 
 @Observable final class LockManager {
     var isUnlocked = false
-    /// Wrong PINs in a row. Kept across launches, so closing the app doesn't reset the wait below.
-    private(set) var failedAttempts = UserDefaults.standard.integer(forKey: "pin.failed") {
-        didSet { UserDefaults.standard.set(failedAttempts, forKey: "pin.failed") }
-    }
+    /// Wrong PINs in a row. Kept in the Keychain beside the PIN, so neither closing nor reinstalling the app resets the wait below.
+    private(set) var failedAttempts = Int(LockManager.saved("pin.failed")) { didSet { Self.save(Double(failedAttempts), "pin.failed") } }
     /// The current wait and when it began, in seconds since the phone started (including sleep). Unlike the clock,
     /// nobody can set that forward to skip the wait.
-    private var wait = UserDefaults.standard.double(forKey: "pin.wait") { didSet { UserDefaults.standard.set(wait, forKey: "pin.wait") } }
-    private var waitStart = UserDefaults.standard.double(forKey: "pin.waitStart") { didSet { UserDefaults.standard.set(waitStart, forKey: "pin.waitStart") } }
+    private var wait = LockManager.saved("pin.wait") { didSet { Self.save(wait, "pin.wait") } }
+    private var waitStart = LockManager.saved("pin.waitStart") { didSet { Self.save(waitStart, "pin.waitStart") } }
+    private static func saved(_ key: String) -> Double { Keychain.get(key).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init) ?? 0 }
+    private static func save(_ value: Double, _ key: String) { Keychain.set(Data(String(value).utf8), for: key) }
     static func uptime() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
     var hasPIN: Bool { Keychain.get("pin.hash") != nil }
 

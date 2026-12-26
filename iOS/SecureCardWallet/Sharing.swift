@@ -81,12 +81,18 @@ extension FirestoreREST {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw FSError.http(code, String(data: data, encoding: .utf8)?.prefix(200).description ?? "") }
     }
-    /// Documents in `collection` where `field == value`.
-    func query(_ collection: String, _ field: String, _ value: String) async throws -> [(String, [String: Any])] {
+    /// The query for documents in `collection` where `field == value` and, if given, the number in `above.field` is greater than `above.value`.
+    static func queryBody(_ collection: String, _ field: String, _ value: String, above: (field: String, value: Int64)? = nil) -> [String: Any] {
+        func filter(_ field: String, _ op: String, _ value: [String: Any]) -> [String: Any] { ["fieldFilter": ["field": ["fieldPath": field], "op": op, "value": value]] }
+        var condition = filter(field, "EQUAL", str(value))
+        if let above { condition = ["compositeFilter": ["op": "AND", "filters": [condition, filter(above.field, "GREATER_THAN", int(above.value))]]] }
+        return ["structuredQuery": ["from": [["collectionId": collection]], "where": condition]]
+    }
+    /// Documents in `collection` where `field == value` (see `queryBody`).
+    func query(_ collection: String, _ field: String, _ value: String, above: (field: String, value: Int64)? = nil) async throws -> [(String, [String: Any])] {
         var r = URLRequest(url: URL(string: "\(Self.base):runQuery")!)
         r.httpMethod = "POST"; r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization"); r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.httpBody = try JSONSerialization.data(withJSONObject: ["structuredQuery": ["from": [["collectionId": collection]],
-            "where": ["fieldFilter": ["field": ["fieldPath": field], "op": "EQUAL", "value": ["stringValue": value]]]]])
+        r.httpBody = try JSONSerialization.data(withJSONObject: Self.queryBody(collection, field, value, above: above))
         let (data, resp) = try await URLSession.shared.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw FSError.http(code, String(data: data, encoding: .utf8)?.prefix(200).description ?? "") }
@@ -105,6 +111,12 @@ struct Share: Identifiable, Equatable {
     var createdAt: Int64, expiresAt: Int64
     var once: Bool { mode == "once" }
     var itemKind: ItemKind { ItemKind(rawValue: kind) ?? .note }
+
+    /// Whether the inbox asks the server only for shares that haven't expired (see firebase/firestore.rules.expiry-draft).
+    /// Keep this off until the index in firebase/firestore.indexes.json.expiry-draft has been created: without it that query fails and the inbox stays empty.
+    static let asksOnlyForUnexpired = false
+    /// The server compares with its own time when the request arrives, so ask for 5 minutes more than this device's time.
+    static func unexpired(at now: Int64) -> (field: String, value: Int64) { ("expiresAt", now + 300_000) }
 
     init(id: String, f: [String: Any]) {
         self.id = id
@@ -207,13 +219,15 @@ struct Share: Identifiable, Equatable {
         let fs = FirestoreREST(token: t)
         _ = try? await myKey(account, fs)   // make sure others can find us
         let now = PortableItem.ms(Date())
-        if let rows = try? await fs.query("shares", "to", uid) {
+        if let rows = try? await fs.query("shares", "to", uid, above: Share.asksOnlyForUnexpired ? Share.unexpired(at: now) : nil) {
             var keep: [Share] = []
             for (id, f) in rows { let s = Share(id: id, f: f); if s.expiresAt < now || finished.contains(id) { try? await fs.delete("shares/\(id)") } else { keep.append(s) } }
             inbox = keep.filter { !finished.contains($0.id) }.sorted { $0.createdAt > $1.createdAt }
         }
         if let rows = try? await fs.query("shares", "from", uid) {
             sent = rows.map { Share(id: $0.0, f: $0.1) }.filter { $0.expiresAt >= now }.sorted { $0.createdAt > $1.createdAt }
+            // The recipient no longer sees expired shares then, so the sender deletes them.
+            if Share.asksOnlyForUnexpired { for (id, f) in rows where FirestoreREST.int(f, "expiresAt") < now { try? await fs.delete("shares/\(id)") } }
         }
     }
 

@@ -123,7 +123,8 @@ struct SyncPlan: Equatable {
 
 enum SyncPlanner {
     /// `decrypt` returns nil for records that can't be opened (skipped, never overwritten).
-    static func plan(local: [PortableItem], tombstones: [String: Int64], remote: [String: RemoteRecord],
+    /// `restored` ids were brought back by a restore: they are uploaded again as newer than an earlier delete.
+    static func plan(local: [PortableItem], tombstones: [String: Int64], remote: [String: RemoteRecord], restored: Set<String> = [],
                      decrypt: (RemoteRecord) -> PortableItem?) -> SyncPlan {
         var p = SyncPlan()
         let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.updated >= b.updated ? a : b })
@@ -135,7 +136,8 @@ enum SyncPlanner {
                 continue
             }
             if r.deleted {
-                if let l, l.updated <= r.updated { p.removeLocal.append(id) }
+                if var l, restored.contains(id) { l.updated = max(l.updated, r.updated + 1); p.push.append(l) }
+                else if let l, l.updated <= r.updated { p.removeLocal.append(id) }
                 else if let l { p.push.append(l) }
                 continue
             }
@@ -180,6 +182,17 @@ enum SyncPlanner {
         return try? await Self.meta(uid: uid, fs: FirestoreREST(token: token))
     }
 
+    /// The same check, but it tells "there is none" apart from "couldn't check".
+    enum RemoteVault { case found(Meta), none, failed }
+    @MainActor func lookUpRemote(account: AccountStore) async -> RemoteVault {
+        guard !disabled else { return .none }
+        guard let uid = account.session?.uid else { return .failed }
+        do {
+            guard let meta = try await Self.meta(uid: uid, fs: FirestoreREST(token: try await account.freshToken())) else { return .none }
+            return .found(meta)
+        } catch { return .failed }
+    }
+
     func schedule(store: VaultStore, account: AccountStore, delay: Double = 1.5) {
         guard !disabled else { return }
         pending?.cancel()
@@ -191,7 +204,7 @@ enum SyncPlanner {
     }
 
     @MainActor func syncNow(store: VaultStore, account: AccountStore) async {
-        guard !disabled, !busy, account.recoveryReady, let uid = account.session?.uid, let code = account.recoveryCode else { return }
+        guard !disabled, !busy, !store.unavailable, account.recoveryReady, let uid = account.session?.uid, let code = account.recoveryCode else { return }
         busy = true; defer { busy = false }
         do {
             let fs = FirestoreREST(token: try await account.freshToken())
@@ -212,7 +225,8 @@ enum SyncPlanner {
             for (id, f) in try await fs.list("vaults/\(uid)/items") {
                 remote[id] = RemoteRecord(updated: FirestoreREST.int(f, "updated"), deleted: FirestoreREST.bool(f, "deleted"), box: FirestoreREST.str(f, "box") ?? "")
             }
-            let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote) { r in
+            let restored = store.restored
+            let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, restored: restored) { r in
                 (try? SyncCrypto.open(r.box, key)).flatMap { try? JSONDecoder().decode(PortableItem.self, from: $0) }
             }
             for item in plan.push {
@@ -223,6 +237,7 @@ enum SyncPlanner {
                 try await fs.set("vaults/\(uid)/items/\(id)", ["box": FirestoreREST.str(""), "updated": FirestoreREST.int(t), "deleted": FirestoreREST.bool(true)])
             }
             store.clearTombstones(Array(plan.pushDeletes.keys))
+            store.clearRestored(restored, uploaded: plan.push)
             if !plan.applyLocal.isEmpty || !plan.removeLocal.isEmpty {
                 store.applySync(upserts: plan.applyLocal.compactMap(\.vaultItem), removing: Set(plan.removeLocal))
             }

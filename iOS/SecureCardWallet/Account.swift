@@ -255,9 +255,16 @@ enum AppleNonce {
             mockCode = signedIn ? "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01" : nil
             recoveryReady = signedIn
         } else {
-            session = Keychain.get("auth.session").flatMap { try? JSONDecoder().decode(AuthSession.self, from: $0) }
-            recoveryReady = Keychain.get("recovery.code") != nil && UserDefaults.standard.bool(forKey: "recovery.confirmed")
+            recoveryReady = false
+            reload()
         }
+    }
+
+    /// Reads the saved sign-in. Called again when it couldn't be read at launch, because the device was locked.
+    func reload() {
+        guard persist, session == nil else { return }
+        session = Keychain.get("auth.session").flatMap { try? JSONDecoder().decode(AuthSession.self, from: $0) }
+        recoveryReady = Keychain.get("recovery.code") != nil && UserDefaults.standard.bool(forKey: "recovery.confirmed")
     }
 
     private var api: FirebaseAuthREST? { AppConfig.firebaseAPIKey.map { FirebaseAuthREST(apiKey: $0) } }

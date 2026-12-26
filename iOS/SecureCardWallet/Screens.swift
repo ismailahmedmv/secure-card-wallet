@@ -97,6 +97,7 @@ struct ItemListView: View {
             if sizeClass == .regular {
                 NavigationSplitView {
                     List(selection: $selection) {
+                        SyncPausedNote(inList: true)
                         ForEach(list) { item in ItemRow(item: item).tag(item.id).themedRow() }
                             .onDelete(perform: delete)
                     }
@@ -109,6 +110,7 @@ struct ItemListView: View {
             } else {
                 NavigationStack {
                     List {
+                        SyncPausedNote(inList: true)
                         ForEach(list) { item in
                             NavigationLink(value: item) { ItemRow(item: item) }.themedRow()
                         }

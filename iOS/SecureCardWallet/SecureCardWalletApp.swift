@@ -89,11 +89,9 @@ struct RootView: View {
             backup.scheduleAutoBackup(store: store, account: account, sync: sync)
             sync.schedule(store: store, account: account)
         }
-        // Sync is no longer paused: get the items now instead of at the next 5-minute check.
-        .onChange(of: sync.paused) { if !sync.paused { sync.schedule(store: store, account: account, delay: 0) } }
         .task(id: "\(phase == .active)-\(account.recoveryReady)-\(account.session?.uid ?? "")") {
             // Pull changes from other devices when the app is opened, then every 5 minutes. Each sync reads every item,
-            // and the free plan allows 50,000 reads a day for all users together.
+            // and the free plan allows 50,000 reads a day for all users together. While sync is paused, this also notices that it's back.
             guard phase == .active, account.recoveryReady else { return }
             while !Task.isCancelled {
                 await sync.syncNow(store: store, account: account)

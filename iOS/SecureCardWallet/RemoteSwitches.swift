@@ -6,6 +6,7 @@ import Foundation
 /// The app reads a static file on its own website (site/public/switches.json, deployed
 /// with Firebase Hosting). The request sends nothing about the user: no account, no
 /// cookies, no ids. If the file can't be read, the last known values stay (default: on).
+/// It is read when the app starts, and again before every sync for as long as sync is off.
 enum RemoteSwitches {
     static let url = URL(string: "https://card-wallet-c992e.web.app/switches.json")!
     static let known = ["sync", "sharing"]
@@ -25,9 +26,12 @@ enum RemoteSwitches {
         }
     }
 
+    /// Stores nothing on the device. Only tests replace it, to answer the request themselves.
+    static var session = URLSession(configuration: .ephemeral)
+
     static func refresh() async {
-        let session = URLSession(configuration: .ephemeral)
-        let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.httpShouldHandleCookies = false
         guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
         apply(data)
     }

@@ -19,6 +19,7 @@ Backend: Cloud Firestore (default) in asia-south1, project card-wallet-c992e. Ac
   - keep: recipient may "Save to vault" (creates own copy), then the share doc is deleted; expires 30 days if never opened.
 - Sender sees "Sent" list (query from == uid) and can revoke (delete) anything not yet opened.
 - Recipient inbox: query to == uid, ignore & delete where expiresAt < now.
+  - Written but switched off in every app, until the server has the index and rules in the `firebase/*.expiry-draft` files: the inbox also asks for expiresAt > now + 5 min, and the sender deletes expired shares, because the recipient can no longer see them.
 
 ## Implementation status (2026-12-02)
 - iOS: Sharing.swift — ShareCrypto (CryptoKit P256), ShareCenter, Share button on item detail, Settings → Sharing (Shared with me / Sent with Revoke), ReceivedShareView (one-time view deletes on close; permanent → Save to my wallet).

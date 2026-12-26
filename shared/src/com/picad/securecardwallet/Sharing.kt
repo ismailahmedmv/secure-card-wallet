@@ -90,7 +90,14 @@ data class Share(val id: String, val from: String, val fromEmail: String, val to
                  val epk: String, val salt: String, val box: String, val createdAt: Long, val expiresAt: Long) {
     val once get() = mode == "once"
     val itemKind get() = PortableItem.kindOf(kind) ?: ItemKind.NOTE
-    companion object { fun of(id: String, f: JSONObject): Share { fun s(k: String) = Firestore.str(f, k) ?: ""
+    companion object {
+        /** Whether the inbox asks the server only for shares that haven't expired (see firebase/firestore.rules.expiry-draft).
+         *  Keep this off until the index in firebase/firestore.indexes.json.expiry-draft has been created: without it that query fails and the inbox stays empty. */
+        const val ASKS_ONLY_FOR_UNEXPIRED = false
+        /** The server compares with its own time when the request arrives, so ask for 5 minutes more than this device's time. */
+        fun unexpired(now: Long) = "expiresAt" to now + 300_000L
+
+        fun of(id: String, f: JSONObject): Share { fun s(k: String) = Firestore.str(f, k) ?: ""
         return Share(id, s("from"), s("fromEmail"), s("to"), s("toEmail"), s("mode"), s("kind"), s("epk"), s("salt"), s("box"), Firestore.int(f, "createdAt"), Firestore.int(f, "expiresAt")) } }
 }
 
@@ -98,16 +105,22 @@ private fun Firestore.Companion.create(token: String, collection: String, fields
     val r = Http.call("POST", "$BASE/$collection", JSONObject().put("fields", fields).toString().toByteArray(), mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json"))
     if (r.code !in 200..299) throw SyncException("Sharing failed (${r.code}).")
 }
-private fun Firestore.Companion.query(token: String, collection: String, field: String, value: String): List<Pair<String, JSONObject>> {
-    val q = JSONObject().put("structuredQuery", JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", collection)))
-        .put("where", JSONObject().put("fieldFilter", JSONObject().put("field", JSONObject().put("fieldPath", field)).put("op", "EQUAL").put("value", str(value)))))
-    val r = Http.call("POST", "$BASE:runQuery", q.toString().toByteArray(), mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json"))
+/** Asks for the documents in [collection] where [field] is [value] and, with [above], another field is higher than a number. */
+internal fun Firestore.Companion.queryBody(collection: String, field: String, value: String, above: Pair<String, Long>? = null): JSONObject {
+    fun filter(name: String, op: String, v: JSONObject) = JSONObject().put("fieldFilter", JSONObject().put("field", JSONObject().put("fieldPath", name)).put("op", op).put("value", v))
+    var condition = filter(field, "EQUAL", str(value))
+    if (above != null) condition = JSONObject().put("compositeFilter", JSONObject().put("op", "AND")
+        .put("filters", JSONArray().put(condition).put(filter(above.first, "GREATER_THAN", int(above.second)))))
+    return JSONObject().put("structuredQuery", JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", collection))).put("where", condition))
+}
+private fun Firestore.Companion.query(token: String, collection: String, field: String, value: String, above: Pair<String, Long>? = null): List<Pair<String, JSONObject>> {
+    val r = Http.call("POST", "$BASE:runQuery", queryBody(collection, field, value, above).toString().toByteArray(), mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json"))
     if (r.code !in 200..299) throw SyncException("Sharing failed (${r.code}).")
     val arr = JSONArray(r.body)
     return (0 until arr.length()).mapNotNull { arr.getJSONObject(it).optJSONObject("document") }.map { it.getString("name").substringAfterLast('/') to (it.optJSONObject("fields") ?: JSONObject()) }
 }
 
-class ShareCenter(private val offForTests: Boolean = false) {
+class ShareCenter(private val offForTests: Boolean = false, private val onlyUnexpired: Boolean = Share.ASKS_ONLY_FOR_UNEXPIRED) {
     /** Off in tests, or for everyone when the remote "sharing" switch is off. */
     val disabled get() = offForTests || !RemoteSwitches.sharing
     var inbox by mutableStateOf(listOf<Share>()); private set
@@ -194,16 +207,21 @@ class ShareCenter(private val offForTests: Boolean = false) {
         } finally { busy = false }
     }
 
+    private fun received(uid: String, t: String) = Firestore.query(t, "shares", "to", uid, if (onlyUnexpired) Share.unexpired(System.currentTimeMillis()) else null)
+    private fun sentBy(uid: String, t: String) = Firestore.query(t, "shares", "from", uid)
+
     suspend fun refresh(account: AccountStore) {
         if (disabled || !account.recoveryReady) return
         val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
         val now = System.currentTimeMillis()
         withContext(Dispatchers.IO) {
             runCatching { writing.withLock { myKey(account, t) } }
-            runCatching { Firestore.query(t, "shares", "to", uid).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
+            runCatching { received(uid, t).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
                 rows.filter { it.expiresAt < now || it.id in finished }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
                 withContext(Dispatchers.Main) { inbox = rows.filter { it.expiresAt >= now && it.id !in finished }.sortedByDescending { it.createdAt } } }
-            runCatching { Firestore.query(t, "shares", "from", uid).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
+            runCatching { sentBy(uid, t).map { (id, f) -> Share.of(id, f) } }.getOrNull()?.let { rows ->
+                // The recipient no longer sees expired shares then, so the sender deletes them.
+                if (onlyUnexpired) rows.filter { it.expiresAt < now }.forEach { runCatching { Firestore(t).delete("shares/${it.id}") } }
                 withContext(Dispatchers.Main) { sent = rows.filter { it.expiresAt >= now }.sortedByDescending { it.createdAt } } }
         }
     }
@@ -227,7 +245,7 @@ class ShareCenter(private val offForTests: Boolean = false) {
             // The directory entry first, so nobody can send this account anything new. The server refuses to delete one that isn't there.
             val entry = "directory/${ShareCrypto.emailHash(email)}"
             if (email.isNotBlank() && fs.get(entry)?.let { Firestore.str(it, "uid") } == uid) fs.delete(entry)
-            fun shares() = listOf("from", "to").flatMap { Firestore.query(t, "shares", it, uid) }.map { it.first }
+            fun shares() = (sentBy(uid, t) + received(uid, t)).map { it.first }
             shares().forEach { runCatching { fs.delete("shares/$it") } }   // the other person may have just deleted it
             if (shares().isNotEmpty()) throw SyncException("Some shares couldn't be deleted.")
             fs.delete("keys/$uid")

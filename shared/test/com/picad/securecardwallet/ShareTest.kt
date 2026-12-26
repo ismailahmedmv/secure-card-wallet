@@ -1,5 +1,7 @@
 package com.picad.securecardwallet
 
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Base64
@@ -32,5 +34,15 @@ class ShareTest {
         val vault = SyncManager.Meta(salt, SyncCrypto.seal(SyncCrypto.CHECK.toByteArray(), SyncCrypto.key(code, salt)))
         assertTrue(ShareCenter.mayCreateKey(code, null)); assertTrue(ShareCenter.mayCreateKey(code, vault))
         assertFalse(ShareCenter.mayCreateKey(RecoveryCode.generate(), vault))
+    }
+    /** The same two queries as on iPhone. The second one fails until its index exists on the server, so it must stay off until then. */
+    @Test fun inboxQueries() {
+        fun same(expected: String, query: JSONObject) = assertEquals(Json.parseToJsonElement(expected), Json.parseToJsonElement(query.toString()))
+        val mine = """{"fieldFilter":{"field":{"fieldPath":"to"},"op":"EQUAL","value":{"stringValue":"me"}}}"""
+        val unexpired = """{"fieldFilter":{"field":{"fieldPath":"expiresAt"},"op":"GREATER_THAN","value":{"integerValue":"1700000300000"}}}"""
+        same("""{"structuredQuery":{"from":[{"collectionId":"shares"}],"where":$mine}}""", Firestore.queryBody("shares", "to", "me"))
+        same("""{"structuredQuery":{"from":[{"collectionId":"shares"}],"where":{"compositeFilter":{"op":"AND","filters":[$mine,$unexpired]}}}}""",
+            Firestore.queryBody("shares", "to", "me", Share.unexpired(1_700_000_000_000)))
+        assertFalse(Share.ASKS_ONLY_FOR_UNEXPIRED)
     }
 }

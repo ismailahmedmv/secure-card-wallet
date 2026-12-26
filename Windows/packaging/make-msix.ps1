@@ -8,7 +8,7 @@
   .\packaging\make-msix.ps1 -IdentityName "12345PICAD.SecureCardWallet" -Publisher "CN=..." -PublisherDisplayName "PICAD PVT LTD"
 .EXAMPLE
   .\packaging\make-msix.ps1 -TestSign
-  Also makes a copy signed with a self-signed certificate, to install on your own PC.
+  Makes a copy signed with a self-signed certificate instead, to install on your own PC. See INSTALL.txt.
 #>
 [CmdletBinding()]
 param(
@@ -18,7 +18,9 @@ param(
     [string]$IdentityName = 'PLACEHOLDER.SecureCardWallet',
     [string]$Publisher = 'CN=00000000-0000-0000-0000-000000000000',
     [string]$PublisherDisplayName = 'PICAD PVT LTD',
-    # Four parts ending in 0, such as 1.1.0.0. Default: appVersion in build.gradle.kts plus ".0".
+    # Four parts. The Store needs the last one to be 0, such as 1.1.0.0. Default: appVersion in build.gradle.kts plus ".0".
+    # With -TestSign the default ends in the hours since December 1, 2026, so a newer copy installs over an older one.
+    # Without that, Windows asks to remove the old copy first, which deletes its vault.
     [string]$Version,
     # The .msix file to write. Default: build\msix\SecureCardWallet_<version>_x64.msix
     [string]$Output,
@@ -72,11 +74,13 @@ foreach ($item in 'SecureCardWallet.exe', 'app', 'runtime') {
 if (-not $Version) {
     $match = Select-String -Path (Join-Path $projectDir 'build.gradle.kts') -Pattern 'val appVersion = "(\d+\.\d+\.\d+)"' | Select-Object -First 1
     if (-not $match) { throw 'Could not read appVersion from build.gradle.kts. Pass -Version.' }
-    $Version = $match.Matches[0].Groups[1].Value + '.0'
+    $build = if ($TestSign) { [int][Math]::Floor(([DateTime]::UtcNow - [DateTime]'2026-12-01').TotalHours) } else { 0 }
+    $Version = $match.Matches[0].Groups[1].Value + ".$build"
 }
-if ($Version -notmatch '^[1-9]\d{0,4}(\.(0|[1-9]\d{0,4})){2}\.0$' -or ($Version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
-    throw "Version '$Version' is not valid. Use four numbers up to 65535; the first can't be 0 and the last must be 0, for example 1.1.0.0."
+if ($Version -notmatch '^[1-9]\d{0,4}(\.(0|[1-9]\d{0,4})){3}$' -or ($Version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
+    throw "Version '$Version' is not valid. Use four numbers up to 65535, where the first isn't 0, for example 1.1.0.0."
 }
+if (-not $TestSign -and $Version -notlike '*.0') { throw "Version '$Version' must end in .0 for the Store." }
 if ($IdentityName -notmatch '^[A-Za-z0-9.\-]{3,50}$') { throw "IdentityName '$IdentityName' must be 3 to 50 letters, digits, dots or dashes." }
 if ($Publisher -notmatch '^CN=.') { throw "Publisher '$Publisher' must start with CN=, as shown in Partner Center." }
 if ([string]::IsNullOrWhiteSpace($PublisherDisplayName)) { throw 'PublisherDisplayName is empty.' }
@@ -136,24 +140,26 @@ Invoke-Tool (Join-Path $sdk 'makepri.exe') @('new', '/pr', $priRoot, '/cf', $pri
 # --- Pack ---
 Invoke-Tool (Join-Path $sdk 'makeappx.exe') @('pack', '/d', $staging, '/p', $Output, '/o')
 if (-not (Test-Path -LiteralPath $Output)) { throw "makeappx.exe reported success but $Output is missing." }
-Write-Host "Unsigned package for the Store: $Output"
+if (-not $TestSign) { Write-Host "Unsigned package for the Store: $Output" }
 
-# --- Optional signed copy for this PC ---
+# --- Signed copy for our own PCs ---
 if ($TestSign) {
     $friendlyName = 'Secure Card Wallet local test'
     $cert = Get-ChildItem Cert:\CurrentUser\My |
         Where-Object { $_.FriendlyName -eq $friendlyName -and $_.Subject -eq $Publisher -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(1) } |
         Select-Object -First 1
     if (-not $cert) {
+        # Windows won't install the copy once its certificate has expired, so it lasts long.
         $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -FriendlyName $friendlyName `
-            -KeyUsage DigitalSignature -KeyExportPolicy NonExportable -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -NotAfter (Get-Date).AddYears(20) -KeyUsage DigitalSignature -KeyExportPolicy NonExportable -CertStoreLocation 'Cert:\CurrentUser\My' `
             -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
     }
     $testPackage = [IO.Path]::ChangeExtension($Output, $null).TrimEnd('.') + '-test.msix'
-    Copy-Item -LiteralPath $Output -Destination $testPackage -Force
+    Move-Item -LiteralPath $Output -Destination $testPackage -Force
     Invoke-Tool (Join-Path $sdk 'signtool.exe') @('sign', '/fd', 'SHA256', '/s', 'My', '/sha1', $cert.Thumbprint, $testPackage)
     $cerFile = Join-Path $workDir 'test-certificate.cer'   # public part only
     Export-Certificate -Cert $cert -FilePath $cerFile | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'INSTALL.txt') -Destination $workDir -Force
 
     Write-Host @"
 

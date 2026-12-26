@@ -29,9 +29,9 @@ Needs the Windows SDK.
 - Copy the three values exactly from Partner Center > Product management > Product identity. Without them the script uses placeholders, which the Store rejects.
 - The version comes from `appVersion` in `build.gradle.kts`, with `.0` added. Raise it for every Store upload.
 - The package is written to `build/msix`. It is unsigned on purpose: the Store signs it, so there is no certificate to keep or renew.
-- To try it on your own PC, add `-TestSign`. The script makes a self-signed certificate and prints the install commands. Don't upload the `-test.msix` file to the Store.
+- To try it on your own PC, add `-TestSign`. The script then makes a copy signed with a self-signed certificate instead, and prints the install commands. Don't upload that `-test.msix` file to the Store.
 
-The **Windows package** workflow in GitHub Actions does the same. It only runs when started by hand, only while the repository is public, and keeps the package for 5 days. Give it the identity values when you start it, or save them as the repository variables `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER` and `MSIX_PUBLISHER_DISPLAY_NAME`. GitHub shows the start button once the workflow file is on the default branch.
+The **Windows package** workflow in GitHub Actions does the same when "Self-signed copy" is unticked. It only runs when started by hand, only while the repository is public, and keeps the package for 90 days. Give it the identity values when you start it, or save them as the repository variables `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER` and `MSIX_PUBLISHER_DISPLAY_NAME`. GitHub shows the start button once the workflow file is on the default branch.
 
 `store-listing.md` has the draft text for the Store page.
 
@@ -39,12 +39,10 @@ The **Windows package** workflow in GitHub Actions does the same. It only runs w
 
 The Store is on hold for now. Until then the app can be signed for free, for our own PCs only:
 
-1. Start the **Windows package** workflow with "Also make a self-signed copy" ticked, or the **Tests** workflow with "windows". It also installs the copy on GitHub's machine, opens it and removes it again (`packaging/check-signed-copy.ps1`).
-2. Download `SecureCardWallet-msix` and copy the `-test.msix` and `test-certificate.cer` files to the PC.
-3. In PowerShell run as administrator: `Import-Certificate -FilePath test-certificate.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`
-4. Open the `-test.msix` file and choose Install.
+1. Start the **Windows package** workflow with "Self-signed copy" ticked, or the **Tests** workflow with "windows". It also installs the copy on GitHub's machine, opens it and removes it again (`packaging/check-signed-copy.ps1`).
+2. Download `SecureCardWallet-msix` and follow the `INSTALL.txt` inside. GitHub keeps the download for 90 days, so keep the zip somewhere safe.
 
-The certificate's private key never leaves the machine that made the package, and is deleted with it. So each run makes a new certificate: repeat step 3 for each new package. Without it, Windows refuses to install the app. Don't offer this copy as a public download: nobody should have to trust a certificate by hand.
+The certificate's private key never leaves the machine that made the package, and is deleted with it. So each run makes a new certificate, which every PC has to trust before Windows installs that copy. The certificate lasts 20 years. Each copy also gets a higher version number, so it can be installed over an older one without removing it, which would delete the vault. Don't offer this copy as a public download: nobody should have to trust a certificate by hand.
 
 To sign for the public without the Store or a paid certificate, the [SignPath Foundation](https://signpath.org/terms) signs open source projects for free. The repository must be public, and Windows then names "SignPath Foundation" as the publisher.
 

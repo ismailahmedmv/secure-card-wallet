@@ -27,7 +27,9 @@ $key = Get-Item "Cert:\CurrentUser\My\$thumbprint"
 if (-not $key.HasPrivateKey) { throw 'The signing certificate was not found on this machine.' }
 Remove-Item $key.PSPath -DeleteKey
 if (Test-Path "Cert:\CurrentUser\My\$thumbprint") { throw 'The signing key is still on this machine.' }
-Write-Host "Signed by $($signature.SignerCertificate.Subject). Private key deleted."
+$expires = $signature.SignerCertificate.NotAfter
+if ($expires -lt (Get-Date).AddYears(19)) { throw "The certificate ends on $expires. The copy can't be installed after that." }
+Write-Host "Signed by $($signature.SignerCertificate.Subject) until $($expires.ToString('yyyy-MM-dd')). Private key deleted."
 
 $cert = Import-Certificate -FilePath $certFile -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 try {

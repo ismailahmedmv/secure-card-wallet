@@ -1,5 +1,5 @@
-# Builds the Windows package, with a self-signed copy for our own PCs if asked. Started by hand only, and skipped while the
-# repository is private, so it never uses paid minutes.
+# Builds the Windows app as a self-signed copy for our own PCs, or as an unsigned package for the Store. Started by hand
+# only, and skipped while the repository is private, so it never uses paid minutes.
 name: Windows package
 
 on:
@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       signed_copy:
-        description: "Also make a self-signed copy, to install on our own PCs without the Store"
+        description: "Self-signed copy, to install on our own PCs. Untick for the unsigned Store package"
         required: false
         type: boolean
         default: true
@@ -82,6 +82,7 @@ jobs:
           path: |
             Windows/build/msix/*.msix
             Windows/build/msix/*.cer
+            Windows/build/msix/INSTALL.txt
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90   # the longest GitHub allows
           compression-level: 0

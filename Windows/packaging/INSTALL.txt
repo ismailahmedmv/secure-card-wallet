@@ -1,0 +1,21 @@
+Secure Card Wallet for Windows: signed copy for our own PCs
+===========================================================
+
+Needs Windows 10 version 2004 or later, 64-bit, and an administrator account.
+
+Install
+1. Unzip the download and keep both files together: the one ending in -test.msix, and test-certificate.cer.
+2. In that folder, open PowerShell as administrator and run:
+   Import-Certificate -FilePath test-certificate.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+3. Open the -test.msix file and choose Install.
+
+Keep the zip. It can be installed again, also on another PC, for 20 years.
+
+Update
+Each newer copy has its own certificate, so repeat all three steps. Install it over the old one.
+
+Before you uninstall
+Uninstalling deletes the vault on that PC. Only sync brings your items back, so first check that you are signed in and have your recovery code.
+
+Don't share this copy
+It is only for our own PCs. Nobody else should have to trust a certificate by hand.

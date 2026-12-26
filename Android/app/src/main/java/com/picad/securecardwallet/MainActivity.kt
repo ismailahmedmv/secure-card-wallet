@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.tasks.await
@@ -29,15 +30,28 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
     private var pending: CompletableDeferred<String?>? = null
 
     private val consent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        val token = runCatching { Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(res.data).accessToken }.getOrNull()
-        pending?.complete(token); pending = null
+        val d = pending; pending = null
+        if (res.resultCode == RESULT_CANCELED && res.data == null) { d?.complete(null); return@registerForActivityResult }
+        try { d?.complete(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(res.data).accessToken) }
+        catch (e: ApiException) {
+            if (GoogleAuthErrors.isCancel(e.statusCode)) d?.complete(null) else d?.completeExceptionally(AuthException(GoogleAuthErrors.message(e.statusCode)))
+        } catch (e: Exception) { d?.completeExceptionally(AuthException(GoogleAuthErrors.message(null))) }
     }
 
     private fun request() = AuthorizationRequest.builder()
         .setRequestedScopes(listOf(Scope(DRIVE_SCOPE), Scope("email"), Scope("profile"), Scope("openid"))).build()
 
     override suspend fun accessToken(interactive: Boolean): String? {
-        val result = runCatching { Identity.getAuthorizationClient(this).authorize(request()).await() }.getOrNull() ?: return null
+        // Silent (non-interactive) callers such as background backup still get null on failure;
+        // interactive sign-in surfaces the real reason instead of "cancelled".
+        val result = try { Identity.getAuthorizationClient(this).authorize(request()).await() }
+            catch (e: ApiException) {
+                if (!interactive || GoogleAuthErrors.isCancel(e.statusCode)) return null
+                throw AuthException(GoogleAuthErrors.message(e.statusCode))
+            } catch (e: Exception) {
+                if (!interactive) return null
+                throw AuthException(GoogleAuthErrors.message(null))
+            }
         if (!result.hasResolution()) return result.accessToken
         if (!interactive) return null
         val d = CompletableDeferred<String?>(); pending = d

@@ -124,15 +124,15 @@ fun fieldsOf(i: VaultItem): List<Field> = when (i.kind) {
 
 object DemoData {
     val items = listOf(
-        VaultItem(kind = ItemKind.BANK_CARD, title = "Everyday Visa", number = "4111 1111 1111 1111", holder = "ISMAIL AHMED", expiry = "09/29", cvv = "123", pin = "4821", colorIndex = 0, favorite = true),
-        VaultItem(kind = ItemKind.BANK_CARD, title = "Travel Card", number = "5555 5555 5555 4444", holder = "ISMAIL AHMED", expiry = "12/26", cvv = "456", colorIndex = 2),
-        VaultItem(kind = ItemKind.BANK_CARD, title = "Gold Amex", number = "3782 822463 10005", holder = "ISMAIL AHMED", expiry = "08/28", cvv = "7890", colorIndex = 3),
-        VaultItem(kind = ItemKind.DISCOUNT_CARD, title = "Coffee Club", number = "2938471029", holder = "Ismail", colorIndex = 5),
-        VaultItem(kind = ItemKind.DISCOUNT_CARD, title = "City Gym", number = "GYM-004512", holder = "Ismail Ahmed", colorIndex = 4),
-        VaultItem(kind = ItemKind.PASSWORD, title = "GitHub", login = "ismail@example.com", secret = "t7#Vq9!mZp2&Lx4R", website = "github.com", colorIndex = 5),
-        VaultItem(kind = ItemKind.PASSWORD, title = "Netflix", login = "ismail@example.com", secret = "Popcorn-2026!", website = "netflix.com", colorIndex = 6),
-        VaultItem(kind = ItemKind.PASSWORD, title = "Gmail", login = "ismailahmed@example.com", secret = "Kf8@wN3e\$Ty6", website = "mail.google.com", colorIndex = 1),
-        VaultItem(kind = ItemKind.NOTE, title = "Home Wi-Fi", notes = "Network: Ahmed-5G\nPassword: sunset-palm-42", colorIndex = 7),
+        VaultItem(kind = ItemKind.BANK_CARD, title = "Everyday Visa", number = "4111 1111 1111 1111", holder = "ALEX MORGAN", expiry = "09/29", cvv = "123", pin = "4821", colorIndex = 0, favorite = true),
+        VaultItem(kind = ItemKind.BANK_CARD, title = "Travel Card", number = "5555 5555 5555 4444", holder = "ALEX MORGAN", expiry = "12/26", cvv = "456", colorIndex = 2),
+        VaultItem(kind = ItemKind.BANK_CARD, title = "Gold Amex", number = "3782 822463 10005", holder = "ALEX MORGAN", expiry = "08/28", cvv = "7890", colorIndex = 3),
+        VaultItem(kind = ItemKind.DISCOUNT_CARD, title = "Coffee Club", number = "2938471029", holder = "Alex", colorIndex = 5),
+        VaultItem(kind = ItemKind.DISCOUNT_CARD, title = "City Gym", number = "GYM-004512", holder = "Alex Morgan", colorIndex = 4),
+        VaultItem(kind = ItemKind.PASSWORD, title = "GitHub", login = "alex@example.com", secret = "t7#Vq9!mZp2&Lx4R", website = "github.com", colorIndex = 5),
+        VaultItem(kind = ItemKind.PASSWORD, title = "Netflix", login = "alex@example.com", secret = "Popcorn-2026!", website = "netflix.com", colorIndex = 6),
+        VaultItem(kind = ItemKind.PASSWORD, title = "Gmail", login = "alex.morgan@example.com", secret = "Kf8@wN3e\$Ty6", website = "mail.google.com", colorIndex = 1),
+        VaultItem(kind = ItemKind.NOTE, title = "Home Wi-Fi", notes = "Network: Home-5G\nPassword: sunset-palm-42", colorIndex = 7),
         VaultItem(kind = ItemKind.NOTE, title = "Passport", notes = "No. A1234567 · Expires 2031-04-30", colorIndex = 0),
     )
 }

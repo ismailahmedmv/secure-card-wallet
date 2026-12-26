@@ -50,6 +50,9 @@ object FirebaseAuthRest {
         code.startsWith("FEDERATED_USER_ID_ALREADY_LINKED") || code.startsWith("CREDENTIAL_TOO_OLD") && false -> "That account is already connected to a different wallet."
         code.startsWith("PROVIDER_ALREADY_LINKED") -> "This sign-in method is already connected."
         code.startsWith("CREDENTIAL_TOO_OLD") || code.startsWith("TOKEN_EXPIRED") -> "For your security, confirm it's you and try again."
+        code.startsWith("INVALID_IDP_RESPONSE") -> "Google didn't accept this sign-in. Try again, or continue with email."
+        code.startsWith("OPERATION_NOT_ALLOWED") -> "This sign-in method is turned off. Continue with email instead."
+        code.startsWith("INVALID_ID_TOKEN") || code.startsWith("USER_NOT_FOUND") -> "Your session has ended. Sign in again."
         else -> "Something went wrong ($code)."
     }
     suspend fun post(endpoint: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {

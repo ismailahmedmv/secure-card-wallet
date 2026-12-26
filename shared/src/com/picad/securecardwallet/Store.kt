@@ -54,7 +54,8 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
         save()
     }
     fun delete(item: VaultItem) { items = items.filterNot { it.id == item.id }; tombstones = tombstones + (item.id to System.currentTimeMillis()); saveTombs(); save() }
-    fun eraseAll() { items = emptyList(); tombstones = emptyMap(); saveTombs(); save() }
+    /** Wipes this device only (sign-out, account deletion): the synced copy stays. */
+    fun eraseAll() { items = emptyList(); tombstones = emptyMap(); saveTombs(); deleteOldCopies(); save() }
     /** Merge restored items by id; the newest `updated` wins. Returns (added, updated). */
     fun merge(incoming: List<VaultItem>): Pair<Int, Int> {
         var added = 0; var updated = 0
@@ -64,15 +65,22 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
         items = map.values.toList(); save(); return added to updated
     }
 
+    /** The saved vault is there but couldn't be opened. The first save then keeps it as a copy instead of replacing it. */
+    var unreadable = false; private set
+    private var keepOld = false
+
     private fun load() {
         val f = file ?: return; val s = sealer ?: return
         if (!f.exists()) return
-        runCatching { items = json.decodeFromString(ser, s.open(f.readBytes()).decodeToString()) }
+        runCatching { items = json.decodeFromString(ser, s.open(f.readBytes()).decodeToString()) }.onFailure { unreadable = true; keepOld = true }
     }
+    private fun deleteOldCopies() { keepOld = false; file?.let { f -> f.parentFile?.listFiles { c -> c.name.startsWith(f.name + ".unreadable-") }?.forEach { it.delete() } } }
     private fun save() {
         val f = file ?: return; val s = sealer ?: return
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeBytes(s.seal(json.encodeToString(ser, items).encodeToByteArray()))
+        if (keepOld && f.exists()) Files.move(f.toPath(), File(f.parentFile, "${f.name}.unreadable-${System.currentTimeMillis()}").toPath())
+        keepOld = false
         // One step, so a crash can't leave the vault missing (renameTo can't replace a file on Windows).
         Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }

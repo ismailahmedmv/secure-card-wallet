@@ -64,6 +64,10 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
                 !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync)
                 !lock.unlocked -> LockScreen(lock, onBiometric)
                 else -> { MainScreen(store, lock, account, backup, google, sync, shares)
+                    var notice by remember { mutableStateOf(store.unreadable) }
+                    if (notice) AlertDialog(onDismissRequest = { notice = false }, title = { Text("Saved items couldn't be opened") },
+                        text = { Text("The app couldn't read the items saved on this device, so it's getting them back from sync. Changes that hadn't synced may be missing. The old file is kept until you sign out or erase your data.") },
+                        confirmButton = { TextButton(onClick = { notice = false }) { Text("OK") } })
                     LaunchedEffect(store.items) { if (backup.driveOn) { kotlinx.coroutines.delay(4000); backup.backupNow(store, account) } }
                     LaunchedEffect(store.items, "sync") { kotlinx.coroutines.delay(1500); sync.syncNow(store, account) }
                     LaunchedEffect(account.session?.uid, account.recoveryCode) { while (true) { kotlinx.coroutines.delay(30_000); sync.syncNow(store, account); shares.refresh(account) } } }

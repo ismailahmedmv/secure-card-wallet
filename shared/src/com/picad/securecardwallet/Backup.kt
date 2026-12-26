@@ -105,6 +105,8 @@ class BackupManager(private val prefs: Prefs, val drive: BackupProvider) {
     suspend fun backupNow(store: VaultStore, account: AccountStore): Boolean {
         val s = account.session ?: return false; val code = account.recoveryCode ?: return false
         if (!driveOn) { status = "Turn on Google Drive backup first."; return false }
+        // The vault didn't open this time, so what's here may be incomplete and must not replace a good backup.
+        if (store.unreadable) { status = "Backup is paused because this device couldn't open its saved items. Restart the app to turn it on again."; return false }
         busy = true
         return try {
             val data = withContext(Dispatchers.Default) { BackupCrypto.seal(store.items, code, s.uid) }

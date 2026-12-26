@@ -57,10 +57,11 @@ enum ShareCrypto {
 }
 
 enum ShareError: LocalizedError {
-    case noUser, selfShare, notReady, unreadable
+    case noUser, selfShare, notReady, unreadable, unconfirmed
     var errorDescription: String? {
         switch self {
-        case .noUser: "No Secure Card Wallet user with that email. Ask them to open the app once after updating."
+        case .noUser: "No Secure Card Wallet user with that email. Ask them to update the app, open Settings and confirm their email if asked."
+        case .unconfirmed: "Confirm your email address first."
         case .selfShare: "That's your own account."
         case .notReady: "Sign in and set up your recovery code first."
         case .unreadable: "This share couldn't be opened. Ask the sender to share it again."
@@ -117,6 +118,8 @@ struct Share: Identifiable, Equatable {
     var sent: [Share] = []
     var busy = false
     var message: String?
+    /// Sharing needs a confirmed email, so nobody can pose as someone else's address.
+    private(set) var needsConfirmation = false
     let disabled: Bool
     private var keyCache: (uid: String, key: P256.KeyAgreement.PrivateKey)?
     private var published: String?
@@ -141,9 +144,11 @@ struct Share: Identifiable, Equatable {
         }
         keyCache = (uid, key)
         let email = account.session?.email ?? ""
-        if !email.isEmpty, published != uid + email {
-            try? await fs.set("directory/\(ShareCrypto.emailHash(email))", ["uid": FirestoreREST.str(uid),
-                "pub": FirestoreREST.str(key.publicKey.x963Representation.base64EncodedString()), "updatedAt": FirestoreREST.int(PortableItem.ms(Date()))])
+        let confirmed = IDToken.emailConfirmed(fs.token)
+        needsConfirmation = !email.isEmpty && !confirmed
+        if !email.isEmpty, confirmed, published != uid + email,
+           (try? await fs.set("directory/\(ShareCrypto.emailHash(email))", ["uid": FirestoreREST.str(uid),
+                "pub": FirestoreREST.str(key.publicKey.x963Representation.base64EncodedString()), "updatedAt": FirestoreREST.int(PortableItem.ms(Date()))])) != nil {
             published = uid + email
         }
         return key
@@ -155,6 +160,7 @@ struct Share: Identifiable, Equatable {
             guard let me = account.session else { throw ShareError.notReady }
             let fs = FirestoreREST(token: try await account.freshToken())
             _ = try await myKey(account, fs)
+            guard !needsConfirmation else { throw ShareError.unconfirmed }
             let target = email.trimmingCharacters(in: .whitespaces).lowercased()
             guard let d = try await fs.get("directory/\(ShareCrypto.emailHash(target))"), let uid = FirestoreREST.str(d, "uid"),
                   let pub = FirestoreREST.str(d, "pub").flatMap({ Data(base64Encoded: $0) }) else { throw ShareError.noUser }
@@ -170,6 +176,14 @@ struct Share: Identifiable, Equatable {
             await refresh(account: account)
             return true
         } catch { message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return false }
+    }
+
+    /// After the person opened the link: get a new token and publish this account so others can find it.
+    @MainActor func recheckConfirmation(account: AccountStore) async {
+        busy = true; message = nil; defer { busy = false }
+        guard (try? await account.freshToken(renew: true)) != nil else { message = "Couldn't check. Try again."; return }
+        await refresh(account: account)
+        message = needsConfirmation ? "Not confirmed yet. Open the link in the email first." : "Email confirmed. You can share now."
     }
 
     @MainActor func refresh(account: AccountStore) async {
@@ -205,6 +219,19 @@ struct Share: Identifiable, Equatable {
 
 // MARK: - UI
 
+struct ConfirmEmailNote: View {
+    @Environment(ShareCenter.self) private var shares
+    @Environment(AccountStore.self) private var account
+
+    var body: some View {
+        Text("Confirm that \(account.session?.email ?? "your email") is yours to share items and receive them.").font(.footnote)
+        Button("Send link") { Task { shares.message = await account.sendConfirmation() } }
+            .disabled(shares.busy).accessibilityIdentifier("sendConfirmation")
+        Button("I've confirmed") { Task { await shares.recheckConfirmation(account: account) } }
+            .disabled(shares.busy).accessibilityIdentifier("recheckConfirmation")
+    }
+}
+
 struct ShareItemSheet: View {
     @Environment(ShareCenter.self) private var shares
     @Environment(AccountStore.self) private var account
@@ -229,15 +256,17 @@ struct ShareItemSheet: View {
                     Text(once ? "They can view it once — no copying or saving. It disappears when they close it, or after 24 hours."
                               : "They can save their own copy to their wallet. Unopened shares expire after 30 days.")
                 }
+                if shares.needsConfirmation { Section { ConfirmEmailNote() } }
                 if let m = shares.message { Text(m).foregroundStyle(.secondary) }
             }
             .navigationTitle("Share \(item.kind.title)").navigationBarTitleDisplayMode(.inline)
             .onAppear { shares.message = nil }
+            .task { await shares.refresh(account: account) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") { Task { if await shares.send(item, to: email, once: once, account: account) { dismiss() } } }
-                        .disabled(!Validation.email(email.trimmingCharacters(in: .whitespaces)) || shares.busy)
+                        .disabled(!Validation.email(email.trimmingCharacters(in: .whitespaces)) || shares.busy || shares.needsConfirmation)
                 }
             }
         }
@@ -250,6 +279,10 @@ struct SharingSection: View {
 
     var body: some View {
         Section {
+            if shares.needsConfirmation {
+                ConfirmEmailNote()
+                if let m = shares.message { Text(m).font(.footnote).foregroundStyle(.secondary) }
+            }
             NavigationLink { InboxView() } label: {
                 HStack { TileLabel("Shared with me", systemImage: "tray.and.arrow.down.fill"); Spacer()
                     if !shares.inbox.isEmpty { Text("\(shares.inbox.count)").font(.callout.bold()).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2).background(.red, in: .capsule) } }

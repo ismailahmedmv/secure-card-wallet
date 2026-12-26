@@ -107,6 +107,8 @@ class ShareCenter(val disabled: Boolean = false) {
     var sent by mutableStateOf(listOf<Share>()); private set
     var busy by mutableStateOf(false); private set
     var message by mutableStateOf<String?>(null)
+    /** Sharing needs a confirmed email, so nobody can pose as someone else's address. */
+    var needsConfirmation by mutableStateOf(false); private set
     private var cache: Pair<String, ShareKey>? = null
     private var published: String? = null
 
@@ -124,10 +126,12 @@ class ShareCenter(val disabled: Boolean = false) {
                     .put("box", Firestore.str(SyncCrypto.seal(k.priv, ShareCrypto.keyBoxKey(code, salt)))).put("updatedAt", Firestore.int(System.currentTimeMillis()))) }
         }
         cache = s.uid to key
-        if (s.email.isNotBlank() && published != s.uid + s.email) {
+        val confirmed = IdToken.emailConfirmed(token)
+        needsConfirmation = s.email.isNotBlank() && !confirmed
+        if (s.email.isNotBlank() && confirmed && published != s.uid + s.email) {
             runCatching { fs.set("directory/${ShareCrypto.emailHash(s.email)}", JSONObject().put("uid", Firestore.str(s.uid))
                 .put("pub", Firestore.str(Base64.getEncoder().encodeToString(key.pub))).put("updatedAt", Firestore.int(System.currentTimeMillis()))) }
-            published = s.uid + s.email
+                .onSuccess { published = s.uid + s.email }
         }
         return key
     }
@@ -139,7 +143,8 @@ class ShareCenter(val disabled: Boolean = false) {
             val target = email.trim().lowercase()
             withContext(Dispatchers.IO) {
                 myKey(account, t)
-                val d = Firestore(t).get("directory/${ShareCrypto.emailHash(target)}") ?: throw SyncException("No Secure Card Wallet user with that email. Ask them to open the app once after updating.")
+                if (needsConfirmation) throw SyncException("Confirm your email address first.")
+                val d = Firestore(t).get("directory/${ShareCrypto.emailHash(target)}") ?: throw SyncException("No Secure Card Wallet user with that email. Ask them to update the app, open Settings and confirm their email if asked.")
                 val uid = Firestore.str(d, "uid") ?: throw SyncException("No Secure Card Wallet user with that email.")
                 if (uid == me.uid) throw SyncException("That's your own account.")
                 val sealed = ShareCrypto.seal(SharePayload.encode(SharePayload.of(item)).toByteArray(), Base64.getDecoder().decode(Firestore.str(d, "pub")))
@@ -152,6 +157,16 @@ class ShareCenter(val disabled: Boolean = false) {
             message = if (once) "Sent a one-time view to $target." else "Shared a copy with $target."
             refresh(account); true
         } catch (e: Exception) { message = e.message ?: "Sharing failed."; false } finally { busy = false }
+    }
+
+    /** After the person opened the link: get a new token and publish this account so others can find it. */
+    suspend fun recheckConfirmation(account: AccountStore) {
+        busy = true; message = null
+        try {
+            if (account.freshToken(renew = true) == null) { message = "Couldn't check. Try again."; return }
+            refresh(account)
+            message = if (needsConfirmation) "Not confirmed yet. Open the link in the email first." else "Email confirmed. You can share now."
+        } finally { busy = false }
     }
 
     suspend fun refresh(account: AccountStore) {
@@ -197,10 +212,22 @@ class ShareCenter(val disabled: Boolean = false) {
 // MARK: UI
 
 @Composable
+private fun ConfirmEmailNote(shares: ShareCenter, account: AccountStore) {
+    val scope = rememberCoroutineScope()
+    Column {
+        Text("Confirm that ${account.session?.email} is yours to share items and receive them.", fontSize = 13.sp)
+        Row {
+            TextButton(enabled = !shares.busy, modifier = Modifier.testTag("sendConfirmation"), onClick = { scope.launch { shares.message = account.sendConfirmation() } }) { Text("Send link") }
+            TextButton(enabled = !shares.busy, modifier = Modifier.testTag("recheckConfirmation"), onClick = { scope.launch { shares.recheckConfirmation(account) } }) { Text("I've confirmed") }
+        }
+    }
+}
+
+@Composable
 fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore, onDone: () -> Unit) {
     var email by remember { mutableStateOf("") }; var once by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { shares.message = null }
+    LaunchedEffect(Unit) { shares.message = null; shares.refresh(account) }
     AlertDialog(onDismissRequest = onDone, icon = { Icon(Icons.Rounded.IosShare, null) }, title = { Text("Share ${item.kind.title}") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(email, { email = it }, label = { Text("Their email") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("shareEmail"),
@@ -212,9 +239,10 @@ fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore,
             Text(if (once) "They can view it once — no copying or saving. It disappears when they close it, or after 24 hours."
                  else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
             Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
+            if (shares.needsConfirmation) ConfirmEmailNote(shares, account)
             shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
         }
-    }, confirmButton = { TextButton(enabled = Validation.email(email) && !shares.busy, onClick = { scope.launch { if (shares.send(item, email, once, account)) onDone() } }) {
+    }, confirmButton = { TextButton(enabled = Validation.email(email) && !shares.busy && !shares.needsConfirmation, onClick = { scope.launch { if (shares.send(item, email, once, account)) onDone() } }) {
         Text(if (shares.busy) "Sending…" else "Send") } }, dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } })
 }
 
@@ -227,6 +255,10 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     val scope = rememberCoroutineScope(); val ink = LocalContentColor.current
     LaunchedEffect(account.session?.uid) { shares.refresh(account) }
     section("Sharing") {
+        if (shares.needsConfirmation) {
+            ConfirmEmailNote(shares, account)
+            shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
+        }
         row(Icons.Rounded.MoveToInbox, "Shared with me", ink, { if (shares.inbox.isNotEmpty()) Text("${shares.inbox.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
             modifier = Modifier.clip(CircleShape).background(Color(0xFFFF3B30)).padding(horizontal = 8.dp, vertical = 2.dp)) }) { inbox = true }
         row(Icons.Rounded.Send, "Sent", ink, { if (shares.sent.isNotEmpty()) Text("${shares.sent.size}", color = ink.copy(0.6f)) }) { sent = true }

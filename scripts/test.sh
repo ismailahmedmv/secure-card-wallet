@@ -62,7 +62,7 @@ ios() {
     -project SecureCardWallet.xcodeproj \
     -scheme SecureCardWallet \
     -destination "id=$udid" \
-    "${only[@]}" \
+    ${only[@]+"${only[@]}"} \
     -resultBundlePath "$bundle" \
     DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
     | tee "$results/xcodebuild-${1:-all}.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)'

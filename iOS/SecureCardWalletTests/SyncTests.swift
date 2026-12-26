@@ -172,6 +172,31 @@ final class SyncTests: XCTestCase {
         XCTAssertFalse(done); XCTAssertTrue(device.items.isEmpty)
     }
 
+    /// The remote switch only pauses syncing: a new device must still find the account's synced wallet, and deleting that must still work.
+    @MainActor func testTheRemoteSwitchOnlyPausesSyncing() async {
+        let cloud = StubCloud(), uiTests = SyncManager(disabled: true); connect(cloud)
+        let saved = UserDefaults.standard.object(forKey: "switch.sync")   // the tests share this with the app
+        defer { UserDefaults.standard.set(saved, forKey: "switch.sync") }
+        func look(_ manager: SyncManager, _ who: AccountStore) async -> String {
+            switch await manager.lookUpRemote(account: who) { case .found: "found"; case .none: "none"; case .failed: "failed" }
+        }
+
+        UserDefaults.standard.set(true, forKey: "switch.sync")
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let on = await sync.syncNow(store: store, account: account)
+        UserDefaults.standard.set(false, forKey: "switch.sync")
+        store.upsert(VaultItem(kind: .note, title: "Later"))
+        let off = await sync.syncNow(store: store, account: account)
+        XCTAssertTrue(on); XCTAssertFalse(off); XCTAssertEqual(cloud.items.count, 1)
+
+        let found = await look(sync, account), signedOut = await look(sync, AccountStore(mock: true)), inUITests = await look(uiTests, account)
+        XCTAssertEqual([found, signedOut, inUITests], ["found", "failed", "none"])
+        let meta = await sync.remoteMeta(account: account), noMeta = await uiTests.remoteMeta(account: account)
+        XCTAssertNotNil(meta); XCTAssertNil(noMeta)
+        await uiTests.deleteRemote(account: account); XCTAssertEqual(cloud.docs.count, 2)   // the wallet and its item
+        await sync.deleteRemote(account: account); XCTAssertTrue(cloud.docs.isEmpty)
+    }
+
     // MARK: Signing out
     @MainActor func testSignOutNeedsASyncOrABackup() async {
         let cloud = StubCloud(), place = StubBackup(); connect(cloud)

@@ -73,7 +73,7 @@ enum CrashReporting {
         e.extra = nil
         e.breadcrumbs = nil
         if let m = e.message { e.message = SentryMessage(formatted: CrashScrubber.scrub(m.formatted)) }
-        e.exceptions?.forEach { ex in ex.value = CrashScrubber.scrub(ex.value) }
+        e.exceptions?.forEach { ex in ex.value = ex.value.map(CrashScrubber.scrub) }
         e.context?.removeValue(forKey: "culture")
         return e
     }

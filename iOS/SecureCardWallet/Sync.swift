@@ -172,7 +172,8 @@ enum SyncPlanner {
     var lastSync: Date? { didSet { UserDefaults.standard.set(lastSync, forKey: "sync.last") } }
     private var pending: Task<Void, Never>?
     private let offForTests: Bool
-    /// Off in UI tests, or for everyone when the remote "sync" switch is off.
+    /// Off in UI tests, or for everyone when the remote "sync" switch is off. That switch only pauses syncing: `remoteMeta`, `lookUpRemote`
+    /// and `deleteRemote` check just `offForTests`, because finding and deleting an account's synced vault must keep working.
     var disabled: Bool { offForTests || !RemoteSwitches.sync }
 
     init(disabled: Bool = false) { offForTests = disabled; lastSync = UserDefaults.standard.object(forKey: "sync.last") as? Date }
@@ -190,14 +191,14 @@ enum SyncPlanner {
 
     /// Does this account already have a synced vault (from another device)?
     @MainActor func remoteMeta(account: AccountStore) async -> Meta? {
-        guard !disabled, let uid = account.session?.uid, let token = try? await account.freshToken() else { return nil }
+        guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return nil }
         return try? await Self.meta(uid: uid, fs: FirestoreREST(token: token))
     }
 
     /// The same check, but it tells "there is none" apart from "couldn't check".
     enum RemoteVault { case found(Meta), none, failed }
     @MainActor func lookUpRemote(account: AccountStore) async -> RemoteVault {
-        guard !disabled else { return .none }
+        guard !offForTests else { return .none }   // still checks while sync is switched off: an existing vault needs its own code
         guard let uid = account.session?.uid else { return .failed }
         do {
             guard let meta = try await Self.meta(uid: uid, fs: FirestoreREST(token: try await account.freshToken())) else { return .none }
@@ -272,7 +273,7 @@ enum SyncPlanner {
 
     /// Wipes the synced copy (used when deleting the account).
     @MainActor func deleteRemote(account: AccountStore) async {
-        guard !disabled, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
+        guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
         let fs = FirestoreREST(token: token)
         for (id, _) in (try? await fs.list("vaults/\(uid)/items")) ?? [] { try? await fs.delete("vaults/\(uid)/items/\(id)") }
         try? await fs.delete("vaults/\(uid)")

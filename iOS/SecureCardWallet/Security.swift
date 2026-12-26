@@ -49,18 +49,38 @@ enum PINHasher {
 
 @Observable final class LockManager {
     var isUnlocked = false
-    var failedAttempts = 0
+    /// Wrong PINs in a row. Kept in the Keychain beside the PIN, so neither closing nor reinstalling the app resets the wait below.
+    private(set) var failedAttempts = Int(LockManager.saved("pin.failed")) { didSet { Self.save(Double(failedAttempts), "pin.failed") } }
+    /// The current wait and when it began, in seconds since the phone started (including sleep). Unlike the clock,
+    /// nobody can set that forward to skip the wait.
+    private var wait = LockManager.saved("pin.wait") { didSet { Self.save(wait, "pin.wait") } }
+    private var waitStart = LockManager.saved("pin.waitStart") { didSet { Self.save(waitStart, "pin.waitStart") } }
+    private static func saved(_ key: String) -> Double { Keychain.get(key).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init) ?? 0 }
+    private static func save(_ value: Double, _ key: String) { Keychain.set(Data(String(value).utf8), for: key) }
+    static func uptime() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
     var hasPIN: Bool { Keychain.get("pin.hash") != nil }
+
+    /// A 4-digit PIN has only 10,000 values, so after 5 wrong tries each further miss makes the person wait:
+    /// 30 s, then doubling up to an hour.
+    static func lockout(afterFailures n: Int) -> TimeInterval { n < 5 ? 0 : min(30 * pow(2, Double(n - 5)), 3600) }
+    func secondsLeft(uptime now: TimeInterval = LockManager.uptime()) -> Int {
+        guard wait > 0 else { return 0 }
+        // The phone restarted: we can't tell how long it was off, so the wait starts again.
+        if now < waitStart { waitStart = now }
+        return max(0, Int((wait - (now - waitStart)).rounded(.up)))
+    }
+    private func clearFailures() { failedAttempts = 0; wait = 0; waitStart = 0 }
 
     func setPIN(_ pin: String) {
         let salt = PINHasher.newSalt()
         Keychain.set(salt, for: "pin.salt")
         Keychain.set(PINHasher.hash(pin, salt: salt), for: "pin.hash")
+        clearFailures()
     }
-    func verify(_ pin: String) -> Bool {
-        guard let s = Keychain.get("pin.salt"), let h = Keychain.get("pin.hash") else { return false }
+    func verify(_ pin: String, uptime now: TimeInterval = LockManager.uptime()) -> Bool {
+        guard secondsLeft(uptime: now) == 0, let s = Keychain.get("pin.salt"), let h = Keychain.get("pin.hash") else { return false }
         let ok = PINHasher.hash(pin, salt: s) == h
-        failedAttempts = ok ? 0 : failedAttempts + 1
+        if ok { clearFailures() } else { failedAttempts += 1; wait = Self.lockout(afterFailures: failedAttempts); waitStart = now }
         return ok
     }
     func resetPIN() { Keychain.delete("pin.salt"); Keychain.delete("pin.hash") }
@@ -74,7 +94,7 @@ enum PINHasher {
     func unlockWithBiometrics() async {
         let c = LAContext()
         if (try? await c.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your vault")) == true {
-            await MainActor.run { self.isUnlocked = true }
+            await MainActor.run { self.isUnlocked = true; self.clearFailures() }
         }
     }
 }

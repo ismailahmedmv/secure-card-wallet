@@ -31,7 +31,7 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     override val hasBiometrics = true
     override val canShareText = true
     override val keyStorage = "held in the Android Keystore"
-    override val appVersion = "1.1.0"
+    override val appVersion: String = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
     override val icons = AppIcons.all.map { o -> IconChoice(o.id, o.name) { painterResource(o.preview) } }
 
     override fun currentIcon() = AppIcons.current(ctx)

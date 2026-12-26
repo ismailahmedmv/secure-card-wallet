@@ -44,7 +44,19 @@ class AndroidPlatform(private val ctx: Context) : Platform {
         val sensitive = if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE"
         clip.description.extras = PersistableBundle().apply { putBoolean(sensitive, true) }
         cm.setPrimaryClip(clip)
-        Handler(Looper.getMainLooper()).postDelayed({ if (Build.VERSION.SDK_INT >= 28) runCatching { cm.clearPrimaryClip() } }, clearAfterMs)
+        val copied = cm.primaryClipDescription?.timestamp
+        clearing?.let(handler::removeCallbacks)   // the newest copy gets its full time
+        clearing = Runnable { runCatching { clearSecret(cm, copied) } }.also { handler.postDelayed(it, clearAfterMs) }
+    }
+    private val handler = Handler(Looper.getMainLooper())
+    private var clearing: Runnable? = null
+
+    /** Leaves the clipboard alone when it visibly holds something newer. Compares times, because reading the content would show a "pasted" notice. */
+    private fun clearSecret(cm: ClipboardManager, copied: Long?) {
+        // From Android 10 only the app in front can look, so this is null in the background. A secret mustn't stay behind then, so it still clears.
+        val now = cm.primaryClipDescription?.timestamp
+        if (copied != null && now != null && now != copied) return
+        if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
     }
     override fun shareText(title: String, text: String) =
         ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), title))

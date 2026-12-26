@@ -311,6 +311,7 @@ struct SyncCodeSheet: View {
 struct RestoreFromSyncView: View {
     @Environment(AccountStore.self) private var account
     @Environment(SyncManager.self) private var sync
+    @Environment(ShareCenter.self) private var shares
     @Environment(VaultStore.self) private var store
     let meta: SyncManager.Meta
     var startFresh: () -> Void
@@ -339,7 +340,7 @@ struct RestoreFromSyncView: View {
             .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .confirmationDialog("Start with an empty wallet? Items synced from your other devices can't be recovered without the code.", isPresented: $confirmFresh, titleVisibility: .visible) {
-            Button("Start fresh", role: .destructive) { Task { await sync.deleteRemote(account: account); startFresh() } }
+            Button("Start fresh", role: .destructive) { Task { await shares.removeKeys(account: account); await sync.deleteRemote(account: account); startFresh() } }
         }
     }
 }

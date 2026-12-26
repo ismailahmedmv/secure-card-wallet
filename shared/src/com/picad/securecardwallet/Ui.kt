@@ -61,7 +61,7 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
         CompositionLocalProvider(LocalContentColor provides palette.ink) {
             when {
                 !account.signedIn -> WelcomeScreen(account, google, backup)
-                !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync)
+                !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync, shares)
                 !lock.unlocked -> LockScreen(lock, onBiometric)
                 else -> { MainScreen(store, lock, account, backup, google, sync, shares)
                     var notice by remember { mutableStateOf(store.unreadable) }

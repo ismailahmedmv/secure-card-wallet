@@ -235,7 +235,7 @@ struct Share: Identifiable, Equatable {
 
     /// "Start fresh": the old key pair can't be opened without the lost code, so remove it and stop others from sending to it.
     @MainActor func removeKeys(account: AccountStore) async {
-        guard !disabled, let s = account.session, let t = try? await account.freshToken() else { return }
+        guard !offForTests, let s = account.session, let t = try? await account.freshToken() else { return }
         let fs = FirestoreREST(token: t)
         if !s.email.isEmpty { try? await fs.delete("directory/\(ShareCrypto.emailHash(s.email))") }
         try? await fs.delete("keys/\(s.uid)")

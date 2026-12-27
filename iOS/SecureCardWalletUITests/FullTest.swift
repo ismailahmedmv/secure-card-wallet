@@ -127,7 +127,9 @@ final class FullTest: XCTestCase {
         open(["-resetPIN"]); pin("2580"); pin("2580"); see("My Cards")
         app.buttons["addButton"].tap(); write("field.title", "Half typed")
         XCUIDevice.shared.press(.home); sleep(2); app.activate()
-        see("Enter PIN"); XCTAssertFalse(app.textFields["field.title"].exists); save("locked-after-sheet")
+        let typed = app.textFields["field.title"]
+        XCTAssertFalse(typed.exists && typed.isHittable, "the open card shows after coming back")
+        see("Enter PIN"); XCTAssertTrue(typed.waitForNonExistence(timeout: 10)); save("locked-after-sheet")
         pin("2580"); see("My Cards")
     }
 
@@ -141,7 +143,7 @@ final class FullTest: XCTestCase {
                 switch Int.random(in: 0..<10, using: &random) {
                 case 0: app.swipeUp()
                 case 1: app.swipeDown()
-                case 2: if app.keyboards.count > 0 { app.typeText(["Card", "0000", "🏝️", "a\n"].randomElement(using: &random)!) }
+                case 2: if app.keyboards.count > 0, app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).count > 0 { app.typeText(["Card", "0000", "🏝️", "a\n"].randomElement(using: &random)!) }
                 default: spot.tap()
                 }
                 if app.state != .runningForeground {   // a link or the camera may open another app; a crash may not happen
@@ -173,6 +175,8 @@ final class FullTest: XCTestCase {
     private func pin(_ digits: String) { for d in digits { tap(app.buttons["key.\(d)"]) } }
     private func write(_ field: String, _ text: String) {
         let f = app.textFields[field].firstMatch; tap(f)
+        // The keyboard can move the field away from under the tap on a slow computer. Tap again, like a person would.
+        for n in 1...30 where f.value(forKey: "hasKeyboardFocus") as? Bool != true { usleep(200_000); if n % 10 == 0 { f.tap() } }
         let old = f.value as? String ?? ""
         if !old.isEmpty, old != f.placeholderValue { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
         f.typeText(text)

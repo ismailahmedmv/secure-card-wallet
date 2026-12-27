@@ -76,7 +76,8 @@ jobs:
     if: ${{ !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
     # The app that ships is built on xcode-27 (below). A simulator freezes that machine since its December 2026 image
     # (github.com/actions/runner-images/issues/15553), so the simulator tests use macos-26 until that is fixed.
-    runs-on: macos-26
+    # The Intel ones are also free, have twice the memory, and aren't part of GitHub's shortage of Apple silicon Macs.
+    runs-on: macos-26-intel
     timeout-minutes: 70
     strategy:
       fail-fast: false

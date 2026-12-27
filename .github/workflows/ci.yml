@@ -30,7 +30,7 @@ on:
         default: ''
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}-${{ github.event.inputs.test }}
   cancel-in-progress: true
 
 permissions:
@@ -79,24 +79,23 @@ jobs:
     if: ${{ !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
     # The app that ships is built on xcode-27 (below). A simulator freezes that machine since its December 2026 image
     # (github.com/actions/runner-images/issues/15553), so the simulator tests use macos-26 until that is fixed.
-    runs-on: ${{ matrix.suite == 'mac' && 'xcode-27' || 'macos-26' }}
-    timeout-minutes: 45
+    # The Intel ones are also free, have twice the memory, and aren't part of GitHub's shortage of Apple silicon Macs.
+    runs-on: macos-26-intel
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: iPhone unit tests, suite: ios-unit }
-          - { name: iPhone UI tests, suite: ios-ui }
-          - { name: iPad unit tests, suite: ipad-unit }
-          - { name: iPad layout tests, suite: ipad-layout }
-          - { name: Mac (Designed for iPad) build, suite: mac }
+          # As few machines as possible, because GitHub's free Macs can take an hour or more to come free.
+          - { name: iPhone unit and UI tests, suite: ios }
+          - { name: iPad unit and layout tests, suite: ipad }
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Test
         run: scripts/test.sh ${{ matrix.suite }}
-        timeout-minutes: 35   # shorter than the job's limit, so a stuck run still leaves its log and results
+        timeout-minutes: 60   # shorter than the job's limit, so a stuck run still leaves its log and results
       - name: Show the end of the log if a test fails
         if: failure()
         run: tail -40 build/test-results/*.log
@@ -111,7 +110,7 @@ jobs:
 
   # The release app for real iPhones and iPads, not signed yet. The TestFlight workflow signs this file.
   ios-archive:
-    name: iPhone and iPad release archive
+    name: Mac build and iPhone and iPad release archive
     if: ${{ !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
     runs-on: xcode-27
     timeout-minutes: 45
@@ -121,6 +120,8 @@ jobs:
           persist-credentials: false
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Build for the Mac (Designed for iPad)
+        run: scripts/test.sh mac
       - name: Archive
         env:
           APP_VERSION: ${{ inputs.version }}

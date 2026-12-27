@@ -8,6 +8,7 @@
 #   scripts/test.sh ios-ui     iPhone UI tests only
 #   scripts/test.sh ipad       iPad unit + layout tests (also ipad-unit, ipad-layout)
 #   scripts/test.sh simulator iPhone   print the id of the simulator the tests use
+#   scripts/test.sh settle <id>        start that simulator and wait until it is ready
 #   scripts/test.sh mac        compile the app for Apple silicon Macs ("Designed for iPad")
 #
 # Needs: JDK 17 for Android; Xcode + XcodeGen (brew install xcodegen) for iOS.
@@ -52,6 +53,19 @@ sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Setting
 ' "$1" "$(xcrun --sdk iphonesimulator --show-sdk-version)"
 }
 
+# Starts a simulator and waits until its first start is over. GitHub's Macs are overloaded for minutes after it,
+# and a test that opens the app then can fail because the app takes more than a minute to start.
+settle() {
+  xcrun simctl bootstatus "$1" -b > /dev/null
+  local limit=$((8 * $(sysctl -n hw.ncpu))) load _
+  for _ in $(seq 40); do   # 10 minutes at most
+    load="$(sysctl -n vm.loadavg | awk '{ print int($2) }')"
+    [ "$load" -ge "$limit" ] || break
+    sleep 15
+  done
+  echo "Simulator is ready (load $load)."
+}
+
 # What each failed UI test did, with the time of every step.
 failed_steps() {
   echo "==> Steps of the failed tests"
@@ -77,13 +91,14 @@ ios_tests() {
   local bundle="$results/$device-$suite.xcresult"
   rm -rf "$bundle"
   set -o pipefail
-  xcodebuild test \
-    -project SecureCardWallet.xcodeproj \
-    -scheme SecureCardWallet \
-    -destination "id=$udid" \
+  local build=(-project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$udid"
+               DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
+  xcodebuild build-for-testing "${build[@]}" \
+    | tee "$results/xcodebuild-$device-$suite-build.log" | grep -E '(error:|\*\* TEST BUILD)'
+  settle "$udid"
+  xcodebuild test-without-building "${build[@]}" \
     ${only[@]+"${only[@]}"} \
     -resultBundlePath "$bundle" \
-    DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
     | tee "$results/xcodebuild-$device-$suite.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)' \
     || { failed_steps "$results/xcodebuild-$device-$suite.log"; return 1; }
   # First run after a Google Sign-In bump: save the exact package versions so they can be committed.
@@ -121,6 +136,7 @@ case "$what" in
   ipad-layout) ios_tests iPad layout ;;
   mac)         mac_build ;;
   simulator)   ios_simulator "${2:-iPhone}"; exit ;;
+  settle)      settle "$2"; exit ;;
   all)         android; ios_tests iPhone all; ios_tests iPad unit; ios_tests iPad layout; mac_build ;;
   *) echo "Usage: $0 [all|android|ios|ios-unit|ios-ui|ipad|ipad-unit|ipad-layout|mac]" >&2; exit 2 ;;
 esac

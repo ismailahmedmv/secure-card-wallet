@@ -50,6 +50,7 @@ struct CardFace: View {
     var body: some View {
         TwoSides(degrees: flipped ? 180 : 0, front: front, back: back)
         .aspectRatio(1.586, contentMode: .fit)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)   // a card keeps its shape, so its text can't keep growing. The same details are below it at full size.
         .accessibilityElement(children: .combine)
     }
 
@@ -131,7 +132,7 @@ struct CardFace: View {
 struct BarcodeView: View {
     let text: String
     var body: some View {
-        if let img = Self.make(text) { Image(uiImage: img).interpolation(.none).resizable() } else { Text(text) }
+        if let img = Self.make(text) { Image(uiImage: img).interpolation(.none).resizable().accessibilityLabel("Barcode") } else { Text(text) }
     }
     /// Card numbers are often typed in groups, but the barcode on the card has no spaces.
     static func clean(_ s: String) -> String {
@@ -153,7 +154,7 @@ struct StrengthBar: View {
         let color: Color = [.red, .red, .orange, .yellow, .green][s]
         HStack(spacing: 6) {
             ForEach(0..<4, id: \.self) { i in Capsule().fill(i < s ? color : Color.primary.opacity(0.15)).frame(height: 6) }
-            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).frame(width: 80, alignment: .trailing)
+            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).fixedSize().frame(minWidth: 80, alignment: .trailing)
         }
     }
 }

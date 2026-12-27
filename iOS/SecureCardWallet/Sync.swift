@@ -485,6 +485,7 @@ struct RestoreFromSyncView: View {
 
 struct SignInMethodsSection: View {
     @Environment(AccountStore.self) private var account
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var nonce = AppleNonce.random()
     @State private var addPassword = false
     @State private var confirmRemove: String?
@@ -495,9 +496,10 @@ struct SignInMethodsSection: View {
         Section {
             ForEach(all, id: \.id) { p in
                 let linked = account.providers.contains(p.id)
-                HStack {
+                let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                row {
                     TileLabel(p.name, systemImage: p.icon)
-                    Spacer()
+                    if !textSize.isAccessibilitySize { Spacer() }
                     if linked {
                         if account.providers.count > 1 {
                             Button("Remove", role: .destructive) { confirmRemove = p.id }.buttonStyle(.borderless).font(.callout)

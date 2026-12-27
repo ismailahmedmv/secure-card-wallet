@@ -9,12 +9,13 @@ struct WelcomeView: View {
     var body: some View {
         ZStack {
             AppBackground()
+            GeometryReader { screen in ScrollView {   // scrolls when very large text needs more than one screen
             VStack(spacing: 22) {
                 Spacer()
                 Image("IconPreview-Midnight").resizable().scaledToFit().frame(width: 112, height: 112)
                     .clipShape(.rect(cornerRadius: 26)).shadow(color: .blue.opacity(0.45), radius: 24, y: 10)
                 VStack(spacing: 8) {
-                    Text("Secure Card Wallet").font(.largeTitle.bold())
+                    Text("Secure Card Wallet").font(.largeTitle.bold()).multilineTextAlignment(.center)
                     Text("Your cards, passwords and notes —\nencrypted and backed up safely.")
                         .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }
@@ -55,6 +56,8 @@ struct WelcomeView: View {
             }
             .padding(28)
             .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity, minHeight: screen.size.height)
+            }.scrollBounceBehavior(.basedOnSize) }
         }
         .sheet(isPresented: $showEmail) { EmailAuthView() }
     }

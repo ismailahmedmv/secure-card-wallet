@@ -33,7 +33,7 @@ struct AppIconPicker: View {
                                 .clipShape(.rect(cornerRadius: 18))
                                 .overlay(RoundedRectangle(cornerRadius: 20).stroke(current == option.iconName ? Color.accentColor : .clear, lineWidth: 3).padding(-5))
                                 .shadow(color: option.colors[0].opacity(0.5), radius: 10, y: 6)
-                            Text(option.id).font(.footnote.weight(current == option.iconName ? .semibold : .regular)).foregroundStyle(.primary)
+                            Text(option.id).font(.footnote.weight(current == option.iconName ? .semibold : .regular)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.5)
                         }
                     }
                     .buttonStyle(.plain)

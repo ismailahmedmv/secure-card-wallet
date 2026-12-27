@@ -2,6 +2,23 @@
 
 Every release that people outside the team can get, however small, goes through these steps. That means the stores, public or outside testers, and a Windows copy given to others. TestFlight and Play internal testing for the team don't need them.
 
+## How to release
+
+1. **To our own testers:** Actions, Release, Run workflow, and type the version. Or run `scripts/release.sh start 1.2.0`. It needs nobody after that. It tests every app, uploads to TestFlight and Google Play's internal testing, and makes the signed Windows copy (in the run's artifacts, for 90 days). It sets the version and build number itself, so no file has to change first.
+2. **Before the stores:** when the security review has answered, Actions, Stores, "Check that it is ready". It passes only if testers have the build and the security scans, the full test and the review passed for exactly that commit. The full test is still being added to the Release workflow. Until then this check stops there.
+3. **After the owner's yes and the release:** Actions, Stores, "Mark it as released". That tag is where the next security review starts.
+
+If a part fails, choose "Re-run failed jobs" in the same run. It keeps its build number and doesn't upload twice. After a fix is merged, start a new run with the same version: only what testers don't have from that commit is built. "Dry run" does everything except the uploads and the tags. Neither workflow can publish to a store.
+
+| Tag | Means |
+|---|---|
+| `test-android-1.2.0-38000` | Build 38000 of this commit went to our testers. For Windows, the signed copy was made |
+| `full-test-android-<commit>` | The full test passed for this commit |
+| `ready-android-1.2.0-38000` | Everything before the owner's yes is done |
+| `android-1.2.0` | Released |
+
+## The steps
+
 1. Every check on the pull requests has passed, including the [automatic scans](#automatic-scans-on-every-change).
 2. The [full test](#the-full-test) has passed on every platform that is being released. For a major release, the [checks below](#checks-for-a-major-release) have passed too.
 3. The [independent security review](docs/SECURITY-REVIEW.md) of exactly this commit answered Pass or Pass with notes.
@@ -32,7 +49,7 @@ This repository and its logs are public. Don't describe in a pull request, commi
 
 ## The full test
 
-Uses the whole app like a person would, on every platform it is on, before every release. It uses made-up cards, and a stand-in or a local emulator in place of the live service. Start it on GitHub: Actions, Tests, Run workflow, `full`. One part at a time: `full-screens` (Windows, and the screens it shares with Android), `full-android` or `full-apple`. On a computer: `scripts/full-test.sh` lists the parts.
+Uses the whole app like a person would, on every platform it is on, before every release. It uses made-up cards, and a stand-in or a local emulator in place of the live service. Start it on GitHub: Actions, Tests, Run workflow, `full`. One part at a time: `full-screens` (Windows, and the screens it shares with Android), `full-android` or `full-apple`. After a fix, `full-one-test` runs only the screen tests you name. On a computer: `scripts/full-test.sh` lists the parts.
 
 | Part | What it does |
 |---|---|

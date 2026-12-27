@@ -8,8 +8,17 @@
 #   scripts/release.sh ios-archive   Release archive for iPhone and iPad, without any Apple key.
 #   scripts/release.sh ios-upload    Sign that archive with Apple's cloud certificate, check it and upload it.
 #
-# Bump the version first (see MAINTENANCE.md). Nothing here submits for review or
-# releases to users: that stays a manual step in Play Console / App Store Connect.
+# The Google Play testing workflow does the same in two steps, then uploads with scripts/play-upload.py:
+#   scripts/release.sh android-bundle   Debug app and release bundle, without the upload key.
+#   scripts/release.sh android-sign     Sign that bundle with the upload key.
+#
+# Start a whole release on GitHub: tests, signing, and uploads to our own testers (see RELEASE-CHECKS.md, "How to release"):
+#   scripts/release.sh start 1.2.0 [all|android|apple|windows]
+#   scripts/release.sh dry-run 1.2.0 [all|android|apple|windows]   the same, without uploading anything
+#
+# APP_VERSION and BUILD_NUMBER set the version and build number. Without them: the version in the project files, and the
+# minutes since 1 December 2026, which is higher than every earlier build. Nothing here submits for review or
+# releases to users.
 #
 # Needs, kept out of git:
 #   Android: Android/keystore.properties and the upload keystore it points to.
@@ -20,11 +29,61 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+start() {   # start <true|false for a dry run> <version> [platforms]
+  gh api -X POST repos/ismailahmedmv/secure-card-wallet/actions/workflows/release.yml/dispatches \
+    -f ref=main -f "inputs[version]=${2:?Which version? For example 1.2.0}" -f "inputs[platforms]=${3:-all}" -f "inputs[dry_run]=$1"
+  echo "Started. Follow it at https://github.com/ismailahmedmv/secure-card-wallet/actions/workflows/release.yml"
+}
+
+number_the_build() {
+  export BUILD_NUMBER="${BUILD_NUMBER:-$(python3 -I "$ROOT/scripts/release-steps.py" build-number)}"
+}
+
+# same <what> <found> <wanted>: stops unless they are the same. Nothing wanted is always fine.
+same() {
+  [ -z "$3" ] || [ "$2" = "$3" ] || { echo "The $1 in the app is '$2' instead of '$3'." >&2; exit 1; }
+  echo "$1: $2"
+}
+
 android() {
   [ -f "$ROOT/Android/keystore.properties" ] || { echo "Missing Android/keystore.properties (see README)." >&2; exit 1; }
+  number_the_build
   (cd "$ROOT/Android" && ./gradlew --no-daemon clean testDebugUnitTest bundleRelease)
   ls -l "$ROOT"/Android/app/build/outputs/bundle/release/*.aab
   echo "Upload this .aab to Play (internal testing first)."
+}
+
+android_bundle() {
+  [ ! -f "$ROOT/Android/keystore.properties" ] || { echo "This makes an unsigned bundle. Use 'android' where the upload key is." >&2; exit 1; }
+  number_the_build
+  (cd "$ROOT/Android" && ./gradlew --no-daemon assembleDebug bundleRelease)
+  local manifest
+  manifest="$(find "$ROOT/Android/app/build/intermediates/merged_manifests/release" -name AndroidManifest.xml | head -1)"
+  same version "$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$manifest")" "${APP_VERSION:-}"
+  same "build number" "$(sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' "$manifest")" "$BUILD_NUMBER"
+  local out="$ROOT/build/android-release"
+  rm -rf "$out" && mkdir -p "$out"
+  cp "$ROOT/Android/app/build/outputs/bundle/release/app-release.aab" "$out/"
+  ls -l "$out/app-release.aab"
+}
+
+# Needs ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.
+android_sign() {
+  local name bundle="$ROOT/build/android-release/app-release.aab"
+  for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+    [ -n "${!name:-}" ] || { echo "$name is empty. Add it to the play-testing environment (see MAINTENANCE.md)." >&2; exit 1; }
+  done
+  key_dir="$(mktemp -d)"   # not local: the trap runs after this function has ended
+  trap 'rm -rf "$key_dir"' EXIT
+  (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key_dir/upload.jks")
+  unset ANDROID_KEYSTORE_BASE64
+  # The passwords are read from the environment, so they don't show in the list of running programs.
+  jarsigner -keystore "$key_dir/upload.jks" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD \
+    "$bundle" "$ANDROID_KEY_ALIAS" > /dev/null \
+    || { echo "Couldn't sign. Check the key file, its password, the alias and the key password." >&2; exit 1; }
+  # jarsigner -verify also passes unsigned files, so look for its answer.
+  jarsigner -verify "$bundle" | grep '^jar verified' > /dev/null || { echo "The bundle isn't signed properly." >&2; exit 1; }
+  echo "Signed."
 }
 
 ios() {
@@ -39,6 +98,7 @@ ios() {
   [ -f "$ROOT/iOS/SecureCardWallet/GoogleService-Info.plist" ] || { echo "Missing iOS/SecureCardWallet/GoogleService-Info.plist (see README)." >&2; exit 1; }
 
   "$ROOT/scripts/test.sh" ios-unit
+  number_the_build
 
   cd "$ROOT/iOS"
   xcodegen generate --quiet
@@ -51,7 +111,8 @@ ios() {
   xcodebuild archive \
     -project SecureCardWallet.xcodeproj -scheme SecureCardWallet \
     -configuration Release -destination 'generic/platform=iOS' \
-    -archivePath "$out/SecureCardWallet.xcarchive" "${auth[@]}"
+    -archivePath "$out/SecureCardWallet.xcarchive" \
+    ${APP_VERSION:+MARKETING_VERSION="$APP_VERSION"} CURRENT_PROJECT_VERSION="$BUILD_NUMBER" "${auth[@]}"
   # ExportOptions.plist has destination=upload, so this sends the build to App Store Connect.
   xcodebuild -exportArchive \
     -archivePath "$out/SecureCardWallet.xcarchive" \
@@ -72,9 +133,9 @@ firebase_config() {
   plutil -insert CLIENT_ID -string "$client" "$plist"
 }
 
-# BUILD_NUMBER replaces the build number in iOS/project.yml.
 ios_archive() {
   [ "$(uname)" = Darwin ] || { echo "iOS releases need a Mac." >&2; exit 1; }
+  number_the_build
   firebase_config
   cd "$ROOT/iOS"
   xcodegen generate --quiet
@@ -89,7 +150,7 @@ ios_archive() {
     -project SecureCardWallet.xcodeproj -scheme SecureCardWallet \
     -configuration Release -destination 'generic/platform=iOS' \
     -archivePath "$out/SecureCardWallet.xcarchive" \
-    ${BUILD_NUMBER:+CURRENT_PROJECT_VERSION="$BUILD_NUMBER"} \
+    ${APP_VERSION:+MARKETING_VERSION="$APP_VERSION"} CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
     CODE_SIGNING_ALLOWED=NO \
     | tee "$out/archive.log" | grep -E '(error:|\*\* ARCHIVE)'
   # A placeholder signature carries the app's permissions (iCloud, Sign in with Apple, NFC) to the real signing.
@@ -100,7 +161,9 @@ ios_archive() {
   codesign --force --sign - --entitlements SecureCardWallet/SecureCardWallet.entitlements --generate-entitlement-der "$app"
   codesign --verify --deep --strict "$app"
   local key
-  for key in CFBundleShortVersionString CFBundleVersion DTSDKName MinimumOSVersion; do
+  same version "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" "${APP_VERSION:-}"
+  same "build number" "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" "$BUILD_NUMBER"
+  for key in DTSDKName MinimumOSVersion; do
     echo "$key: $(plutil -extract "$key" raw "$app/Info.plist")"
   done
   tar -czf "$out/SecureCardWallet.xcarchive.tar.gz" -C "$out" SecureCardWallet.xcarchive
@@ -145,15 +208,30 @@ ios_upload() {
     grep -q "<key>$permission</key>" "$out/check/signed.plist" || { echo "The signed app lost $permission. Nothing was uploaded." >&2; exit 1; }
   done
 
-  API_PRIVATE_KEYS_DIR="$key_dir" xcrun altool --upload-app -f "$ipa" --platform ios \
-    --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID"
+  local build
+  build="$(plutil -extract CFBundleVersion raw "$out/check/Payload/SecureCardWallet.app/Info.plist")"
+  if [ "${DRY_RUN:-}" = true ]; then
+    echo "Dry run: build $build is signed and checked. Nothing was uploaded."
+    return
+  fi
+  if ! API_PRIVATE_KEYS_DIR="$key_dir" xcrun altool --upload-app -f "$ipa" --platform ios \
+    --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" 2>&1 | tee "$out/upload.log"; then
+    # Started again after an upload that did arrive: Apple says that its newest build is this one.
+    grep -qE "previously uploaded version: [^0-9]*$build([^0-9.]|\$)" "$out/upload.log" || exit 1
+    echo "Apple already has build $build."
+  fi
+  [ -z "${GITHUB_OUTPUT:-}" ] || echo "uploaded=true" >> "$GITHUB_OUTPUT"
   echo "Uploaded. It shows in TestFlight after Apple finishes processing (usually 5 to 30 minutes)."
 }
 
 case "${1:-}" in
   android)     android ;;
+  android-bundle) android_bundle ;;
+  android-sign) android_sign ;;
   ios)         ios ;;
   ios-archive) ios_archive ;;
   ios-upload)  ios_upload ;;
-  *) echo "Usage: $0 android|ios|ios-archive|ios-upload" >&2; exit 2 ;;
+  start)       start false "${@:2}" ;;
+  dry-run)     start true "${@:2}" ;;
+  *) echo "Usage: $0 start|dry-run|android|android-bundle|android-sign|ios|ios-archive|ios-upload" >&2; exit 2 ;;
 esac

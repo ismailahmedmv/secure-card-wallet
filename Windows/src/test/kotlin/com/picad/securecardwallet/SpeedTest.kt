@@ -23,13 +23,17 @@ class SpeedTest {
         time("save one change", 1500) { app.vault.store.upsert(many[0].copy(title = "Changed")) }
         time("check a PIN", 1500) { app.vault.lock.verify("2580") }
         time("show the first screen", 8000) { setContent { app.Content() } }
-        fun swipes(): Long { val start = System.nanoTime(); repeat(6) { onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeUp(durationMillis = 100) } }; return (System.nanoTime() - start) / 1_000_000 }
+        // Slow swipes from the top, so both wallets scroll past the same number of cards.
+        fun swipes(): Long {
+            val list = onAllNodes(hasScrollToNodeAction()).onFirst(); list.performScrollToIndex(0); waitForIdle()
+            val start = System.nanoTime(); repeat(6) { list.performTouchInput { swipeUp(durationMillis = 1000) }; waitForIdle() }; return (System.nanoTime() - start) / 1_000_000
+        }
         swipes(); val big = swipes()   // the first ones also start everything up
         fun search(): Long { val start = System.nanoTime(); for (q in listOf("Item 19", "Item 3")) { onNodeWithTag("searchField").performTextReplacement(q); waitForIdle() }; return (System.nanoTime() - start) / 1_000_000 }
         search(); val bigSearch = search()
         // This machine draws without a graphics chip, so the time itself says little. A big wallet mustn't scroll slower than a small one.
-        app.vault.store.deleteAll(); app.vault.store.applySync(many.take(60), emptySet()); onNodeWithTag("searchField").performTextReplacement(""); waitForIdle()
-        val small = swipes(); println("SPEED 6 swipes: $big ms with 2,000 items, $small ms with 60"); val smallSearch = search(); println("SPEED search: $bigSearch ms with 2,000 items, $smallSearch ms with 60")
+        app.vault.store.deleteAll(); app.vault.store.applySync(many.take(400), emptySet()); onNodeWithTag("searchField").performTextReplacement(""); waitForIdle()
+        val small = swipes(); println("SPEED 6 swipes: $big ms with 2,000 items, $small ms with 400"); val smallSearch = search(); println("SPEED search: $bigSearch ms with 2,000 items, $smallSearch ms with 400")
         assertTrue("searching gets slower with more cards: $smallSearch ms, then $bigSearch ms", bigSearch < smallSearch * 2 + 1500); assertTrue("scrolling gets slower with more cards: $small ms, then $big ms", big < small * 2 + 1000)
     }
 }

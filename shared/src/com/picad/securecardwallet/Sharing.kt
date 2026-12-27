@@ -281,8 +281,7 @@ class ShareCenter(private val offForTests: Boolean = false, private val onlyUnex
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConfirmEmailNote(shares: ShareCenter, account: AccountStore) {
-    val scope = rememberCoroutineScope()
+private fun ConfirmEmailNote(shares: ShareCenter, account: AccountStore, scope: kotlinx.coroutines.CoroutineScope) {   // the caller's scope: this note goes away while the check is still running
     Column {
         Text("Confirm that ${account.session?.email} is yours to share items and receive them.", fontSize = 13.sp)
         FlowRow {
@@ -305,7 +304,7 @@ fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore,
             Text(if (once) "They can open it once and can't save it to their wallet. It disappears when they close it, or after 24 hours."
                  else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
             Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
-            if (shares.needsConfirmation) ConfirmEmailNote(shares, account)
+            if (shares.needsConfirmation) ConfirmEmailNote(shares, account, scope)
             shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
         }
     }, confirmButton = { TextButton(enabled = Validation.email(email) && !shares.busy && !shares.needsConfirmation, onClick = { scope.launch { if (shares.send(item, email, once, account)) onDone() } }) {
@@ -322,7 +321,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     LaunchedEffect(account.session?.uid) { shares.refresh(account) }
     section("Sharing") {
         if (shares.needsConfirmation) {
-            ConfirmEmailNote(shares, account)
+            ConfirmEmailNote(shares, account, scope)
             shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
         }
         row(Icons.Rounded.MoveToInbox, "Shared with me", ink, { if (shares.inbox.isNotEmpty()) Text("${shares.inbox.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,

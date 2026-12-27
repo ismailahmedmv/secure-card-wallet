@@ -4,6 +4,7 @@
 #
 #   scripts/full-test.sh screens         every screen, button and setting, random taps, and a wallet of 2,000 items
 #   scripts/full-test.sh pictures        pictures of every screen in every style, checked for cut-off or crowded text
+#   scripts/full-test.sh one-test <name>  only these of the two above, after a fix: '*SpeedTest' '*WholeAppTest.randomTaps'
 #   scripts/full-test.sh server          two devices and two people, with the real server rules on a local emulator
 #   scripts/full-test.sh android         the real Android app on a running emulator: every screen, turning, accessibility, random taps
 #   scripts/full-test.sh android-update  the live Android version, filled with cards, then updated to this one
@@ -133,6 +134,7 @@ ios_server() {
 case "${1:-}" in
   screens)  desktop --tests '*WholeAppTest' --tests '*SpeedTest' ;;
   pictures) desktop --tests '*PictureTest' ;;
+  one-test) shift; [ $# -gt 0 ] || { echo 'Name a test, such as "*SpeedTest"'; exit 2; }; a=(); for t in "$@"; do a+=(--tests "$t"); done; desktop "${a[@]}" ;;
   server)   server ;;
   windows-update) windows_update ;;
   android-build) build_android ;;

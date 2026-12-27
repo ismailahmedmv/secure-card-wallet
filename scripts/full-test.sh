@@ -32,7 +32,12 @@ desktop() { (cd "$ROOT/Windows" && ./gradlew --no-daemon --console=plain test -P
 on_phone() {
   adb shell am instrument -w -r -e class "$1" "$APP.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RESULTS/instrument.txt" \
     | grep -E '^(INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE: -|OK|FAILURES|Tests run|Process crashed|INSTRUMENTATION_FAILED|There w|ERROR |[0-9]+\) |java\.|kotlin\.|androidx\.|	at com\.picad)' | uniq | tail -150 || true
-  grep -q '^OK (' "$RESULTS/instrument.txt"
+  grep -q '^OK (' "$RESULTS/instrument.txt" && return 0
+  # A test whose app stopped has no stack of its own. Say what Android knows about it.
+  grep -E '^INSTRUMENTATION_(RESULT|CODE|FAILED|ABORTED)' "$RESULTS/instrument.txt" | head -5 || true
+  adb logcat -d -b crash | tail -40 || true
+  adb logcat -d -b events | grep -E 'am_(crash|anr|kill|proc_died|low_memory)|wm_(finish|destroy|new_intent|relaunch)[a-z_]*' | grep -E "$APP|low_memory" | tail -25 || true
+  return 1
 }
 build_android() { (cd "$ROOT/Android" && ./gradlew --no-daemon --console=plain -q assembleDebug assembleDebugAndroidTest); }
 new_apk() { echo "$ROOT/Android/app/build/outputs/apk/debug/app-debug.apk"; }

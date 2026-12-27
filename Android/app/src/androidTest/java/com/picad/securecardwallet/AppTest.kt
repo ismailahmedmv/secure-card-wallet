@@ -116,9 +116,12 @@ class AppTest {
                 }
                 waitForIdle()
                 if (step % 15 == 0 && onAllNodesWithText("Enter PIN").fetchSemanticsNodes().isNotEmpty()) Hands(this).pin("2580")
+            } catch (e: NullPointerException) { throw AssertionError("The app closed itself at step $step, last taps: $last", e)
             } catch (e: AssertionError) { /* the spot or button was gone already */ }
             catch (e: IllegalStateException) {   // nothing of the app is on screen: Google's sign-in is in front of it, for example
-                repeat(5) { if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) { InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(1500) } }
+                val phone = InstrumentationRegistry.getInstrumentation().uiAutomation
+                repeat(5) { if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) {   // not over the app itself: going back there closes it
+                    if (phone.rootInActiveWindow?.packageName.let { it != null && it != ctx.packageName }) phone.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(1500) } }
                 if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) {   // what a person does then: open the app again from the home screen
                     ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); Thread.sleep(3000) }
                 if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) throw AssertionError("The app didn't come back after step $step: ${activity?.lifecycle?.currentState}, last taps: $last", e)

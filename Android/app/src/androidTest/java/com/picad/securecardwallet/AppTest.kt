@@ -126,7 +126,8 @@ class AppTest {
                     ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); Thread.sleep(3000) }
                 if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) throw AssertionError("The app didn't come back after step $step: ${activity?.lifecycle?.currentState}, last taps: $last", e)
             }
-        } } finally { Intents.release() }
+        } } catch (e: Throwable) { android.util.Log.e("RandomTaps", "after $last", e); throw e   // closing the app can fail too, and would hide this
+        } finally { Intents.release() }
         assertTrue("something is on screen", onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty())
     } }
 }

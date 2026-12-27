@@ -58,33 +58,37 @@ To run it: Actions, Google Play testing, Run workflow (branch `main`). Builds ar
 
 No Google key is stored. GitHub vouches for each run and Google gives it a 10-minute pass, but only for this repository, branch `main` and the environment `play-testing`.
 
-Set-up on Google's side, once, by an owner of the Google Cloud project that holds the service account. Open Cloud Shell (shell.cloud.google.com), put the project's ID in the first line and paste the rest. It's free. If Google asks for a billing account, stop.
+Set-up on Google's side, once, by an owner of the Google Cloud project that holds the service account. Open Cloud Shell (shell.cloud.google.com), fill in the first two lines and paste the block. It's free. If Google asks for a billing account or a card, stop.
 
 ```bash
+(
 PROJECT=your-project-id
-ACCOUNT="play-testing-uploads@$PROJECT.iam.gserviceaccount.com"
-gcloud config set project "$PROJECT"
-gcloud services enable androidpublisher.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
-gcloud iam workload-identity-pools create github --location=global --display-name=GitHub
-gcloud iam workload-identity-pools providers create-oidc secure-card-wallet \
-  --location=global --workload-identity-pool=github \
+ACCOUNT=the-service-account-email
+REPO=1485505560
+set -eu
+gcloud services enable androidpublisher.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project="$PROJECT"
+gcloud iam workload-identity-pools create secure-card-wallet --project="$PROJECT" --location=global --display-name="Secure Card Wallet"
+gcloud iam workload-identity-pools providers create-oidc github --project="$PROJECT" \
+  --location=global --workload-identity-pool=secure-card-wallet \
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping='google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
-  --attribute-condition="assertion.repository_id=='1485505560' && assertion.ref=='refs/heads/main' && assertion.environment=='play-testing'"
+  --attribute-condition="assertion.repository_id=='$REPO' && assertion.ref=='refs/heads/main' && assertion.environment=='play-testing'"
 NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
-gcloud iam service-accounts add-iam-policy-binding "$ACCOUNT" --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/1485505560"
+POOL="projects/$NUMBER/locations/global/workloadIdentityPools/secure-card-wallet"
+gcloud iam service-accounts add-iam-policy-binding "$ACCOUNT" --project="$PROJECT" --condition=None \
+  --role=roles/iam.workloadIdentityUser --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/$REPO" > /dev/null
 echo "PLAY_SERVICE_ACCOUNT:   $ACCOUNT"
-echo "PLAY_IDENTITY_PROVIDER: projects/$NUMBER/locations/global/workloadIdentityPools/github/providers/secure-card-wallet"
+echo "PLAY_IDENTITY_PROVIDER: $POOL/providers/github"
+)
 ```
 
-1485505560 is this repository's number on GitHub. Unlike its name, nobody else can ever get it.
+1485505560 is this repository's number on GitHub. Unlike its name, nobody else can ever get it. The block is safe in a project that other apps use: it only adds. This app gets a trust pool of its own, so it can't change or widen another app's, and the block stops at the first error, for example if a pool with this name is already there.
 
 Set-up on GitHub's side, once, in the repository's Settings, Environments, New environment, named `play-testing`:
 
 - Deployment branches and tags: Selected branches and tags, `main` only. Do this before adding any secret, and don't loosen it.
-- Environment variables (not secret): `PLAY_IDENTITY_PROVIDER` and `PLAY_SERVICE_ACCOUNT`, the two values printed above.
-- Environment secrets: `ANDROID_KEYSTORE_BASE64` (on the Mac, `base64 -i <keystore file> | pbcopy` copies it), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+- Environment secrets, from the block above: `PLAY_IDENTITY_PROVIDER` and `PLAY_SERVICE_ACCOUNT`. They give no access by themselves. As secrets, they stay out of the public logs.
+- Environment secrets for signing: `ANDROID_KEYSTORE_BASE64` (on the Mac, `base64 -i <keystore file> | pbcopy` copies it), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
 
 Don't add them as repository secrets: workflows on any branch could then read them. Check changes to the workflows and the scripts they run before they are merged.
 

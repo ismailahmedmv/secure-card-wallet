@@ -7,6 +7,9 @@ Google Play changes only at the last step (commit), so a failure before it leave
 Needs, from the "play-testing" environment (see MAINTENANCE.md):
   PLAY_IDENTITY_PROVIDER  projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER
   PLAY_SERVICE_ACCOUNT    the email address of the Google service account
+
+From the Release workflow: BUILD_NUMBER (if internal testing already has it, there is nothing to do) and DRY_RUN ("true"
+signs in and looks, but sends nothing).
 """
 import json
 import os
@@ -29,7 +32,7 @@ def call(method, url, token=None, body=None, content_type="application/json"):
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=300) as response:
-            return json.load(response)
+            return json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
         text = error.read().decode(errors="replace")
         sys.exit(f"{urllib.parse.urlsplit(url).netloc} answered {error.code}. The upload wasn't finished.\n{text}")
@@ -38,7 +41,7 @@ def call(method, url, token=None, body=None, content_type="application/json"):
 def setting(name):
     value = os.environ.get(name, "").strip()
     if not value:
-        sys.exit(f"{name} is empty. Add it to the play-testing environment (see MAINTENANCE.md).")
+        sys.exit(f"{name} is empty. Add it to this workflow's environment on GitHub (see MAINTENANCE.md).")
     return value
 
 
@@ -60,6 +63,13 @@ def sign_in():
     return play["accessToken"]
 
 
+def done(message):
+    print(message)
+    if path := os.environ.get("GITHUB_OUTPUT"):
+        with open(path, "a", encoding="utf-8") as file:
+            file.write("uploaded=true\n")
+
+
 def main(bundle):
     with open(bundle, "rb") as file:
         content = file.read()
@@ -67,12 +77,22 @@ def main(bundle):
     edit = f"{APP}/edits/{call('POST', f'{PLAY}{APP}/edits', token, {})['id']}"
 
     tracks = call("GET", f"{PLAY}{edit}/tracks", token).get("tracks", [])
-    in_use = [int(code) for track in tracks for release in track.get("releases", []) for code in release.get("versionCodes", [])]
-    highest = max(in_use, default=0)
+    in_use = {track["track"]: [int(code) for release in track.get("releases", []) for code in release.get("versionCodes", [])]
+              for track in tracks}
+    highest = max((code for codes in in_use.values() for code in codes), default=0)
     print(f"Highest version code on any track now: {highest}")
     internal = next((track["track"] for track in tracks if track["track"] in INTERNAL), None)
     if not internal:
         sys.exit("Google Play lists no internal testing track. Nothing was changed.")
+    # Every release run has its own build number, so the same number is the same build, sent by an earlier try.
+    wanted = int(os.environ.get("BUILD_NUMBER") or 0)
+    if wanted in in_use[internal]:
+        return done(f"Internal testing already has build {wanted}.")
+    if wanted and wanted <= highest:
+        sys.exit(f"This build is {wanted}, which isn't higher than {highest}. Nothing was changed.")
+    if os.environ.get("DRY_RUN") == "true":
+        call("DELETE", f"{PLAY}{edit}", token)
+        return print("Dry run: signed in to Google Play. Nothing was uploaded.")
 
     code = call("POST", f"{PLAY}/upload{edit}/bundles?uploadType=media", token, content, "application/octet-stream")["versionCode"]
     if code <= highest:
@@ -82,7 +102,7 @@ def main(bundle):
          {"track": internal, "releases": [{"versionCodes": [str(code)], "status": "completed"}]})
     # Without ERROR_IF_IN_REVIEW, Google would cancel a store review that is under way and send its changes again.
     call("POST", f"{PLAY}{edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW", token, b"")
-    print(f"Build {code} is on internal testing.")
+    done(f"Build {code} is on internal testing.")
 
 
 if __name__ == "__main__":

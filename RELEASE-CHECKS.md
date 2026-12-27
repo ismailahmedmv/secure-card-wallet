@@ -2,6 +2,26 @@
 
 Every release that people outside the team can get, however small, goes through these steps. That means the stores, public or outside testers, and a Windows copy given to others. TestFlight and Play internal testing for the team don't need them.
 
+## How to release
+
+1. **To our own testers:** Actions, Release, Run workflow, and type the version. Or run `scripts/release.sh start 1.2.0`. It needs nobody after that. It tests every app, uploads to TestFlight and Google Play's internal testing, and makes the signed Windows copy (in the run's artifacts, for 90 days). It sets the version and build number itself, so no file has to change first.
+2. **Before the stores:** when the security review has answered, Actions, Stores, "Check that it is ready". It passes only if testers have the build and the security scans, the full test and the review passed for exactly that commit. The full test is still being added to the Release workflow. Until then this check stops there.
+3. **To everyone:** Actions, Stores, "Release to everyone", with what's new in a sentence or two. The run then waits. The owner opens it on GitHub, sees which builds would go out, and chooses Review deployments, Approve. That one yes releases on Google Play and sends the App Store build to Apple's review, which releases it when it is approved. Without the yes, nothing happens. "Practice the release" does the same and changes nothing.
+4. **Once people can get it:** Actions, Stores, "Mark it as released". That tag is where the next security review starts.
+
+Claude can start every step, but never gives the yes: only the owner approves a run that waits for the `store-release` environment. The Microsoft Store has no step yet.
+
+If a part fails, choose "Re-run failed jobs" in the same run. It keeps its build number and doesn't upload twice. After a fix is merged, start a new run with the same version: only what testers don't have from that commit is built. "Dry run" does everything except the uploads and the tags. The Release workflow can't publish to a store.
+
+| Tag | Means |
+|---|---|
+| `test-android-1.2.0-38000` | Build 38000 of this commit went to our testers. For Windows, the signed copy was made |
+| `full-test-android-<commit>` | The full test passed for this commit |
+| `ready-android-1.2.0-38000` | This build may be released, once the owner says yes |
+| `android-1.2.0` | Released |
+
+## The steps
+
 1. Every check on the pull requests has passed, including the [automatic scans](#automatic-scans-on-every-change).
 2. For a major release, the [checks below](#checks-for-a-major-release) have passed.
 3. The [independent security review](docs/SECURITY-REVIEW.md) of exactly this commit answered Pass or Pass with notes.

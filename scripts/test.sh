@@ -55,8 +55,8 @@ sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Setting
 failed_steps() {
   echo "==> Steps of the failed tests"
   awk '/^Test Case .* started/ { steps = "" } { steps = steps $0 "\n" } /^Test Case .* failed/ { printf "%s", steps }' "$1" | grep -E "^(Test Case| +t = )" | tail -150 || true
-  # The reason, when the tests couldn't start.
-  grep -A3 "^Testing failed:" "$1" || true
+  # The reason, when tests couldn't start or the test app was restarted.
+  grep -E -A3 "^(Testing failed|Failing tests):|Restarting after|exceeded execution time|: error: " "$1" | cut -c1-500 | head -40 || true
 }
 
 # ios_tests <iPhone|iPad> <unit|ui|layout|all>

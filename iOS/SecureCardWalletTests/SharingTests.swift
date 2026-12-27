@@ -30,6 +30,15 @@ final class SharingTests: XCTestCase {
         XCTAssertFalse(Share.asksOnlyForUnexpired); XCTAssertEqual(cloud.queries.count, 2)
         XCTAssertEqual(try json(JSONSerialization.jsonObject(with: Data(XCTUnwrap(cloud.queries.first).utf8))), inboxQuery)
     }
+    @MainActor func testBothSidesDeleteExpiredShares() async {
+        XCTAssertTrue(URLProtocol.registerClass(StubServer.self)); defer { URLProtocol.unregisterClass(StubServer.self); StubServer.answer = nil }
+        let cloud = StubCloud(), shares = ShareCenter(); StubServer.answer = cloud.answer
+        func share(_ side: String, until expiresAt: Int64) -> [String: Any] { [side: FirestoreREST.str("uitest"), "expiresAt": FirestoreREST.int(expiresAt)] }
+        cloud.docs = ["shares/sent": share("from", until: .max), "shares/sent-expired": share("from", until: 1), "shares/received": share("to", until: .max), "shares/received-expired": share("to", until: 1)]
+        await shares.refresh(account: AccountStore(mock: true, signedIn: true))
+        XCTAssertEqual(shares.sent.map(\.id), ["sent"]); XCTAssertEqual(shares.inbox.map(\.id), ["received"])
+        XCTAssertEqual(cloud.docs.keys.filter { $0.hasPrefix("shares/") }.sorted(), ["shares/received", "shares/sent"])
+    }
     func testEmailHash() {
         XCTAssertEqual(ShareCrypto.emailHash("  A@B.co "), "c3e5dfe6e6ae5dc0f7d7c49b5c7c63ff4b1c6b24d1b1fc5d8d8f2b0c1c1b8d4c".count == 64 ? ShareCrypto.emailHash("a@b.co") : "")
         XCTAssertEqual(ShareCrypto.emailHash("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")

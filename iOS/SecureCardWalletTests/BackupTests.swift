@@ -72,10 +72,11 @@ final class BackupTests: XCTestCase {
 
     @MainActor func testAutoBackupDoesNothingOnceSignedOut() async throws {
         let place = StubBackup(), manager = BackupManager(overrideProviders: [place]), uploaded = expectation(description: "uploaded")
-        place.onUpload = { uploaded.fulfill() }
-        manager.scheduleAutoBackup(items: { nil }, uid: "u1", code: code, delay: 0)
+        let store = VaultStore(inMemory: true), sync = SyncManager(disabled: true), leaving = AccountStore(mock: true, signedIn: true)
+        place.onUpload = { uploaded.fulfill() }; store.upsert(VaultItem(kind: .note, title: "Mine"))
+        manager.scheduleAutoBackup(store: store, account: leaving, sync: sync, delay: 0); leaving.signOut()
         try await Task.sleep(for: .milliseconds(200)); XCTAssertEqual(place.uploads.count, 0)
-        manager.scheduleAutoBackup(items: { [VaultItem(kind: .note, title: "Mine")] }, uid: "u1", code: code, delay: 0)
+        manager.scheduleAutoBackup(store: store, account: AccountStore(mock: true, signedIn: true), sync: sync, delay: 0)
         await fulfillment(of: [uploaded], timeout: 5); XCTAssertEqual(place.uploads.count, 1)
     }
 }

@@ -119,7 +119,7 @@ final class AccountDeletionTests: XCTestCase {
         await fulfillment(of: [asked], timeout: 5)
         XCTAssertTrue(account.deleting); XCTAssertNil(cloud.docs["keys/uitest"])
         let refreshing = Task { await shares.refresh(account: account) }
-        backup.scheduleAutoBackup(items: { [account, store] in account.isSignedIn ? store.items : nil }, uid: "uitest", code: "x", delay: 0)
+        backup.scheduleAutoBackup(store: store, account: account, sync: sync, delay: 0)
         try? await Task.sleep(for: .milliseconds(200))
         let synced = await sync.syncNow(store: store, account: account); XCTAssertFalse(synced)
         go.signal()

@@ -27,6 +27,14 @@ data class VaultItem(
     val updated: Long = System.currentTimeMillis(),
 )
 
+/** What the search looks at. Never a password, CVV or PIN: finding one that way would show it's there. */
+fun VaultItem.matches(query: String): Boolean {
+    val q = query.trim()
+    if (listOf(title, holder, login, website, notes, number).any { it.contains(q, ignoreCase = true) }) return true
+    val typed = q.filterNot { it == ' ' || it == '-' }
+    return typed.isNotEmpty() && typed.all { it.isDigit() } && CardLogic.digits(number).contains(typed)
+}
+
 enum class ExpiryStatus { VALID, SOON, EXPIRED, UNKNOWN }
 
 object CardLogic {

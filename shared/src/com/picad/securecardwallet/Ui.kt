@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +46,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -200,37 +202,71 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
     val detail = detailId?.let { id -> store.items.find { it.id == id } }
     val e = editing
     val note = sync.pausedNote(account)
-    val kept = rememberSaveableStateHolder()   // where each list was, and what was searched, while a card is open
+    val kept = rememberSaveableStateHolder()   // where each list was while a card is open
+    var query by rememberSaveable { mutableStateOf("") }   // one search for every tab
     val newItem: (ItemKind) -> Unit = { editing = VaultItem(kind = it, colorIndex = Random.nextInt(CardGradients.size)) }
+    val go: (Int) -> Unit = { tab = it; query = ""; detailId = null }
 
-    if (e != null) {
-        LocalPlatform.current.BackHandler { editing = null }
-        EditorScreen(e, isNew = store.items.none { it.id == e.id }, onCancel = { editing = null }, onSave = { store.upsert(it); editing = null })
-    } else if (detail != null) {
-        LocalPlatform.current.BackHandler { detailId = null }
-        sharing?.let { ShareItemDialog(it, shares, account) { sharing = null } }
-        DetailScreen(detail, onShare = { sharing = detail }, onBack = { detailId = null }, onEdit = { editing = detail }, onDelete = { store.delete(detail); detailId = null })
-    } else AppBackground {
-        Scaffold(containerColor = Color.Transparent, bottomBar = {
-            val ink = LocalPalette.current.ink   // the bar has no text colour of its own
-            NavigationBar(containerColor = LocalPalette.current.bar, contentColor = ink) {
-                listOf(Triple("Cards", Icons.Rounded.CreditCard, 0), Triple("Passwords", Icons.Rounded.Key, 1),
-                    Triple("Notes", Icons.AutoMirrored.Rounded.Notes, 2), Triple("Settings", Icons.Rounded.Settings, 3)).forEach { (label, icon, i) ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { TextThatFits(1.15f) { Text(label, maxLines = 1, softWrap = false) } },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = ink.copy(alpha = 0.1f),
-                            unselectedIconColor = ink.copy(alpha = 0.6f), unselectedTextColor = ink.copy(alpha = 0.6f)))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = LocalPlatform.current.sideMenu && maxWidth >= 900.dp
+        Row(Modifier.fillMaxSize()) {
+            if (wide && e == null) SideMenu(tab, go, onLock = lock::lock)   // not beside a form, where a stray click would lose what was typed
+            Box(Modifier.weight(1f)) {
+                if (e != null) {
+                    LocalPlatform.current.BackHandler { editing = null }
+                    EditorScreen(e, isNew = store.items.none { it.id == e.id }, onCancel = { editing = null }, onSave = { store.upsert(it); editing = null })
+                } else if (detail != null) {
+                    LocalPlatform.current.BackHandler { detailId = null }
+                    sharing?.let { ShareItemDialog(it, shares, account) { sharing = null } }
+                    DetailScreen(detail, onShare = { sharing = detail }, onBack = { detailId = null }, onEdit = { editing = detail }, onDelete = { store.delete(detail); detailId = null })
+                } else AppBackground(wide) {
+                    Scaffold(containerColor = Color.Transparent, bottomBar = { if (!wide) BottomBar(tab, go) }) { pad ->
+                        Box(Modifier.padding(pad).fillMaxSize()) { kept.SaveableStateProvider(tab) {
+                            val search = Search(query, { query = it }, wide)
+                            when (tab) {
+                                0 -> CardsScreen(store, note, search, onOpen = { detailId = it.id }, onAdd = newItem)
+                                1 -> ListScreen(store, ItemKind.PASSWORD, note, search, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.PASSWORD) })
+                                2 -> ListScreen(store, ItemKind.NOTE, note, search, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.NOTE) })
+                                else -> Box(Modifier.align(Alignment.TopCenter).widthIn(max = LocalPlatform.current.maxContentWidth)) { SettingsScreen(store, lock, account, backup, google, sync, shares) }
+                            }
+                        } }
+                    }
                 }
             }
-        }) { pad ->
-            Box(Modifier.padding(pad)) { kept.SaveableStateProvider(tab) {
-                when (tab) {
-                    0 -> CardsScreen(store, note, onOpen = { detailId = it.id }, onAdd = newItem)
-                    1 -> ListScreen(store, ItemKind.PASSWORD, note, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.PASSWORD) })
-                    2 -> ListScreen(store, ItemKind.NOTE, note, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.NOTE) })
-                    else -> SettingsScreen(store, lock, account, backup, google, sync, shares)
-                }
-            } }
         }
+    }
+}
+
+private val Tabs = listOf("Cards" to Icons.Rounded.CreditCard, "Passwords" to Icons.Rounded.Key, "Notes" to Icons.AutoMirrored.Rounded.Notes, "Settings" to Icons.Rounded.Settings)
+
+@Composable
+private fun BottomBar(tab: Int, onSelect: (Int) -> Unit) {
+    val ink = LocalPalette.current.ink   // the bar has no text colour of its own
+    NavigationBar(containerColor = LocalPalette.current.bar, contentColor = ink) {
+        Tabs.forEachIndexed { i, (label, icon) ->
+            NavigationBarItem(selected = tab == i, onClick = { onSelect(i) }, icon = { Icon(icon, null) }, label = { TextThatFits(1.15f) { Text(label, maxLines = 1, softWrap = false) } },
+                colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = ink.copy(alpha = 0.1f),
+                    unselectedIconColor = ink.copy(alpha = 0.6f), unselectedTextColor = ink.copy(alpha = 0.6f)))
+        }
+    }
+}
+
+/** The tabs of a wide window. */
+@Composable
+private fun SideMenu(tab: Int, onSelect: (Int) -> Unit, onLock: () -> Unit) {
+    val p = LocalPalette.current
+    @Composable fun Entry(label: String, icon: ImageVector, on: Boolean, role: Role, onClick: () -> Unit) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) p.accent.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(role = role, onClick = onClick).semantics { if (role == Role.Tab) selected = on }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = if (on) p.accent else p.ink.copy(alpha = 0.7f)); Spacer(Modifier.width(14.dp)); Text(label, color = if (on) p.accent else p.ink)
+        }
+    }
+    Column(Modifier.width(210.dp).fillMaxHeight().background(p.base.first()).background(p.bar).padding(14.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Secure Card Wallet", Modifier.padding(horizontal = 8.dp, vertical = 12.dp), p.ink, fontWeight = FontWeight.Bold)
+            Tabs.forEachIndexed { i, (label, icon) -> Entry(label, icon, tab == i, Role.Tab) { onSelect(i) } }
+        }
+        Entry("Lock now", Icons.Rounded.Lock, false, Role.Button, onLock)
     }
 }
 
@@ -242,15 +278,63 @@ private fun Header(title: String, action: @Composable () -> Unit = {}) {
     }
 }
 
+/** The one search box: what is typed in it, and whether the window is wide. */
+class Search(val query: String, val onChange: (String) -> Unit, val wide: Boolean) { val on get() = query.isNotBlank() }
+
+/** Title, search box and add button: in one row in a wide window, otherwise the search box goes below. */
 @Composable
-private fun AddButton(onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).glass(CircleShape).clickable(role = Role.Button, onClick = onClick).testTag("addButton"), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Add") }
+private fun ListHeader(title: String, search: Search, add: String, onAdd: () -> Unit) {
+    if (search.wide) Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
+        Text(title, fontSize = 34.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
+        SearchField(search, "Search cards, passwords and notes", Modifier.weight(1f))
+        Button(onAdd, Modifier.height(48.dp).testTag("addButton"), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)) {
+            Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text(add, fontWeight = FontWeight.SemiBold)
+        }
+    } else {
+        Header(title) { Box(Modifier.size(44.dp).glass(CircleShape).clickable(role = Role.Button, onClick = onAdd).testTag("addButton"), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, add) } }
+        SearchField(search, "Search everything", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+    }
 }
 
 @Composable
-private fun SearchField(q: String, onChange: (String) -> Unit) {
-    OutlinedTextField(q, onChange, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("searchField"), placeholder = { Text("Search") },
-        leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
+private fun SearchField(search: Search, hint: String, modifier: Modifier) {
+    OutlinedTextField(search.query, search.onChange, modifier.testTag("searchField"), placeholder = { TextThatFits(1.3f) { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+        trailingIcon = if (search.query.isEmpty()) null else ({ IconButton(onClick = { search.onChange("") }) { Icon(Icons.Rounded.Close, "Clear search") } }))
+}
+
+/** Everything that matches, whichever tab it lives in. */
+@Composable
+private fun SearchResults(store: VaultStore, search: Search, note: String?, onOpen: (VaultItem) -> Unit) {
+    val query = search.query.trim()
+    val found = remember(store.items, query) { ItemKind.entries.map { k -> k to store.itemsOf(k).filter { it.matches(query) } }.filter { it.second.isNotEmpty() } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(if (search.wide) 24.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (note != null) item { SyncNote(note) }
+        else if (found.isEmpty()) item { Empty("Nothing found", "No card, password or note matches \"$query\".") }
+        found.forEach { (kind, list) ->
+            item(kind.name) { Text(kind.title + "s", Modifier.padding(start = 4.dp, top = 6.dp).semantics { heading() }, White.copy(alpha = 0.6f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            items(list, key = { it.id }) { ItemRow(it) { onOpen(it) } }
+        }
+    }
+}
+
+@Composable
+private fun ItemRow(item: VaultItem, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(cardBrush(item.colorIndex)), contentAlignment = Alignment.Center) {
+            TextThatFits(1.3f) { Text(item.title.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold) }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(when (item.kind) {
+                ItemKind.BANK_CARD -> CardLogic.masked(item.number)
+                ItemKind.DISCOUNT_CARD -> item.number
+                ItemKind.PASSWORD -> item.login.ifEmpty { item.website }
+                ItemKind.NOTE -> item.notes.lineSequence().firstOrNull().orEmpty()
+            }, color = White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 /** Explains why a wallet that was just joined is still missing its items. */
@@ -271,24 +355,30 @@ private fun Empty(title: String, sub: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CardsScreen(store: VaultStore, note: String?, onOpen: (VaultItem) -> Unit, onAdd: (ItemKind) -> Unit) {
+fun CardsScreen(store: VaultStore, note: String?, search: Search, onOpen: (VaultItem) -> Unit, onAdd: (ItemKind) -> Unit) {
     var kind by rememberSaveable { mutableStateOf(ItemKind.BANK_CARD) }
-    var q by rememberSaveable { mutableStateOf("") }
-    val list = store.itemsOf(kind).filter { q.isBlank() || it.title.contains(q, true) || it.number.contains(q) }
+    val list = store.itemsOf(kind); val place = rememberLazyGridState(); val edge = if (search.wide) 24.dp else 16.dp
     Column(Modifier.fillMaxSize()) {
-        Header("My Cards") { AddButton { onAdd(kind) } }
-        SearchField(q) { q = it }
-        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ListHeader("My Cards", search, "Add card") { onAdd(kind) }
+        if (search.on) { SearchResults(store, search, note, onOpen); return@Column }
+        FlowRow(Modifier.padding(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(ItemKind.BANK_CARD to "Bank cards", ItemKind.DISCOUNT_CARD to "Discount cards").forEach { (k, l) ->
                 FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(l) })
             }
         }
-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (note != null) item { SyncNote(note) }
-            else if (list.isEmpty() && q.isNotBlank()) item { Empty("Nothing found", "No card matches \"$q\".") }
-            else if (list.isEmpty()) item { Empty("No cards yet", "Tap + to add your first card.") }
-            items(list, key = { it.id }) { CardFace(it, Modifier.clickable { onOpen(it) }) }
+        CardGrid(list, search.wide, onOpen, place, hasTop = note != null || list.isEmpty()) {
+            if (note != null) SyncNote(note) else Empty("No cards yet", "Tap + to add your first card.")
         }
+    }
+}
+
+/** One card below the other, or in rows in a wide window. [top] goes above them. */
+@Composable
+private fun CardGrid(cards: List<VaultItem>, wide: Boolean, onOpen: (VaultItem) -> Unit, place: LazyGridState, hasTop: Boolean, top: @Composable () -> Unit) {
+    LazyVerticalGrid(if (wide) GridCells.Adaptive(300.dp) else GridCells.Fixed(1), state = place, contentPadding = PaddingValues(if (wide) 24.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (hasTop) item(span = { GridItemSpan(maxLineSpan) }) { top() }
+        items(cards, key = { it.id }) { CardFace(it, Modifier.clickable { onOpen(it) }) }
     }
 }
 
@@ -569,29 +659,16 @@ fun GeneratorDialog(onDismiss: () -> Unit, onUse: (String) -> Unit) {
 }
 
 @Composable
-fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, onOpen: (VaultItem) -> Unit, onAdd: () -> Unit) {
-    var q by rememberSaveable { mutableStateOf("") }
-    val list = store.itemsOf(kind).filter { q.isBlank() || it.title.contains(q, true) || it.login.contains(q, true) }
+fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, search: Search, onOpen: (VaultItem) -> Unit, onAdd: () -> Unit) {
+    val list = store.itemsOf(kind); val password = kind == ItemKind.PASSWORD; val place = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
-        Header(if (kind == ItemKind.PASSWORD) "Passwords" else "Notes") { AddButton(onAdd) }
-        SearchField(q) { q = it }
-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (note != null) item { SyncNote(note) }
-            else if (list.isEmpty() && q.isNotBlank()) item { Empty("Nothing found", "Nothing here matches \"$q\".") }
-            else if (list.isEmpty()) item { Empty(if (kind == ItemKind.PASSWORD) "No passwords" else "No notes", "Tap + to add one.") }
-            items(list, key = { it.id }) { item ->
-                Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).clickable { onOpen(item) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(cardBrush(item.colorIndex)), contentAlignment = Alignment.Center) {
-                        TextThatFits(1.3f) { Text(item.title.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold) }
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (kind == ItemKind.PASSWORD) item.login.ifEmpty { item.website } else item.notes.lineSequence().firstOrNull().orEmpty(),
-                            color = White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+        ListHeader(if (password) "Passwords" else "Notes", search, if (password) "Add password" else "Add note", onAdd)
+        if (search.on) { SearchResults(store, search, note, onOpen); return@Column }
+        LazyVerticalGrid(if (search.wide) GridCells.Adaptive(340.dp) else GridCells.Fixed(1), state = place, contentPadding = PaddingValues(if (search.wide) 24.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (note != null) item(span = { GridItemSpan(maxLineSpan) }) { SyncNote(note) }
+            else if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Empty(if (password) "No passwords" else "No notes", "Tap + to add one.") }
+            items(list, key = { it.id }) { ItemRow(it) { onOpen(it) } }
         }
     }
 }

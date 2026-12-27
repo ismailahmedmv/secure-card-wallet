@@ -35,6 +35,8 @@ interface Platform {
     val biometricsReady: Boolean get() = hasBiometrics
     val canShareText: Boolean get() = false
     val maxContentWidth: Dp get() = Dp.Unspecified
+    /** A menu at the side and cards in rows once the window is wide enough. */
+    val sideMenu: Boolean get() = false
     val pinKeySize: Dp get() = 76.dp
     val cardShadow: Dp get() = 16.dp
     /** Completes "encrypted using a key …" in Settings. */

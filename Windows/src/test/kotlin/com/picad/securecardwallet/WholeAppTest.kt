@@ -33,6 +33,7 @@ class TestApp(val cloud: FakeFirebase = FakeFirebase().use(), val phone: Boolean
         // The phone's sizes and extra settings, so the pictures also stand for Android.
         override val hasBiometrics = true
         override val canShareText = true
+        override val sideMenu = false
         override val canKeepBright = true
         override val canReportCrashes = true
         override val maxContentWidth = androidx.compose.ui.unit.Dp.Unspecified
@@ -133,6 +134,23 @@ class WholeAppTest {
         onNodeWithText("Card 45").assertIsDisplayed()
         h.typeTag("searchField", "Card 2"); list().performScrollToNode(hasText("Card 25")); h.tap("Card 25"); h.see("Card number"); h.tapIcon("Back")
         onNodeWithText("Card 25").assertExists(); assertTrue("still searching", onAllNodesWithText("Card 45").fetchSemanticsNodes().isEmpty())
+    }
+    @Test fun oneSearchFindsEverything() = phoneTest {
+        val app = TestApp().seeded(items = DemoData.items + VaultItem(kind = ItemKind.PASSWORD, title = "Bank site", secret = "hidden-4821", website = "visa.example.com")); setContent { app.Content() }
+        val h = Hands(this)
+        h.tap("Notes"); h.typeTag("searchField", "visa"); h.see("Everyday Visa"); h.see("Bank site"); h.see("Bank Cards"); h.see("Passwords"); assertTrue(!h.sees("Passport"))
+        h.tap("Everyday Visa"); h.see("Card number"); h.tapIcon("Back"); h.see("Bank site")
+        h.typeTag("searchField", "11111111"); h.see("Everyday Visa"); h.typeTag("searchField", "GYM"); h.see("City Gym")
+        h.typeTag("searchField", "4821"); h.see("Nothing found"); h.typeTag("searchField", "hidden"); h.see("Nothing found")   // PINs and passwords aren't searched
+        h.tapIcon("Clear search"); h.see("Passport"); h.typeTag("searchField", "visa"); h.tap("Cards"); h.gone("Bank site"); h.see("Travel Card")
+    }
+    /** A laptop screen: the menu at the side, and several cards at once. */
+    @Test fun aWideWindow() = phoneTest(Size(1366f, 768f), Density(1f)) {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
+        h.see("Add card"); val rows = listOf("Everyday Visa", "Gold Amex", "Travel Card").map { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+        assertTrue("side by side: $rows", rows.map { it.top }.distinct().size == 1 && rows.map { it.left }.distinct().size == 3)
+        h.tap("Passwords"); h.see("Add password"); h.tap("GitHub"); h.see("Login"); h.tap("Notes"); h.see("Passport"); h.tap("Settings"); h.see("Change PIN")
+        h.tap("Cards"); h.tapTag("addButton"); h.see("New Bank Card"); h.gone("Lock now"); h.tap("Cancel"); h.tap("Lock now"); h.see("Enter PIN")
     }
     @Test fun whatSyncBringsIsNotSentAgain() = phoneTest {
         val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)

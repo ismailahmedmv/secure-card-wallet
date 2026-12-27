@@ -34,7 +34,7 @@ class PictureTest {
         VaultItem(kind = ItemKind.PASSWORD, title = "The long name of a government service", login = "alexandra.montgomery-fitzgerald@example.com", secret = "a-made-up-and-rather-long-passphrase", website = "https://services.example.com/sign-in"),
         VaultItem(kind = ItemKind.NOTE, title = "What to tell the house sitter about the boiler", notes = "Turn the left valve first. ".repeat(12)))
     private fun wallet(items: List<VaultItem> = busy): TestApp.() -> Unit = { seeded(items = items) }
-    private fun open(tab: String, item: String? = null): Hands.() -> Unit = { tap(tab); if (item != null) { type("Search", item); ui.onAllNodes(hasClickAction() and !hasSetTextAction() and hasText(item)).onFirst().performClick(); see("Edit") } }
+    private fun open(tab: String, item: String? = null): Hands.() -> Unit = { tap(tab); if (item != null) { typeTag("searchField", item); ui.onAllNodes(hasClickAction() and !hasSetTextAction() and hasText(item)).onFirst().performClick(); see("Edit") } }
     private fun setting(row: String, then: String): Hands.(TestApp) -> Unit = { tap("Settings"); tap(row); see(then) }
     private fun friend(app: TestApp, send: OtherDevice.() -> Unit) {
         app.cloud.account("sam@example.com") ?: OtherDevice().run { signUp("sam@example.com"); newWallet(); app.cloud.account("sam@example.com")!!.confirmed = true
@@ -60,7 +60,7 @@ class PictureTest {
         Screen("Cards, end of the list", wallet()) { tap("Cards"); ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(3) },
         Screen("Discount cards", wallet()) { tap("Discount cards"); see("Coffee Club") },
         Screen("No cards", wallet(emptyList())) { see("No cards yet") },
-        Screen("Nothing found", wallet()) { type("Search", "zzz"); see("Nothing found"); gone("Everyday Visa") },
+        Screen("Nothing found", wallet()) { typeTag("searchField", "zzz"); see("Nothing found"); gone("Everyday Visa") },
         Screen("Sync is paused", { cloud.switches = """{"sync": false, "sharing": true}"""; seeded(items = emptyList()); vault.sync.join("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE", vault.account); RemoteSwitches.refresh() }) { see("Sync is paused", part = true) },
         Screen("Passwords", wallet()) { tap("Passwords"); see("GitHub") },
         Screen("Notes", wallet()) { tap("Notes"); see("Passport") },
@@ -113,6 +113,23 @@ class PictureTest {
         }
         File(out, "$size-problems.txt").writeText(problems.joinToString("\n"))
         assertTrue("${problems.size} problems with $size text:\n" + problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    /** Windows on a laptop: every style, and every place the side menu leads to. */
+    @Test fun wideWindow() {
+        val out = File(System.getProperty("scw.pictures")).apply { mkdirs() }; val problems = mutableListOf<String>()
+        phoneTest(Size(1366f, 768f), Density(1f)) {
+            val app = TestApp().seeded(items = busy); setContent { app.Content() }; val h = Hands(this)
+            fun check(name: String) {
+                waitForIdle(); mainClock.advanceTimeBy(1000)
+                ImageIO.write(captureToImage().toAwtImage(), "png", File(out, "wide-$name.png"))
+                LayoutCheck.problems(onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().last(), onAllNodes(isRoot()).fetchSemanticsNodes().last()).forEach { problems += "$name: $it" }
+            }
+            for (style in ThemeStyle.entries) for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) { runOnUiThread { app.vault.theme.set(style, mode) }; check("cards-$style-$mode") }
+            h.typeTag("searchField", "e"); check("search"); h.tapIcon("Clear search")
+            h.tap("Passwords"); check("passwords"); h.tap("GitHub"); h.see("Edit"); check("password"); h.tap("Settings"); check("settings")
+        }
+        assertTrue("${problems.size} problems in a wide window:\n" + problems.joinToString("\n"), problems.isEmpty())
     }
 
     /** One small phone, 360 x 720 points. */

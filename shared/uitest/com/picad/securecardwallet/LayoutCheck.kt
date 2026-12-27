@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 
 /** Looks for what a person would call "cut off" or "crowded", and for buttons a screen reader can't name. */
 object LayoutCheck {
@@ -23,9 +24,9 @@ object LayoutCheck {
             val text = layout.firstOrNull() ?: return@forEach
             val words = n.words(); if (words.isBlank()) return@forEach
             val field = n.config.getOrNull(SemanticsActions.SetText) != null || n.up().any { it.config.getOrNull(SemanticsActions.SetText) != null }
-            val shortened = (0 until text.lineCount).any { text.isLineEllipsized(it) }   // "Long na…" says that there is more
+            val shortened = text.layoutInput.overflow == TextOverflow.Ellipsis   // "Long na…" says that there is more
             val tall = text.multiParagraph.height - text.size.height > text.size.height * 0.12f / text.lineCount   // rounding makes nearly every text a little too tall
-            val wide = (0 until text.lineCount).any { text.getLineRight(it) - text.size.width > 3f }
+            val wide = (0 until text.lineCount).any { text.getLineRight(it) - text.getLineLeft(it) - text.size.width > 3f }
             if ((tall || wide || text.multiParagraph.didExceedMaxLines) && !shortened && !field) found += "cut off: \"$words\""
             if (!field && '@' !in words && "//" !in words) for (line in 0 until text.lineCount - 1) {
                 val end = text.getLineEnd(line); val t = text.layoutInput.text.text

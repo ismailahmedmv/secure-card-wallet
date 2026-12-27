@@ -325,29 +325,28 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
         if (rotation <= 90f) {
             Column(Modifier.fillMaxSize().padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.title.ifEmpty { "New card" }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (status == ExpiryStatus.SOON || status == ExpiryStatus.EXPIRED) {
-                            Text(if (status == ExpiryStatus.EXPIRED) "EXPIRED" else "EXPIRES SOON", fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(Color(0xE6FF9500)).padding(horizontal = 6.dp, vertical = 2.dp))
-                        }
-                    }
+                    Text(item.title.ifEmpty { "New card" }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
                     Text(if (bank) CardLogic.brand(item.number) else "MEMBER", fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic)
                 }
                 Spacer(Modifier.weight(1f))
-                if (bank) Box(Modifier.size(44.dp, 32.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(Color(0xFFF5D37A), Color(0xFFBF9532)))))
+                if (bank) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp, 32.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(Color(0xFFF5D37A), Color(0xFFBF9532)))))
+                    if (status == ExpiryStatus.SOON || status == ExpiryStatus.EXPIRED)   // not beside the name, which needs the room
+                        Text(if (status == ExpiryStatus.EXPIRED) "EXPIRED" else "EXPIRES SOON", fontSize = 10.sp, lineHeight = 1.4.em, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(CircleShape).background(Color(0xE6FF9500)).padding(horizontal = 8.dp, vertical = 3.dp))
+                }
                 else Icon(Icons.Rounded.QrCode2, null, Modifier.size(34.dp))
                 Spacer(Modifier.weight(1f))
                 BasicText(if (bank && !reveal) CardLogic.masked(item.number) else if (bank) CardLogic.formatted(item.number) else item.number, maxLines = 1, softWrap = false,
                     style = TextStyle(Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold), autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 19.sp))   // the last digits matter most
                 Row(Modifier.padding(top = 10.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (bank) "CARDHOLDER" else "MEMBER", fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f))
-                        Text(item.holder.ifEmpty { "—" }.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (bank) "CARDHOLDER" else "MEMBER", fontSize = 10.sp, lineHeight = 1.4.em, color = Color.White.copy(alpha = 0.7f))
+                        Text(item.holder.ifEmpty { "—" }.uppercase(), fontSize = 13.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (bank) Column(horizontalAlignment = Alignment.End) {
-                        Text("EXPIRES", fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f))
-                        Text(item.expiry.ifEmpty { "—" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("EXPIRES", fontSize = 10.sp, lineHeight = 1.4.em, color = Color.White.copy(alpha = 0.7f))
+                        Text(item.expiry.ifEmpty { "—" }, fontSize = 13.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -472,7 +471,7 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                 actions = { TextButton(onClick = { onSave(item) }, enabled = item.title.isNotBlank(), modifier = Modifier.testTag("saveButton")) { Text("Save") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = White))
         } }) { pad ->
-            Column(Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) {
                     CardFace(item, reveal = true)
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -557,7 +556,7 @@ fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, onOpen: (VaultI
             items(list, key = { it.id }) { item ->
                 Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).clickable { onOpen(item) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(cardBrush(item.colorIndex)), contentAlignment = Alignment.Center) {
-                        Text(item.title.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+                        TextThatFits(1.3f) { Text(item.title.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold) }
                     }
                     Spacer(Modifier.width(14.dp))
                     Column {

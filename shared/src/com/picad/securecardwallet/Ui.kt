@@ -433,7 +433,7 @@ private fun ExpiryNote(count: Int, onOpen: () -> Unit, onClose: () -> Unit) {
 /** One card below the other, or in rows in a wide window. [top] goes above them. */
 @Composable
 private fun CardGrid(cards: List<VaultItem>, wide: Boolean, onOpen: (VaultItem) -> Unit, place: LazyGridState, hasTop: Boolean, top: @Composable () -> Unit) {
-    LazyVerticalGrid(if (wide) GridCells.Adaptive(300.dp) else GridCells.Fixed(1), state = place, contentPadding = PaddingValues(if (wide) 24.dp else 16.dp),
+    LazyVerticalGrid(if (wide) GridCells.Adaptive(300.dp) else GridCells.Fixed(1), Modifier.fillMaxSize(), state = place, contentPadding = PaddingValues(if (wide) 24.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (hasTop) item(span = { GridItemSpan(maxLineSpan) }) { top() }
         items(cards, key = { it.id }) { CardFace(it, Modifier.clickable { onOpen(it) }) }
@@ -747,7 +747,7 @@ fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, search: Search,
     Column(Modifier.fillMaxSize()) {
         ListHeader(if (password) "Passwords" else "Notes", search, if (password) "Add password" else "Add note", onAdd)
         if (search.on) { SearchResults(store, search, note, onOpen); return@Column }
-        LazyVerticalGrid(if (search.wide) GridCells.Adaptive(340.dp) else GridCells.Fixed(1), state = place, contentPadding = PaddingValues(if (search.wide) 24.dp else 16.dp),
+        LazyVerticalGrid(if (search.wide) GridCells.Adaptive(340.dp) else GridCells.Fixed(1), Modifier.fillMaxSize(), state = place, contentPadding = PaddingValues(if (search.wide) 24.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (note != null) item(span = { GridItemSpan(maxLineSpan) }) { SyncNote(note) }
             else if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Empty(if (password) "No passwords" else "No notes", "Everything you add is encrypted on this device.", if (password) "Add your first password" else "Add your first note", onAdd) }

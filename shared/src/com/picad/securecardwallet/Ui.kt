@@ -270,6 +270,7 @@ fun CardsScreen(store: VaultStore, note: String?, onOpen: (VaultItem) -> Unit, o
         }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (note != null) item { SyncNote(note) }
+            else if (list.isEmpty() && q.isNotBlank()) item { Empty("Nothing found", "No card matches \"$q\".") }
             else if (list.isEmpty()) item { Empty("No cards yet", "Tap + to add your first card.") }
             items(list, key = { it.id }) { CardFace(it, Modifier.clickable { onOpen(it) }) }
         }
@@ -390,8 +391,8 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
             Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (isCard) {
                     CardFace(item, if (item.kind == ItemKind.BANK_CARD) Modifier.clickable { flipped = !flipped } else Modifier, reveal, flipped)   // only bank cards have a CVV on the back
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (item.kind == ItemKind.BANK_CARD) GlassButton("Flip", Icons.Rounded.SwapHoriz) { flipped = !flipped }
+                    if (item.kind == ItemKind.BANK_CARD) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {   // a discount card hides nothing
+                        GlassButton("Flip", Icons.Rounded.SwapHoriz) { flipped = !flipped }
                         GlassButton(if (reveal) "Hide" else "Reveal", if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) { reveal = !reveal }
                     }
                     if (item.kind == ItemKind.DISCOUNT_CARD && item.number.isNotEmpty()) {
@@ -552,6 +553,7 @@ fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, onOpen: (VaultI
         SearchField(q) { q = it }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (note != null) item { SyncNote(note) }
+            else if (list.isEmpty() && q.isNotBlank()) item { Empty("Nothing found", "Nothing here matches \"$q\".") }
             else if (list.isEmpty()) item { Empty(if (kind == ItemKind.PASSWORD) "No passwords" else "No notes", "Tap + to add one.") }
             items(list, key = { it.id }) { item ->
                 Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).clickable { onOpen(item) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {

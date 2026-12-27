@@ -46,7 +46,9 @@ struct CardsView: View {
                     Text("Discount cards").tag(ItemKind.discountCard)
                 }.pickerStyle(.segmented)
                 SyncPausedNote()
-                if list.isEmpty {
+                if list.isEmpty && !query.isEmpty {
+                    ContentUnavailableView.search(text: query).padding(.top, 60)
+                } else if list.isEmpty {
                     ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
                         .padding(.top, 60)
                 }
@@ -143,7 +145,9 @@ private struct ListChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                if isEmpty {
+                if isEmpty && !query.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else if isEmpty {
                     ContentUnavailableView(kind == .password ? "No passwords" : "No notes", systemImage: kind.symbol, description: Text("Tap + to add one."))
                 }
             }
@@ -238,14 +242,14 @@ struct ItemDetailView: View {
                 if item.kind == .bankCard || item.kind == .discountCard {
                     CardFace(item: item, flipped: flipped, reveal: reveal)
                         .onTapGesture { if item.kind == .bankCard { withAnimation(Animation.cardFlip) { flipped.toggle() } } }   // only bank cards have a CVV on the back
-                    GlassEffectContainer {
-                        HStack(spacing: 12) {
-                            if item.kind == .bankCard {
+                    if item.kind == .bankCard {   // a discount card hides nothing
+                        GlassEffectContainer {
+                            HStack(spacing: 12) {
                                 Button { withAnimation(Animation.cardFlip) { flipped.toggle() } } label: { Label("Flip", systemImage: "arrow.left.arrow.right") }
                                     .buttonStyle(.glass)
+                                Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
+                                    .buttonStyle(.glass).accessibilityIdentifier("revealButton")
                             }
-                            Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
-                                .buttonStyle(.glass).accessibilityIdentifier("revealButton")
                         }
                     }
                     if item.kind == .discountCard && !item.number.isEmpty {

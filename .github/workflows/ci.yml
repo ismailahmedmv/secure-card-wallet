@@ -18,6 +18,13 @@ on:
       platform:
         type: string
         required: true
+      # From the Release workflow. Empty: the version in the project files, and a build number made on the spot.
+      version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
 
 concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
@@ -42,10 +49,12 @@ jobs:
       - name: Test
         run: scripts/test.sh android
       # The release code is shrunk, which can break it in ways the tests don't see. The bundle isn't signed yet: the
-      # Google Play testing workflow signs this file. The number counts up by itself, and 100 keeps it above the builds
-      # that were numbered by hand.
+      # Google Play testing workflow signs this file.
       - name: Build the debug app and the release bundle
-        run: BUILD_NUMBER=$((100 + GITHUB_RUN_NUMBER)) scripts/release.sh android-bundle
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: scripts/release.sh android-bundle
       - uses: actions/upload-artifact@v7
         with:
           name: android-bundle
@@ -103,9 +112,11 @@ jobs:
           persist-credentials: false
       - name: Install XcodeGen
         run: brew install xcodegen
-      # Counts up by itself. 100 keeps it above the builds that were numbered by hand.
       - name: Archive
-        run: BUILD_NUMBER=$((100 + GITHUB_RUN_NUMBER)) scripts/release.sh ios-archive
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: scripts/release.sh ios-archive
       - name: Show the errors if it fails
         if: failure()
         run: tail -60 build/ios-release/archive.log
@@ -114,10 +125,12 @@ jobs:
           name: ios-archive
           path: build/ios-release/SecureCardWallet.xcarchive.tar.gz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ inputs.version && 90 || 7 }}   # a release's archive also makes its crash reports readable
           compression-level: 0
 
   windows:
     name: Windows
     if: ${{ !github.event.repository.private && contains(fromJSON('["all", "windows"]'), inputs.platform) }}
     uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ inputs.version }}

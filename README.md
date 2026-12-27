@@ -30,7 +30,7 @@ See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
 
 ## CI
 
-The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone, iPad and Windows tests and a Mac build on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes. The Windows package workflow (`windows.yml`) works the same way. The TestFlight workflow (`testflight.yml`) runs the Apple tests, then signs and uploads the app once the owner approves the run. See [MAINTENANCE.md](MAINTENANCE.md).
+The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone, iPad and Windows tests and a Mac build on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes. The Windows package workflow (`windows.yml`) works the same way. The TestFlight workflow (`testflight.yml`) runs the Apple tests, then signs and uploads the app to TestFlight if they pass. See [MAINTENANCE.md](MAINTENANCE.md).
 
 ## Crash reports, release checks, remote switches
 

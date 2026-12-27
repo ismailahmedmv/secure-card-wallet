@@ -36,18 +36,17 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 
 ## iPhone and iPad builds for TestFlight
 
-The TestFlight workflow (`.github/workflows/testflight.yml`) tests the app, waits for the owner's approval, then signs it with Apple's cloud certificate and uploads it. The build goes to TestFlight only. It is not sent for review or released.
+The TestFlight workflow (`.github/workflows/testflight.yml`) tests the app, then signs it with Apple's cloud certificate and uploads it. If a test fails, nothing is uploaded. The build goes to TestFlight only. It is not sent for review or released.
 
-To run it: Actions, TestFlight, Run workflow (branch `main`). When the tests pass, GitHub asks for approval: Review deployments, tick `testflight`, Approve and deploy. Builds are numbered 100 plus the run number.
+To run it: Actions, TestFlight, Run workflow (branch `main`). It needs no approval, so start it only when a build should go to TestFlight. Builds are numbered 100 plus the run number.
 
 Set-up, once, in the repository's Settings, Environments, New environment, named `testflight`:
 
-- Required reviewers: the owner. Leave "Prevent self-review" off, or the owner can't approve their own runs.
-- "Allow administrators to bypass configured protection rules": off.
-- Deployment branches and tags: Selected branches and tags, `main` only.
+- Required reviewers: none. To approve each upload by hand again, add the owner here and leave "Prevent self-review" off.
+- Deployment branches and tags: Selected branches and tags, `main` only. This keeps the key away from every other branch, so don't loosen it, and check changes to the workflows and `scripts/release.sh` before they are merged.
 - Environment secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8` (the whole text of the `.p8` file).
 
-Don't add them as repository secrets: any workflow in the repository could then read them without approval.
+Don't add them as repository secrets: workflows on any branch could then read them.
 
 The key is an App Store Connect **team** key with the **Admin** role, which cloud signing needs. A team key works for every app in the account and can't be limited to one, so use a key made only for GitHub, and revoke it in App Store Connect if it could have been seen. The key doesn't expire, and Apple renews the cloud certificate.
 
@@ -62,4 +61,4 @@ Google Sign-In is pinned, but the small packages it pulls in still follow versio
 
 ## What needs whom
 
-Tests and TestFlight builds run on GitHub Actions, and the account owner approves each TestFlight upload. Signed Android builds still use `scripts/release.sh` on a computer that has the signing files. Store submissions, new terms and paid account renewals need the account owner.
+Tests and TestFlight builds run on GitHub Actions, and TestFlight builds upload by themselves when the tests pass. Signed Android builds still use `scripts/release.sh` on a computer that has the signing files. Store submissions, new terms and paid account renewals need the account owner.

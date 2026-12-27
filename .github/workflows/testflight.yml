@@ -1,6 +1,6 @@
 # Tests the iPhone and iPad app, then signs it and uploads it to TestFlight. Started by hand only, from main.
-# Nothing is signed or uploaded until the owner approves the run: the Apple key is in the "testflight" environment,
-# which GitHub opens only after that approval. Set-up: MAINTENANCE.md. Skipped while the repository is private.
+# It uploads by itself once every test passes. The Apple key is in the "testflight" environment, which GitHub opens only
+# to runs from main. Set-up: MAINTENANCE.md. Skipped while the repository is private.
 name: TestFlight
 
 on:

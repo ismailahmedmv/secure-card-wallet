@@ -141,7 +141,8 @@ ios_server() {
   (cd "$ROOT/firebase" && npx --yes firebase-tools@15.40.0 emulators:exec --only firestore --project demo-scw "../scripts/full-test.sh ios-with-server")
 }
 
-case "${1:-}" in
+part="${1:-}"
+case "${part#apple:}" in
   screens)  desktop --tests '*WholeAppTest' --tests '*SpeedTest' ;;
   pictures) desktop --tests '*PictureTest' ;;
   one-test) shift; [ $# -gt 0 ] || { echo 'Name a test, such as "*SpeedTest"'; exit 2; }; a=(); for t in "$@"; do a+=(--tests "$t"); done; desktop "${a[@]}" ;;

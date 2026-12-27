@@ -32,17 +32,21 @@ ios_project() {
 }
 
 ios_simulator() {
-  # Newest simulator of that kind ("iPhone" or "iPad") on this machine, so a new Xcode needs no edit here.
+  # Newest simulator of that kind ("iPhone" or "iPad") that this Xcode can use, so a new Xcode needs no edit here.
+  # Skips systems made for a single device model, such as "iOS-27-1-iPhone19...", and systems newer than Xcode's SDK.
   xcrun simctl list devices available -j | python3 -c '
-import json, sys
+import json, re, sys
 d = json.load(sys.stdin)["devices"]
-ios = sorted((k for k in d if "iOS" in k), key=lambda k: [int(x) for x in k.split("iOS-")[-1].split("-")])
+version = lambda s: [int(x) for x in re.split("[.-]", s)][:2]
+found = {k: re.search(r"\.iOS-(\d+(?:-\d+)*)$", k) for k in d}
+found = {k: version(m.group(1)) for k, m in found.items() if m}
+ios = sorted((k for k in found if found[k] <= version(sys.argv[2])), key=found.get)
 for rt in reversed(ios):
     for dev in d[rt]:
         if dev["name"].startswith(sys.argv[1]):
             print(dev["udid"]); sys.exit()
 sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Settings > Components.")
-' "$1"
+' "$1" "$(xcrun --sdk iphonesimulator --show-sdk-version)"
 }
 
 # What each failed UI test did, with the time of every step.

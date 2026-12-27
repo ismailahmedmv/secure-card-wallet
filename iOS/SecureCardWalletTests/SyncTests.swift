@@ -54,6 +54,22 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(plan.applyLocal.isEmpty)
     }
 
+    func testCompleteOnlyWhenTheServerHasEverything() {
+        let a = p("a", 100), b = p("b", 50)
+        func complete(_ local: [PortableItem], tombstones: [String: Int64] = [:], remote: [String: RemoteRecord] = [:], uploaded: SyncPlan = SyncPlan()) -> Bool {
+            SyncPlanner.isComplete(local: local, tombstones: tombstones, remote: remote, uploaded: uploaded, decrypt: dec)
+        }
+        XCTAssertTrue(complete([]))
+        XCTAssertTrue(complete([a, b], remote: ["b": rec(b, 50)], uploaded: SyncPlan(push: [a])))    // one uploaded now, one was there already
+        XCTAssertTrue(complete([], remote: ["b": rec(b, 50)], uploaded: SyncPlan(pushDeletes: ["b": 60])))
+        XCTAssertFalse(complete([a, b], remote: ["b": rec(b, 50)]))                                  // a was added during the sync
+        XCTAssertFalse(complete([p("a", 120)], uploaded: SyncPlan(push: [a])))                       // a was edited during the sync
+        XCTAssertFalse(complete([], tombstones: ["b": 60], remote: ["b": rec(b, 50)]))               // b was deleted during the sync
+        XCTAssertFalse(complete([], tombstones: ["a": 110], uploaded: SyncPlan(push: [a])))          // so was a, right after its upload
+        XCTAssertFalse(complete([a], remote: ["a": RemoteRecord(updated: 100, deleted: false, box: "garbage")]))
+        XCTAssertFalse(complete([a], remote: ["a": rec(nil, 100, deleted: true)]))
+    }
+
     func testCryptoAndCodeCheck() throws {
         let salt = SyncCrypto.randomSalt(), code = RecoveryCode.generate()
         let meta = SyncManager.Meta(salt: salt, check: try SyncCrypto.seal(SyncCrypto.checkPlain, SyncCrypto.key(code: code, salt: salt)))
@@ -78,17 +94,195 @@ final class SyncTests: XCTestCase {
         let off = await look(nil, disabled: true), signedOut = await look((200, vault), signedIn: false)
         XCTAssertEqual(off, "none"); XCTAssertEqual(signedOut, "failed")
     }
+
+    // MARK: Syncing with a server
+    private let lastSync = UserDefaults.standard.object(forKey: "sync.last")   // the tests share this with the app
+    private let account = AccountStore(mock: true, signedIn: true), store = VaultStore(inMemory: true), sync = SyncManager()
+    private func connect(_ cloud: StubCloud) { XCTAssertTrue(URLProtocol.registerClass(StubServer.self)); StubServer.answer = cloud.answer }
+    override func tearDown() {
+        URLProtocol.unregisterClass(StubServer.self); StubServer.answer = nil; UserDefaults.standard.set(lastSync, forKey: "sync.last")
+        super.tearDown()
+    }
+
+    @MainActor func testSyncNowIsTrueOnceEverythingIsUploaded() async {
+        let cloud = StubCloud(); connect(cloud)
+        let nothing = await sync.syncNow(store: store, account: account)
+        XCTAssertTrue(nothing)
+        let kept = VaultItem(kind: .note, title: "Kept"), gone = VaultItem(kind: .note, title: "Gone")
+        store.upsert(kept); store.upsert(gone)
+        let added = await sync.syncNow(store: store, account: account)
+        XCTAssertTrue(added); XCTAssertEqual(cloud.items.count, 2)
+
+        store.delete(gone)
+        let deleted = await sync.syncNow(store: store, account: account)
+        XCTAssertTrue(deleted); XCTAssertTrue(store.tombstones.isEmpty)
+
+        let other = VaultStore(inMemory: true)   // a second device: what it downloads is on the server too
+        let downloaded = await SyncManager().syncNow(store: other, account: account)
+        XCTAssertTrue(downloaded); XCTAssertEqual(other.items.map(\.title), ["Kept"])
+    }
+
+    @MainActor func testSyncNowIsFalseWhenItCannotUploadEverything() async {
+        let cloud = StubCloud(); connect(cloud)
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        func syncs(_ manager: SyncManager? = nil, _ who: AccountStore? = nil) async -> Bool { await (manager ?? sync).syncNow(store: store, account: who ?? account) }
+
+        cloud.offline = true
+        let offline = await syncs(); cloud.offline = false
+        cloud.refuse = { method, path in method == "PATCH" && path.contains("/items/") }
+        let refused = await syncs(); cloud.refuse = { _, _ in false }
+        let off = await syncs(SyncManager(disabled: true)), signedOut = await syncs(nil, AccountStore(mock: true))
+        sync.busy = true
+        let busy = await syncs(); XCTAssertTrue(sync.busy); sync.busy = false
+        XCTAssertEqual([offline, refused, off, signedOut, busy], Array(repeating: false, count: 5)); XCTAssertTrue(cloud.items.isEmpty)
+
+        let once = await syncs(); XCTAssertTrue(once)
+        let id = store.items[0].id.uuidString.lowercased()
+        cloud.docs["vaults/uitest/items/\(id)"]?["box"] = FirestoreREST.str("garbage")
+        let unreadable = await syncs(); XCTAssertFalse(unreadable)
+
+        account.storeRecoveryCode(RecoveryCode.generate(), confirmed: true)
+        let otherCode = await syncs(); XCTAssertFalse(otherCode); XCTAssertTrue(sync.needsCode)
+    }
+
+    @MainActor func testSyncWhenFreeWaitsForTheRunningSync() async throws {
+        let cloud = StubCloud(); connect(cloud)
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        sync.busy = true
+        let waiting = Task { await sync.syncWhenFree(store: store, account: account) }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(cloud.docs.isEmpty)
+        sync.busy = false
+        let done = await waiting.value
+        XCTAssertTrue(done); XCTAssertEqual(cloud.items.count, 1)
+    }
+
+    /// The device was wiped while its items were being downloaded: they must not come back.
+    @MainActor func testSigningOutDuringASyncLeavesTheDeviceEmpty() async {
+        let cloud = StubCloud(); connect(cloud)
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let first = await sync.syncNow(store: store, account: account); XCTAssertTrue(first)
+
+        let device = VaultStore(inMemory: true), asked = expectation(description: "asked for the items"), wiped = DispatchSemaphore(value: 0)
+        cloud.beforeList = { asked.fulfill(); wiped.wait() }
+        let running = Task { await sync.syncNow(store: device, account: account) }
+        await fulfillment(of: [asked], timeout: 5)
+        account.signOut(); wiped.signal()
+        let done = await running.value
+        XCTAssertFalse(done); XCTAssertTrue(device.items.isEmpty)
+    }
+
+    /// The remote switch only pauses syncing: a new device must still find the account's synced wallet, and deleting that must still work.
+    @MainActor func testTheRemoteSwitchOnlyPausesSyncing() async {
+        let cloud = StubCloud(), uiTests = SyncManager(disabled: true); connect(cloud)
+        let saved = UserDefaults.standard.object(forKey: "switch.sync")   // the tests share this with the app
+        defer { UserDefaults.standard.set(saved, forKey: "switch.sync") }
+        func look(_ manager: SyncManager, _ who: AccountStore) async -> String {
+            switch await manager.lookUpRemote(account: who) { case .found: "found"; case .none: "none"; case .failed: "failed" }
+        }
+
+        UserDefaults.standard.set(true, forKey: "switch.sync")
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let on = await sync.syncNow(store: store, account: account)
+        UserDefaults.standard.set(false, forKey: "switch.sync")
+        store.upsert(VaultItem(kind: .note, title: "Later"))
+        let off = await sync.syncNow(store: store, account: account)
+        XCTAssertTrue(on); XCTAssertFalse(off); XCTAssertEqual(cloud.items.count, 1)
+
+        let found = await look(sync, account), signedOut = await look(sync, AccountStore(mock: true)), inUITests = await look(uiTests, account)
+        XCTAssertEqual([found, signedOut, inUITests], ["found", "failed", "none"])
+        let meta = await sync.remoteMeta(account: account), noMeta = await uiTests.remoteMeta(account: account)
+        XCTAssertNotNil(meta); XCTAssertNil(noMeta)
+        await uiTests.deleteRemote(account: account); XCTAssertEqual(cloud.docs.count, 2)   // the wallet and its item
+        await sync.deleteRemote(account: account); XCTAssertTrue(cloud.docs.isEmpty)
+    }
+
+    // MARK: Signing out
+    @MainActor func testSignOutNeedsASyncOrABackup() async {
+        let cloud = StubCloud(), place = StubBackup(); connect(cloud)
+        func safe(_ places: [BackupProvider]) async -> Bool {
+            await AccountSection.syncAndBackUp(store: store, account: account, sync: sync, backup: BackupManager(overrideProviders: places))
+        }
+        let empty = await safe([place]); XCTAssertTrue(empty); XCTAssertEqual(place.uploads.count, 0)   // nothing to lose, and the backup stays as it is
+
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        cloud.offline = true; place.fails = true
+        let neither = await safe([place]), nowhere = await safe([]); XCTAssertFalse(neither); XCTAssertFalse(nowhere)
+        place.fails = false
+        let backedUp = await safe([place]); XCTAssertTrue(backedUp)
+        cloud.offline = false; place.fails = true
+        let synced = await safe([place]); XCTAssertTrue(synced); XCTAssertEqual(cloud.items.count, 1)
+    }
+
+    @MainActor func testAChangeMadeWhileSigningOutIsSavedToo() async throws {
+        let cloud = StubCloud(), place = StubBackup(); connect(cloud); cloud.offline = true
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        place.onUpload = { [store] in if place.uploads.count == 1 { store.upsert(VaultItem(kind: .note, title: "Late")) } }
+        let safe = await AccountSection.syncAndBackUp(store: store, account: account, sync: sync, backup: BackupManager(overrideProviders: [place]))
+        XCTAssertTrue(safe); XCTAssertEqual(place.uploads.count, 2)
+        XCTAssertEqual(try BackupCrypto.open(XCTUnwrap(place.uploads.last), code: XCTUnwrap(account.recoveryCode)).items.map(\.title), ["Mine", "Late"])
+    }
 }
 
-/// Answers the requests of the mock account ("Bearer t"). `reply` is a status and a body, or nil for no connection.
-private final class StubServer: URLProtocol {
+/// Answers the requests of the mock account ("Bearer t") and sign-in requests. `reply` is a status and a body, or nil for no connection.
+final class StubServer: URLProtocol {
     static var reply: (Int, String)?
-    override class func canInit(with request: URLRequest) -> Bool { request.value(forHTTPHeaderField: "Authorization") == "Bearer t" }
+    /// Set this to answer each request differently. It also gets the body, which URLSession passes on as a stream.
+    static var answer: ((URLRequest, Data) -> (Int, String)?)?
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.value(forHTTPHeaderField: "Authorization") == "Bearer t" || request.url?.host == "identitytoolkit.googleapis.com"
+    }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        guard let (status, body) = Self.reply else { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        guard let (status, body) = Self.answer.map({ $0(request, Self.body(of: request)) }) ?? Self.reply else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return
+        }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8)); client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+    private static func body(of request: URLRequest) -> Data {
+        guard let stream = request.httpBodyStream else { return request.httpBody ?? Data() }
+        stream.open(); defer { stream.close() }
+        var out = Data(), part = [UInt8](repeating: 0, count: 4096)
+        while case let n = stream.read(&part, maxLength: part.count), n > 0 { out.append(contentsOf: part[..<n]) }
+        return out
+    }
+}
+
+/// Keeps documents in memory, the way Firestore does. The keys are paths such as "vaults/uitest/items/<id>".
+final class StubCloud {
+    var docs: [String: [String: Any]] = [:]
+    var offline = false
+    var refuse: (_ method: String, _ path: String) -> Bool = { _, _ in false }
+    var beforeList: () -> Void = {}
+    var queries: [String] = []   // the bodies of all queries
+    var items: [String] { docs.keys.filter { $0.contains("/items/") } }
+
+    /// The shares that a query for one field asks for.
+    private func shares(matching body: Data) -> [[String: Any]] {
+        let query = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["structuredQuery"] as? [String: Any]
+        guard let filter = (query?["where"] as? [String: Any])?["fieldFilter"] as? [String: Any],
+              let field = (filter["field"] as? [String: Any])?["fieldPath"] as? String, let value = (filter["value"] as? [String: Any])?["stringValue"] as? String else { return [] }
+        return docs.filter { $0.key.hasPrefix("shares/") && FirestoreREST.str($0.value, field) == value }.map { ["document": ["name": $0.key, "fields": $0.value] as [String: Any]] }
+    }
+
+    func answer(_ request: URLRequest, _ body: Data) -> (Int, String)? {
+        if offline { return nil }
+        let method = request.httpMethod ?? "GET", url = request.url!.path
+        func json(_ o: Any) -> (Int, String) { (200, String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)) }
+        if url.hasSuffix(":runQuery") { queries.append(String(decoding: body, as: UTF8.self)); return json(shares(matching: body)) }
+        let path = url.components(separatedBy: "/documents/").last ?? ""
+        if refuse(method, path) { return (403, "{}") }
+        // Like the server's rules, which look at the document that is to be deleted.
+        if method == "DELETE", docs[path] == nil, path.hasPrefix("directory/") || path.hasPrefix("shares/") { return (403, "{}") }
+        switch method {
+        case "PATCH": docs[path] = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["fields"] as? [String: Any]; return (200, "{}")
+        case "DELETE": docs[path] = nil; return (200, "{}")
+        default:
+            guard path.hasSuffix("/items") else { return docs[path].map { json(["fields": $0]) } ?? (404, "{}") }
+            beforeList()
+            return json(["documents": docs.filter { $0.key.hasPrefix(path + "/") }.map { ["name": $0.key, "fields": $0.value] as [String: Any] }])
+        }
+    }
 }

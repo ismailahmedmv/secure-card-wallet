@@ -83,8 +83,10 @@ final class LiveCloudTests: XCTestCase {
         try await Task.sleep(for: .seconds(330))
 
         // 1. Stale sign-in: refused, re-auth requested, nothing deleted.
-        let refused = await account.deleteAccount()
-        XCTAssertNil(refused)
+        var wiped = false
+        func delete() async { await AccountSection.delete(account: account, sync: sync, shares: shares, backup: BackupManager(overrideProviders: [])) { wiped = true } }
+        await delete()
+        XCTAssertFalse(wiped)
         XCTAssertTrue(account.needsReauth, "expected a re-auth request, got: \(account.errorMessage ?? "nil")")
         XCTAssertNotNil(account.session, "must stay signed in")
         let check = FirestoreREST(token: try await account.freshToken())
@@ -95,23 +97,21 @@ final class LiveCloudTests: XCTestCase {
         let wrong = await account.reauthenticate(password: "nope-\(pw)")
         XCTAssertFalse(wrong); XCTAssertNotNil(account.errorMessage)
 
-        // 3. Confirm password, delete account, then the data with the pre-deletion token.
+        // 3. Confirm password, then delete the data and the account.
         let ok = await account.reauthenticate(password: pw); XCTAssertTrue(ok)
-        let deleted = await account.deleteAccount()
-        let gone = try XCTUnwrap(deleted, account.errorMessage ?? "delete failed")
-        XCTAssertNil(account.session)
-        await sync.deleteRemote(uid: gone.uid, token: gone.token)
-        await shares.deleteAll(uid: gone.uid, email: gone.email, token: gone.token)
+        let token = try await account.freshToken()   // stays valid for about an hour
+        await delete()
+        XCTAssertTrue(wiped, account.errorMessage ?? "delete failed"); XCTAssertNil(account.session)
 
         // Account is gone from Firebase Auth.
         do { _ = try await api.signIn(email: email, password: pw); XCTFail("account still exists") }
         catch AuthError.server(let code) { XCTAssertTrue(code.hasPrefix("EMAIL_NOT_FOUND") || code.hasPrefix("INVALID_LOGIN_CREDENTIALS"), code) }
         // Data is gone (reads still succeed with the token, so empty means deleted, not denied).
-        let after = FirestoreREST(token: gone.token)
-        let items = try await after.list("vaults/\(gone.uid)/items"); XCTAssertEqual(items.count, 0)
-        let meta = try await after.get("vaults/\(gone.uid)"); XCTAssertNil(meta)
-        let k = try await after.get("keys/\(gone.uid)"); XCTAssertNil(k)
+        let after = FirestoreREST(token: token)
+        let items = try await after.list("vaults/\(s.uid)/items"); XCTAssertEqual(items.count, 0)
+        let meta = try await after.get("vaults/\(s.uid)"); XCTAssertNil(meta)
+        let k = try await after.get("keys/\(s.uid)"); XCTAssertNil(k)
         let d = try await after.get("directory/\(ShareCrypto.emailHash(email))"); XCTAssertNil(d)
-        let sent = try await after.query("shares", "from", gone.uid); XCTAssertEqual(sent.count, 0)
+        let sent = try await after.query("shares", "from", s.uid); XCTAssertEqual(sent.count, 0)
     }
 }

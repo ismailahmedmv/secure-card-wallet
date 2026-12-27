@@ -1,0 +1,75 @@
+rules_version = '2';
+// DRAFT. Do not publish this before updated apps are released. The rules in use are in firestore.rules.
+//
+// New here, all under /shares: the server stops giving an expired share to its recipient, and refuses new shares with wrong dates.
+// The recipient's inbox query must then ask only for shares with expiresAt later than now. The server compares that with its own
+// time and refuses the whole query if the bound is even slightly earlier, so apps must ask for "this device's time + 5 minutes".
+// Every query for received shares needs this, also the one that removes them when an account is deleted: without it that deletion
+// fails or leaves them behind.
+//
+// Order: 1. Create the index in firestore.indexes.json.expiry-draft and wait until it is ready.
+//        2. Release apps that send the new query (iOS: set Share.asksOnlyForUnexpired to true).
+//        3. When the older versions are gone, copy these rules into firestore.rules and publish them. In older versions the inbox stays empty.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function emailHash() { return hashing.sha256(request.auth.token.email.lower()).toHexString().lower(); }
+
+    // The email in a token only proves who someone is once they have confirmed it.
+    function confirmedEmail() { return signedIn() && request.auth.token.email != null && request.auth.token.email_verified == true; }
+
+    // Owner's sharing key pair. The private key is encrypted with a key derived from the owner's recovery code.
+    match /keys/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Public-key directory keyed by sha256(lowercased email). Only the confirmed owner of an email can publish under it. Lookup by exact email only; listing is impossible.
+    match /directory/{hash} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if confirmedEmail() && hash == emailHash()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.pub is string && request.resource.data.pub.size() == 88
+        && request.resource.data.keys().hasOnly(['uid', 'pub', 'updatedAt']);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Owner's end-to-end encrypted synced vault (meta doc + one doc per item). Server only sees ciphertext.
+    match /vaults/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+      match /items/{itemId} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.box is string && request.resource.data.box.size() < 60000;
+      }
+    }
+
+    // End-to-end encrypted shares. The server only ever sees ciphertext.
+    // The sender's email shown to the recipient must be the sender's own confirmed email.
+    // createdAt must be close to the server's time, and a share lasts at most 31 days.
+    match /shares/{id} {
+      function now() { return request.time.toMillis(); }
+      allow create: if confirmedEmail() && request.resource.data.from == request.auth.uid
+        && request.resource.data.fromEmail is string
+        && request.resource.data.fromEmail.lower() == request.auth.token.email.lower()
+        && request.resource.data.to is string && request.resource.data.to.size() <= 128
+        && request.resource.data.toEmail is string && request.resource.data.toEmail.size() <= 320
+        && request.resource.data.mode in ['once', 'keep']
+        && request.resource.data.kind in ['bankCard', 'discountCard', 'password', 'note']
+        && request.resource.data.epk is string && request.resource.data.epk.size() == 88
+        && request.resource.data.salt is string && request.resource.data.salt.size() <= 64
+        && request.resource.data.createdAt is int && request.resource.data.expiresAt is int
+        && request.resource.data.createdAt > now() - 5 * 60 * 1000 && request.resource.data.createdAt < now() + 5 * 60 * 1000
+        && request.resource.data.expiresAt > request.resource.data.createdAt
+        && request.resource.data.expiresAt <= now() + 31 * 24 * 60 * 60 * 1000
+        && request.resource.data.keys().hasOnly(['from', 'fromEmail', 'to', 'toEmail', 'mode', 'kind', 'epk', 'salt', 'box', 'createdAt', 'expiresAt'])
+        && request.resource.data.box is string && request.resource.data.box.size() < 40000;
+      // The recipient can read a share until it expires. The sender can always see what they sent, so their app can delete expired shares.
+      allow get, list: if signedIn() && (resource.data.from == request.auth.uid
+        || (resource.data.to == request.auth.uid && resource.data.expiresAt > now()));
+      // Either of them can delete it, also after it expired.
+      allow delete: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow update: if false;
+    }
+  }
+}

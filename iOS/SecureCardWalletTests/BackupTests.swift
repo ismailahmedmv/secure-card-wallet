@@ -62,4 +62,32 @@ final class BackupTests: XCTestCase {
         let r = store.merge(p.items)
         XCTAssertEqual(r.0, 0); XCTAssertEqual(r.1, 0)   // restoring what is already here changes nothing
     }
+
+    @MainActor func testBackupNowIsTrueWhenAPlaceStoredIt() async {
+        let works = StubBackup(), fails = StubBackup(); fails.fails = true
+        func stored(_ places: [BackupProvider]) async -> Bool { await BackupManager(overrideProviders: places).backupNow(items: [], uid: "u1", code: code) }
+        let one = await stored([works]), oneOfTwo = await stored([fails, works]), none = await stored([fails]), nowhere = await stored([])
+        XCTAssertEqual([one, oneOfTwo, none, nowhere], [true, true, false, false]); XCTAssertEqual(works.uploads.count, 2)
+    }
+
+    @MainActor func testAutoBackupDoesNothingOnceSignedOut() async throws {
+        let place = StubBackup(), manager = BackupManager(overrideProviders: [place]), uploaded = expectation(description: "uploaded")
+        place.onUpload = { uploaded.fulfill() }
+        manager.scheduleAutoBackup(items: { nil }, uid: "u1", code: code, delay: 0)
+        try await Task.sleep(for: .milliseconds(200)); XCTAssertEqual(place.uploads.count, 0)
+        manager.scheduleAutoBackup(items: { [VaultItem(kind: .note, title: "Mine")] }, uid: "u1", code: code, delay: 0)
+        await fulfillment(of: [uploaded], timeout: 5); XCTAssertEqual(place.uploads.count, 1)
+    }
+}
+
+/// A place for backups that keeps every upload in memory, or refuses it.
+final class StubBackup: BackupProvider {
+    let name = "Stub", symbol = "internaldrive.fill"
+    var fails = false, uploads: [Data] = [], onUpload: () -> Void = {}
+    @MainActor func upload(_ data: Data, fileName: String, interactive: Bool) async throws {
+        if fails { throw BackupError.unavailable("Not now.") }
+        uploads.append(data); onUpload()
+    }
+    func download(fileName: String, interactive: Bool) async throws -> Data? { uploads.last }
+    func remove(fileName: String) async throws { uploads = [] }
 }

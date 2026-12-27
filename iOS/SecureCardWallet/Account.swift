@@ -164,6 +164,15 @@ struct FirebaseAuthREST {
         struct R: Decodable { let kind: String? }
         let _: R = try await post("accounts:delete", ["idToken": idToken])
     }
+    /// Ends this app's "Sign in with Apple" link for the person, as Apple asks when an account is deleted.
+    /// To be called while deleting an account that has Apple as a sign-in method: after the person confirmed with Apple again, which gives the code
+    /// (it works once, for 5 minutes), and before `deleteAccount`, while the account that the ID token belongs to still exists.
+    /// Firebase does this with the Services ID, team ID, key ID and private key entered in its console under Sign-in method → Apple.
+    func revokeApple(idToken: String, authorizationCode: String) async throws {
+        struct R: Decodable {}
+        let _: R = try await post("accounts:revokeToken", ["providerId": "apple.com", "tokenType": "CODE", "token": authorizationCode, "idToken": idToken],
+                                  host: "https://identitytoolkit.googleapis.com/v2/")
+    }
     func refresh(_ s: AuthSession) async throws -> AuthSession {
         var req = URLRequest(url: URL(string: "https://securetoken.googleapis.com/v1/token?key=\(apiKey)")!)
         req.httpMethod = "POST"
@@ -181,15 +190,20 @@ struct FirebaseAuthREST {
 }
 
 enum IDToken {
-    /// Whether the token says its email is confirmed. Only used to guide the person; the server's rules decide.
-    static func emailConfirmed(_ token: String) -> Bool {
+    private static func claims(_ token: String) -> [String: Any]? {
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return false }
+        guard parts.count == 3 else { return nil }
         var b = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while b.count % 4 != 0 { b += "=" }
-        guard let d = Data(base64Encoded: b), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
-        return j["email_verified"] as? Bool ?? false
+        return Data(base64Encoded: b).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
     }
+    /// Seconds between the last real sign-in and this token. Uses the server's times only, so a wrong clock here doesn't matter.
+    static func signInAge(_ token: String) -> Int? {
+        guard let c = claims(token), let issued = c["iat"] as? Int, let signedIn = c["auth_time"] as? Int else { return nil }
+        return issued - signedIn
+    }
+    /// Whether the token says its email is confirmed. Only used to guide the person; the server's rules decide.
+    static func emailConfirmed(_ token: String) -> Bool { claims(token)?["email_verified"] as? Bool ?? false }
 }
 
 // MARK: - Apple nonce
@@ -200,6 +214,11 @@ enum AppleNonce {
         return String((0..<length).map { _ in chars[Int.random(in: 0..<chars.count)] })
     }
     static func sha256(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+}
+
+extension ASAuthorizationAppleIDCredential {
+    /// The code for `FirebaseAuthREST.revokeApple`, as text.
+    var authorizationCodeText: String? { authorizationCode.flatMap { String(data: $0, encoding: .utf8) } }
 }
 
 // MARK: - Google
@@ -436,14 +455,12 @@ enum AppleNonce {
         mockCode = nil; recoveryReady = false
     }
 
-    /// `google: false` keeps the Google connection, for a caller that still has to reach Google Drive and signs out of Google itself.
-    @MainActor func signOut(google: Bool = true) {
-        if google { GoogleAuth.signOut() }
+    @MainActor func signOut() {
+        GoogleAuth.signOut()
         clearRecovery()
         set(nil)
     }
 
-    static let reauthCodes = ["CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED", "USER_TOKEN_EXPIRED", "INVALID_ID_TOKEN"]
     /// Set when Firebase refuses a sensitive change because the last sign-in is too old (over about 5 minutes).
     var needsReauth = false
 
@@ -483,26 +500,48 @@ enum AppleNonce {
         return await reauthenticate { try await $0.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce) }
     }
 
-    /// Deletes the Firebase account. Nothing else is touched if this fails.
-    /// On success returns the account's uid, email and an ID token that stays valid for about an hour,
-    /// so the caller can still remove the account's synced data and shares. Google stays connected for the
-    /// Drive backup: the caller deletes that and then calls `GoogleAuth.signOut()`.
-    @MainActor func deleteAccount() async -> (uid: String, email: String, token: String)? {
-        guard let s = session else { return nil }
-        errorMessage = nil
-        if mock { signOut(google: false); return (s.uid, s.email, s.idToken) }
-        guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return nil }
-        busy = true; defer { busy = false }
-        do {
-            let fresh = try await api.refresh(s)
-            set(fresh)
-            try await api.deleteAccount(idToken: fresh.idToken)
-            signOut(google: false)
-            return (fresh.uid, fresh.email, fresh.idToken)
-        } catch AuthError.server(let code) where Self.reauthCodes.contains(where: code.hasPrefix) {
-            needsReauth = true; return nil
-        } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return nil
+    /// Whether this account is being deleted right now (see `AccountSection.delete`).
+    var deleting = false
+
+    /// A new token for deleting this account. Throws, with nothing deleted, when the sign-in is too old for Firebase to allow it.
+    @MainActor func deletionAccess() async throws -> AccountDeletion.Access {
+        guard var s = session else { throw AuthError.notConfigured }
+        if !mock {
+            guard let api else { throw AuthError.notConfigured }
+            s = try await api.refresh(s); set(s)
+            guard AccountDeletion.recentSignIn(s.idToken) else { throw AuthError.server("CREDENTIAL_TOO_OLD_LOGIN_AGAIN") }
         }
+        return AccountDeletion.Access(uid: s.uid, email: s.email, token: s.idToken)
+    }
+    /// Deletes the Firebase account and signs out.
+    @MainActor func deleteAccount(_ access: AccountDeletion.Access) async throws {
+        if !mock {
+            guard let api else { throw AuthError.notConfigured }
+            try await api.deleteAccount(idToken: access.token)
+        }
+        signOut()
+    }
+}
+
+/// Order of an account deletion: its data first, then the account, so nothing is left on the server without an owner.
+enum AccountDeletion {
+    struct Access: Equatable { let uid: String, email: String, token: String }
+    enum Outcome: Equatable { case done, needsReauth, failed(String) }
+
+    private static let reauthCodes = ["CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED", "USER_TOKEN_EXPIRED", "INVALID_ID_TOKEN"]
+    static func needsReauth(_ code: String) -> Bool { reauthCodes.contains(where: code.hasPrefix) }
+    /// Firebase's limit is 5 minutes. The last one is kept for deleting the data.
+    static func recentSignIn(_ token: String) -> Bool { (IDToken.signInAge(token) ?? .max) < 4 * 60 }
+
+    /// A failure stops everything after it. The account and this device's items are still there then, so the person can try again.
+    @MainActor static func run(prepare: @MainActor () async throws -> Access, removeData: @MainActor (Access) async throws -> Void,
+                               deleteAccount: @MainActor (Access) async throws -> Void, wipe: @MainActor () -> Void) async -> Outcome {
+        do { let access = try await prepare(); try await removeData(access); try await deleteAccount(access) }
+        catch AuthError.server(let code) where needsReauth(code) { return .needsReauth }
+        catch let e as AuthError { return .failed(e.localizedDescription) }
+        catch is URLError { return .failed(AuthError.network.localizedDescription) }
+        catch { return .failed("Couldn't delete all your data, so your account is still here. Try again.") }
+        wipe()
+        return .done
     }
 }

@@ -86,16 +86,17 @@ struct RootView: View {
         .onChange(of: phase, initial: true) { retry() }
         .onChange(of: store.items) {
             guard account.recoveryReady, let s = account.session, let code = account.recoveryCode else { return }
-            backup.scheduleAutoBackup(items: { store.items }, uid: s.uid, code: code)
+            backup.scheduleAutoBackup(items: { account.session?.uid == s.uid ? store.items : nil }, uid: s.uid, code: code)
             sync.schedule(store: store, account: account)
         }
         .task(id: "\(phase == .active)-\(account.recoveryReady)-\(account.session?.uid ?? "")") {
-            // Pull changes from other devices while the app is open.
+            // Pull changes from other devices when the app is opened, then every 5 minutes. Each sync reads every item,
+            // and the free plan allows 50,000 reads a day for all users together.
             guard phase == .active, account.recoveryReady else { return }
             while !Task.isCancelled {
                 await sync.syncNow(store: store, account: account)
                 await shares.refresh(account: account)
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(300))
             }
         }
         .preferredColorScheme(ThemeSettings.shared.mode.scheme)

@@ -73,6 +73,28 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertNotEqual(PINHasher.hash("1234", salt: salt), PINHasher.hash("1235", salt: salt))
         XCTAssertNotEqual(PINHasher.hash("1234", salt: salt), PINHasher.hash("1234", salt: PINHasher.newSalt()))
     }
+    func testChangingThePINAsksForTheCurrentOneFirst() {
+        let l = LockManager(); l.setPIN("2468"); defer { l.resetPIN() }
+        var c = PINChange()
+        func enter(_ pin: String) -> Bool { c.enter(pin, verify: { l.verify($0) }, wait: { l.secondsLeft() }, save: { l.setPIN($0) }) }
+        XCTAssertFalse(enter("1111")); XCTAssertEqual(c.step, .current); XCTAssertEqual(c.message, "Incorrect PIN")
+        XCTAssertEqual(l.failedAttempts, 1)   // counts like a wrong PIN on the lock screen
+        XCTAssertFalse(enter("2468")); XCTAssertEqual(c.step, .new); XCTAssertEqual(c.message, ""); XCTAssertEqual(l.failedAttempts, 0)
+        XCTAssertFalse(enter("1357")); XCTAssertEqual(c.step, .confirm)
+        XCTAssertFalse(enter("1358")); XCTAssertEqual(c.step, .new); XCTAssertEqual(c.message, "PINs didn't match. Try again.")
+        XCTAssertTrue(l.verify("2468"))       // the old PIN works until the new one is saved
+        XCTAssertFalse(enter("1357")); XCTAssertTrue(enter("1357"))
+        XCTAssertFalse(l.verify("2468")); XCTAssertTrue(l.verify("1357"))
+
+        c = PINChange()
+        for _ in 1...5 { XCTAssertFalse(enter("1111")) }
+        XCTAssertTrue(c.message.hasPrefix("Too many attempts. Try again in"), c.message)
+        XCTAssertFalse(enter("1357")); XCTAssertEqual(c.step, .current); XCTAssertTrue(c.message.hasPrefix("Too many attempts"), c.message)   // not even the right PIN while waiting
+    }
+    func testPINFieldKeepsFourDigits() {
+        XCTAssertEqual(PINChange.digits(""), ""); XCTAssertEqual(PINChange.digits("12"), "12"); XCTAssertEqual(PINChange.digits("1 2a3-45"), "1234")
+        XCTAssertEqual(PINChange.digits("１٢3"), "3")   // the lock screen only has the keys 0 to 9
+    }
     func testLockManagerPIN() {
         let l = LockManager()
         l.setPIN("2468")
@@ -172,6 +194,17 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertEqual(r.0, VaultStore.demoItems.count)
         let none = await mgr.findExisting(uid: "other")
         XCTAssertNil(none)
+    }
+    func testRevokeAppleRequest() async throws {
+        let c = URLSessionConfiguration.ephemeral; c.protocolClasses = [StubServer.self]
+        let api = FirebaseAuthREST(apiKey: "k", session: URLSession(configuration: c))
+        var sent: (URLRequest, Data)?, reply = (200, "{}")
+        StubServer.answer = { sent = ($0, $1); return reply }; defer { StubServer.answer = nil }
+        try await api.revokeApple(idToken: "id", authorizationCode: "code")
+        XCTAssertEqual(sent?.0.url?.absoluteString, "https://identitytoolkit.googleapis.com/v2/accounts:revokeToken?key=k"); XCTAssertEqual(sent?.0.httpMethod, "POST")
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(sent?.1)), ["providerId": "apple.com", "tokenType": "CODE", "token": "code", "idToken": "id"])
+        reply = (400, #"{"error":{"message":"INVALID_ID_TOKEN"}}"#)
+        do { try await api.revokeApple(idToken: "id", authorizationCode: "code"); XCTFail("refused") } catch { XCTAssertEqual(error as? AuthError, .server("INVALID_ID_TOKEN")) }
     }
     func testValidation() {
         XCTAssertTrue(Validation.email("a@b.co")); XCTAssertFalse(Validation.email("a@b")); XCTAssertFalse(Validation.email("@b.co"))

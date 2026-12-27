@@ -10,32 +10,31 @@ struct AccountSection: View {
     @Environment(SyncManager.self) private var sync
     @Environment(ShareCenter.self) private var shares
     @State private var confirmSignOut = false
+    @State private var signingOut = false
+    @State private var confirmUnsaved = false
     @State private var confirmDelete = false
-    @State private var deleting = false
 
     var body: some View {
         Section("Account") {
             LabeledContent { Text(account.session?.providerName ?? "") } label: {
                 TileLabel(account.session?.email.isEmpty == false ? account.session!.email : "Signed in", systemImage: "person.crop.circle.fill")
             }
-            Button { confirmSignOut = true } label: { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right") }
+            Button { confirmSignOut = true } label: { HStack { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right"); Spacer(); if signingOut { ProgressView() } } }
                 .accessibilityIdentifier("signOut")
             Button(role: .destructive) { confirmDelete = true } label: {
-                HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark"); Spacer(); if deleting { ProgressView() } }
-            }.disabled(deleting).accessibilityIdentifier("deleteAccount")
+                HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark"); Spacer(); if account.deleting { ProgressView() } }
+            }.accessibilityIdentifier("deleteAccount")
             if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
-        }
-        SignInMethodsSection()
+        }.disabled(signingOut || account.deleting)
+        SignInMethodsSection().disabled(account.deleting)
         SyncSection()
         .confirmationDialog("Sign out? Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Back up & sign out", role: .destructive) {
-                Task {
-                    await sync.syncNow(store: store, account: account)
-                    if let s = account.session, let code = account.recoveryCode { await backup.backupNow(items: store.items, uid: s.uid, code: code, interactive: false) }
-                    wipeAndSignOut()
-                }
-            }
+            Button("Back up & sign out", role: .destructive) { Task { await signOut() } }
         }
+        .alert("Your items aren't backed up", isPresented: $confirmUnsaved) {
+            Button("Sign out anyway", role: .destructive) { wipeAndSignOut() }
+            Button("Stay signed in", role: .cancel) {}
+        } message: { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") }
         .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
         }
@@ -44,19 +43,44 @@ struct AccountSection: View {
         }
     }
 
-    /// Deletes the account first, so a refusal (for example a sign-in that is too old) leaves every backup and
-    /// synced item untouched. Then removes the synced vault, sharing data and backups, and wipes this device.
     @MainActor private func deleteAccount() async {
-        guard !deleting, let uid = account.session?.uid else { return }
-        deleting = true; defer { deleting = false }
-        guard let gone = await account.deleteAccount() else { return }   // needsReauth or errorMessage is set
-        await sync.deleteRemote(uid: gone.uid, token: gone.token)
-        await shares.deleteAll(uid: gone.uid, email: gone.email, token: gone.token)
-        await backup.deleteAll(uid: uid)
-        GoogleAuth.signOut()   // only now: deleting the Drive backup needs the Google connection
-        store.eraseAll(); lock.resetPIN(); lock.lock()
+        await Self.delete(account: account, sync: sync, shares: shares, backup: backup) { [store, lock] in store.eraseAll(); lock.resetPIN(); lock.lock() }
+    }
+    /// Deletes the account's data and then the account itself, and wipes this device once all of that worked.
+    /// Syncing, sharing and backups wait meanwhile, so that they can't put anything back.
+    @MainActor static func delete(account: AccountStore, sync: SyncManager, shares: ShareCenter, backup: BackupManager, wipe: @MainActor () -> Void) async {
+        guard !account.deleting else { return }
+        account.deleting = true; account.errorMessage = nil; defer { account.deleting = false }
+        let outcome = await sync.paused { await shares.paused { await backup.paused {
+            await AccountDeletion.run(prepare: { try await account.deletionAccess() }, removeData: { access in
+                try await shares.deleteAll(uid: access.uid, email: access.email, token: access.token)
+                try await sync.deleteRemote(uid: access.uid, token: access.token)
+                await backup.deleteAll(uid: access.uid)
+            }, deleteAccount: { try await account.deleteAccount($0) }, wipe: wipe)
+        } } }
+        switch outcome {
+        case .done: break
+        case .needsReauth: account.needsReauth = true
+        case .failed(let message): account.errorMessage = message
+        }
     }
     @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); lock.lock() }
+    /// Wipes this device only when its items were just synced or backed up. Otherwise it asks again first.
+    @MainActor private func signOut() async {
+        guard !signingOut else { return }
+        signingOut = true; defer { signingOut = false }
+        if await Self.syncAndBackUp(store: store, account: account, sync: sync, backup: backup) { wipeAndSignOut() } else { confirmUnsaved = true }
+    }
+    /// Returns whether the items on this device are now stored in at least one of the two places, or there are none.
+    @MainActor static func syncAndBackUp(store: VaultStore, account: AccountStore, sync: SyncManager, backup: BackupManager) async -> Bool {
+        var saved = false, items = store.items
+        repeat {   // once more if something was changed while this was working
+            saved = await sync.syncWhenFree(store: store, account: account); items = store.items
+            if !items.isEmpty, let s = account.session, let code = account.recoveryCode,   // an empty wallet never replaces the backup here
+               await backup.backupNow(items: items, uid: s.uid, code: code, interactive: false) { saved = true }
+        } while store.items != items
+        return saved || items.isEmpty
+    }
 }
 
 struct BackupSection: View {
@@ -92,6 +116,7 @@ struct BackupSection: View {
         }
         .sheet(isPresented: $showRestore) { RestoreSheet() }
         .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
+        .disabled(account.deleting)
     }
 
     static func authenticate() async -> Bool {
@@ -144,7 +169,7 @@ struct ReauthSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("For your security, confirm it's you to delete \(account.session?.email.isEmpty == false ? account.session!.email : "this account"). Nothing has been deleted yet.")
+                    Text("For your security, confirm it's you to delete \(account.session?.email.isEmpty == false ? account.session!.email : "this account"). Your account hasn't been deleted yet.")
                         .font(.callout)
                 }
                 if account.providers.contains("password") || account.providers.isEmpty && account.session?.provider == "password" {

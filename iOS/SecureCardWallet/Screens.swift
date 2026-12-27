@@ -509,9 +509,7 @@ struct SettingsView: View {
             .confirmationDialog("Erase every card, password and note? They're also removed from your other devices and your encrypted backup. This can't be undone.", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("Erase everything", role: .destructive) { store.deleteAll() }
             }
-            .confirmationDialog("You'll create a new PIN now.", isPresented: $confirmPIN, titleVisibility: .visible) {
-                Button("Change PIN") { lock.resetPIN(); lock.lock() }
-            }
+            .sheet(isPresented: $confirmPIN) { ChangePINSheet().presentationDetents([.medium]) }
         }
     }
 }

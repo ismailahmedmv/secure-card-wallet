@@ -45,6 +45,12 @@ sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Setting
 ' "$1"
 }
 
+# What each failed UI test did, with the time of every step.
+failed_steps() {
+  echo "==> Steps of the failed tests"
+  awk '/^Test Case .* started/ { steps = "" } { steps = steps $0 "\n" } /^Test Case .* failed/ { printf "%s", steps }' "$1" | grep -E "^(Test Case| +t = )" | tail -150 || true
+}
+
 # ios_tests <iPhone|iPad> <unit|ui|layout|all>
 ios_tests() {
   local device="$1" suite="$2" only=()
@@ -69,7 +75,8 @@ ios_tests() {
     ${only[@]+"${only[@]}"} \
     -resultBundlePath "$bundle" \
     DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
-    | tee "$results/xcodebuild-$device-$suite.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)'
+    | tee "$results/xcodebuild-$device-$suite.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)' \
+    || { failed_steps "$results/xcodebuild-$device-$suite.log"; return 1; }
   # First run after a Google Sign-In bump: save the exact package versions so they can be committed.
   local resolved=SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
   if [ ! -f Package.resolved ] && [ -f "$resolved" ]; then

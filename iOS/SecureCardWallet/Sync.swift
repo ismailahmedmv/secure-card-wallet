@@ -151,18 +151,40 @@ enum SyncPlanner {
         p.applyLocal.sort { $0.id < $1.id }; p.removeLocal.sort(); p.push.sort { $0.id < $1.id }
         return p
     }
+
+    /// Once `plan` has been uploaded: does the server have every item and every deletion of this device?
+    /// Not if something was changed meanwhile, or if the server's copy of an item can't be opened.
+    static func isComplete(local: [PortableItem], tombstones: [String: Int64], remote: [String: RemoteRecord], uploaded plan: SyncPlan,
+                           decrypt: (RemoteRecord) -> PortableItem?) -> Bool {
+        var server = remote.filter { !$0.value.deleted && decrypt($0.value) != nil }.mapValues(\.updated)
+        for p in plan.push { server[p.id] = p.updated }
+        for id in plan.pushDeletes.keys { server[id] = nil }
+        return local.allSatisfy { server[$0.id] == $0.updated } && tombstones.keys.allSatisfy { server[$0] == nil }
+    }
 }
 
 // MARK: - Sync manager
 
-@Observable final class SyncManager {
+/// Something that is `busy` while it works and never does two things at once.
+protocol Pausable: AnyObject { var busy: Bool { get set } }
+extension Pausable {
+    /// Keeps it from starting anything during `work`, so it can't put back what is being deleted.
+    @MainActor func paused<T>(_ work: @MainActor () async -> T) async -> T {
+        while busy { try? await Task.sleep(for: .milliseconds(100)) }
+        busy = true; defer { busy = false }
+        return await work()
+    }
+}
+
+@Observable final class SyncManager: Pausable {
     var busy = false
     var status: String?
     var needsCode = false        // remote vault is locked with a different recovery code
     var lastSync: Date? { didSet { UserDefaults.standard.set(lastSync, forKey: "sync.last") } }
     private var pending: Task<Void, Never>?
     private let offForTests: Bool
-    /// Off in UI tests, or for everyone when the remote "sync" switch is off.
+    /// Off in UI tests, or for everyone when the remote "sync" switch is off. That switch only pauses syncing: `remoteMeta`, `lookUpRemote`
+    /// and `deleteRemote` check just `offForTests`, because finding and deleting an account's synced vault must keep working.
     var disabled: Bool { offForTests || !RemoteSwitches.sync }
 
     init(disabled: Bool = false) { offForTests = disabled; lastSync = UserDefaults.standard.object(forKey: "sync.last") as? Date }
@@ -205,8 +227,9 @@ enum SyncPlanner {
         }
     }
 
-    @MainActor func syncNow(store: VaultStore, account: AccountStore) async {
-        guard !disabled, !busy, !store.unavailable, account.recoveryReady, let uid = account.session?.uid, let code = account.recoveryCode else { return }
+    /// Returns whether everything on this device is on the server now. Also false if it couldn't run, for example because another sync is still busy.
+    @discardableResult @MainActor func syncNow(store: VaultStore, account: AccountStore) async -> Bool {
+        guard !disabled, !busy, !store.unavailable, account.recoveryReady, let uid = account.session?.uid, let code = account.recoveryCode else { return false }
         busy = true; defer { busy = false }
         do {
             let fs = FirestoreREST(token: try await account.freshToken())
@@ -219,7 +242,7 @@ enum SyncPlanner {
                 meta = Meta(salt: salt, check: check)
             }
             guard let meta, Self.verify(code: code, meta: meta) else {
-                needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return
+                needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return false
             }
             needsCode = false
             let key = SyncCrypto.key(code: code, salt: meta.salt)
@@ -228,9 +251,8 @@ enum SyncPlanner {
                 remote[id] = RemoteRecord(updated: FirestoreREST.int(f, "updated"), deleted: FirestoreREST.bool(f, "deleted"), box: FirestoreREST.str(f, "box") ?? "")
             }
             let restored = store.restored
-            let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, restored: restored) { r in
-                (try? SyncCrypto.open(r.box, key)).flatMap { try? JSONDecoder().decode(PortableItem.self, from: $0) }
-            }
+            let decrypt = { (r: RemoteRecord) -> PortableItem? in (try? SyncCrypto.open(r.box, key)).flatMap { try? JSONDecoder().decode(PortableItem.self, from: $0) } }
+            let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, restored: restored, decrypt: decrypt)
             for item in plan.push {
                 let box = try SyncCrypto.seal(try JSONEncoder().encode(item), key)
                 try await fs.set("vaults/\(uid)/items/\(item.id)", ["box": FirestoreREST.str(box), "updated": FirestoreREST.int(item.updated), "deleted": FirestoreREST.bool(false)])
@@ -238,6 +260,7 @@ enum SyncPlanner {
             for (id, t) in plan.pushDeletes {
                 try await fs.set("vaults/\(uid)/items/\(id)", ["box": FirestoreREST.str(""), "updated": FirestoreREST.int(t), "deleted": FirestoreREST.bool(true)])
             }
+            guard account.session?.uid == uid else { return false }   // signed out meanwhile: the items stay off this device
             store.clearTombstones(Array(plan.pushDeletes.keys))
             store.clearRestored(restored, uploaded: plan.push)
             if !plan.applyLocal.isEmpty || !plan.removeLocal.isEmpty {
@@ -246,22 +269,30 @@ enum SyncPlanner {
             lastSync = Date()
             let changes = plan.applyLocal.count + plan.removeLocal.count
             status = changes > 0 ? "Synced — \(changes) change\(changes == 1 ? "" : "s") from your other devices." : nil
+            return SyncPlanner.isComplete(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, uploaded: plan, decrypt: decrypt)
         } catch {
             status = "Sync will retry: " + ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return false
         }
     }
 
-    /// Wipes the synced copy (used when deleting the account).
+    /// Waits for a sync that is already running, then syncs, so that the newest changes are included.
+    @MainActor func syncWhenFree(store: VaultStore, account: AccountStore) async -> Bool {
+        while busy, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        return await syncNow(store: store, account: account)
+    }
+
+    /// Wipes the synced copy (used by "Start fresh"), as far as that works right now.
     @MainActor func deleteRemote(account: AccountStore) async {
         guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
-        await deleteRemote(uid: uid, token: token)
+        try? await deleteRemote(uid: uid, token: token)
     }
-    /// Same, with an explicit token: used after the account itself is deleted, when there is no session left.
-    func deleteRemote(uid: String, token: String) async {
+    /// Same, for deleting the account: throws when something couldn't be deleted.
+    func deleteRemote(uid: String, token: String) async throws {
         guard !offForTests else { return }
         let fs = FirestoreREST(token: token)
-        for (id, _) in (try? await fs.list("vaults/\(uid)/items")) ?? [] { try? await fs.delete("vaults/\(uid)/items/\(id)") }
-        try? await fs.delete("vaults/\(uid)")
+        for (id, _) in try await fs.list("vaults/\(uid)/items") { try await fs.delete("vaults/\(uid)/items/\(id)") }
+        try await fs.delete("vaults/\(uid)")
     }
 }
 

@@ -1,3 +1,4 @@
 # Known holes that don't fail the library scan (scripts/library-scan.py), one per line: library id reason
 # This file is public. Give a neutral reason, such as "waiting for the fix in 2.1". Don't describe how a hole could be used
 # against the apps. When to add a line: RELEASE-CHECKS.md, "When a scan fails".
+org.json:json GHSA-ghc9-756g-vrcv found by the first scan, 2026-12-27; fixed in 20260719, update Windows/build.gradle.kts

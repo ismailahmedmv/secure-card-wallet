@@ -88,9 +88,11 @@ def swift():
         with tempfile.TemporaryDirectory() as folder:
             (pathlib.Path(folder) / "Sources" / "Scan").mkdir(parents=True)
             (pathlib.Path(folder) / "Sources" / "Scan" / "Scan.swift").touch()
-            urls = ",\n".join(f'.package(url: "{url}", exact: "{version}")' for url, version in packages.values())
-            # The product has the package's name in both of ours. Naming it makes Swift look up what it needs in turn.
-            uses = ",\n".join(f'.product(name: "{name}", package: "{url.rsplit("/", 1)[1]}")' for name, (url, _) in packages.items())
+            # Sentry brings in no other packages, and Swift would download about 1 GB of it just to look.
+            looked_up = {name: package for name, package in packages.items() if name != "Sentry"}
+            urls = ",\n".join(f'.package(url: "{url}", exact: "{version}")' for url, version in looked_up.values())
+            # The product has the same name as the package. Naming it makes Swift look up what it needs in turn.
+            uses = ",\n".join(f'.product(name: "{name}", package: "{url.rsplit("/", 1)[1]}")' for name, (url, _) in looked_up.items())
             (pathlib.Path(folder) / "Package.swift").write_text(
                 "// swift-tools-version:5.9\nimport PackageDescription\n"
                 f'let package = Package(name: "Scan", dependencies: [{urls}], targets: [.target(name: "Scan", dependencies: [{uses}])])\n')

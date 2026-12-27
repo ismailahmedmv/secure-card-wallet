@@ -94,7 +94,7 @@ class TwoDevicesTest {
     @Test fun sharingReachesOnlyTheOtherPerson() = runBlocking {
         val (anna, code) = person("gina"); val (ben, _) = person("hugo"); val (eve, _) = person("ivy")
         val card = anna.add(ItemKind.BANK_CARD, "Visa", "4111 1111 1111 1111"); val to = ben.account.session!!.email
-        assertFalse("needs a confirmed email", anna.shares.send(card, to, false, anna.account)); listOf(anna, ben, eve).forEach(::confirm)
+        assertFalse("needs a confirmed email", anna.shares.send(card, to, false, anna.account)); listOf(anna, ben, eve).forEach(::confirm); anna.sync()
         assertTrue(anna.shares.message, anna.shares.send(card, to, false, anna.account)); assertTrue(anna.shares.message, anna.shares.send(card, to, true, anna.account))
         ben.shares.refresh(ben.account); eve.shares.refresh(eve.account); assertEquals(2, ben.shares.inbox.size); assertTrue(eve.shares.inbox.isEmpty())
         val asEve = Firestore(eve.account.session!!.idToken); assertTrue(runCatching { asEve.get("shares/${ben.shares.inbox[0].id}") }.isFailure)

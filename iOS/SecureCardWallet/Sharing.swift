@@ -442,7 +442,7 @@ struct ReceivedShareView: View {
                 if let p = payload, let item = p.vaultItem {
                     if item.kind == .bankCard || item.kind == .discountCard {
                         CardFace(item: item, flipped: flipped, reveal: reveal)
-                            .onTapGesture { withAnimation(.spring(duration: 0.6)) { flipped.toggle() } }
+                            .onTapGesture { if item.kind == .bankCard { withAnimation(Animation.cardFlip) { flipped.toggle() } } }
                     } else { IconTile(symbol: item.kind.symbol, color: TileLabel.color(for: item.kind.symbol), size: 80) }
                     Text(item.title).font(.title2.bold())
                     Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }.buttonStyle(.glass)

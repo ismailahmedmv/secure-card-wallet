@@ -255,11 +255,11 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     }
     section(if (google.available) "Encrypted backup" else "Recovery") {
         if (google.available) {
-            row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { Switch(backup.driveOn, { on ->
+            row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { NamedSwitch("Google Drive", backup.driveOn, Modifier.testTag("toggle.drive")) { on ->
                 if (!on) backup.setDrive(false) else scope.launch {
                     val connected = try { google.accessToken(true) != null } catch (e: AuthException) { backup.status = e.message ?: ""; return@launch }
                     if (connected) { backup.setDrive(true); backup.autoBackup(store, account, sync) } else backup.status = "Google Drive wasn't connected."
-                } }, modifier = Modifier.testTag("toggle.drive")) }, null)
+                } } }, null)
             row(Icons.Rounded.CloudUpload, if (backup.busy) "Backing up…" else "Back up now", LocalContentColor.current, {}) { scope.launch { backup.backupNow(store, account) } }
             row(Icons.Rounded.CloudDownload, "Restore from backup", LocalContentColor.current, {}) {
                 scope.launch { restoreMsg = try { backup.restore(store, account) } catch (e: Exception) { e.message } }

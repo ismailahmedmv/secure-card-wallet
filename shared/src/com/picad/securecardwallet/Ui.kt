@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -35,10 +36,16 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -50,6 +57,8 @@ val CardGradients = listOf(
     0xFF2B5CFF to 0xFF0B1A5E, 0xFF0F2027 to 0xFF2C5364, 0xFF8E2DE2 to 0xFF4A00E0, 0xFFF7971E to 0xFFD9475B,
     0xFF11998E to 0xFF1F7A4D, 0xFF3A3D44 to 0xFF15161A, 0xFFDA4453 to 0xFF89216B, 0xFF00B4DB to 0xFF005C97,
 ).map { (a, b) -> listOf(Color(a), Color(b)) }
+/** What a screen reader calls each of [CardGradients]. */
+val CardColorNames = listOf("Blue", "Dark teal", "Purple", "Orange", "Green", "Graphite", "Red", "Light blue")
 fun cardBrush(i: Int) = Brush.linearGradient(CardGradients[Math.floorMod(i, CardGradients.size)])
 
 @Composable
@@ -70,7 +79,11 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
                         text = { Text("The app couldn't read the items saved on this device, so it's getting them back from sync. Changes that hadn't synced may be missing. The old file is kept until you sign out or erase your data.") },
                         confirmButton = { TextButton(onClick = { notice = false }) { Text("OK") } })
                     LaunchedEffect(store.items, sync.awaitsFirstSync(account)) { if (backup.driveOn) { kotlinx.coroutines.delay(4000); backup.autoBackup(store, account, sync) } }
-                    LaunchedEffect(store.items, "sync") { kotlinx.coroutines.delay(1500); sync.syncNow(store, account) }
+                    var opened by remember { mutableStateOf(false) }
+                    LaunchedEffect(store.items, "sync") {
+                        kotlinx.coroutines.delay(1500)
+                        if (!opened || store.items !== sync.settled) { opened = true; sync.syncNow(store, account) }   // not again for what sync itself brought
+                    }
                     // Every check reads the whole vault, and Firestore's free plan allows 50,000 reads a day for all users together.
                     // Opening the app, any change here and "Sync now" also sync at once.
                     LaunchedEffect(account.session?.uid, account.recoveryCode) { while (true) { shares.refresh(account); kotlinx.coroutines.delay(5 * 60_000); sync.syncNow(store, account) } } }
@@ -163,6 +176,7 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
     val detail = detailId?.let { id -> store.items.find { it.id == id } }
     val e = editing
     val note = sync.pausedNote(account)
+    val kept = rememberSaveableStateHolder()   // where each list was, and what was searched, while a card is open
     val newItem: (ItemKind) -> Unit = { editing = VaultItem(kind = it, colorIndex = Random.nextInt(CardGradients.size)) }
 
     if (e != null) {
@@ -183,14 +197,14 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
                 }
             }
         }) { pad ->
-            Box(Modifier.padding(pad)) {
+            Box(Modifier.padding(pad)) { kept.SaveableStateProvider(tab) {
                 when (tab) {
                     0 -> CardsScreen(store, note, onOpen = { detailId = it.id }, onAdd = newItem)
                     1 -> ListScreen(store, ItemKind.PASSWORD, note, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.PASSWORD) })
                     2 -> ListScreen(store, ItemKind.NOTE, note, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.NOTE) })
                     else -> SettingsScreen(store, lock, account, backup, google, sync, shares)
                 }
-            }
+            } }
         }
     }
 }
@@ -268,7 +282,7 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
             Column(Modifier.fillMaxSize().padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.title.ifEmpty { "New card" }, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        Text(item.title.ifEmpty { "New card" }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (status == ExpiryStatus.SOON || status == ExpiryStatus.EXPIRED) {
                             Text(if (status == ExpiryStatus.EXPIRED) "EXPIRED" else "EXPIRES SOON", fontSize = 10.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(Color(0xE6FF9500)).padding(horizontal = 6.dp, vertical = 2.dp))
@@ -281,11 +295,11 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
                 else Icon(Icons.Rounded.QrCode2, null, Modifier.size(34.dp))
                 Spacer(Modifier.weight(1f))
                 Text(if (bank && !reveal) CardLogic.masked(item.number) else if (bank) CardLogic.formatted(item.number) else item.number,
-                    fontFamily = FontFamily.Monospace, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    fontFamily = FontFamily.Monospace, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.padding(top = 10.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(if (bank) "CARDHOLDER" else "MEMBER", fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f))
-                        Text(item.holder.ifEmpty { "—" }.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(item.holder.ifEmpty { "—" }.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (bank) Column(horizontalAlignment = Alignment.End) {
                         Text("EXPIRES", fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f))
@@ -325,14 +339,14 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
     val isCard = item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD
     AppBackground {
         Scaffold(containerColor = Color.Transparent, snackbarHost = { SnackbarHost(snack) }, topBar = {
-            TopAppBar(title = { Text(item.title, maxLines = 1) },
+            TopAppBar(title = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 actions = { IconButton(onClick = onShare, modifier = Modifier.testTag("shareButton")) { Icon(Icons.Rounded.IosShare, "Share") }; TextButton(onClick = onEdit) { Text("Edit") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = White, navigationIconContentColor = White))
         }) { pad ->
             Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (isCard) {
-                    CardFace(item, Modifier.clickable { flipped = !flipped }, reveal, flipped)
+                    CardFace(item, if (item.kind == ItemKind.BANK_CARD) Modifier.clickable { flipped = !flipped } else Modifier, reveal, flipped)   // only bank cards have a CVV on the back
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (item.kind == ItemKind.BANK_CARD) GlassButton("Flip", Icons.Rounded.SwapHoriz) { flipped = !flipped }
                         GlassButton(if (reveal) "Hide" else "Reveal", if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) { reveal = !reveal }
@@ -359,7 +373,7 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
                                 Text(f.label, fontSize = 12.sp, color = White.copy(alpha = 0.6f))
                                 Text(if (f.secret && !reveal) "•".repeat(f.value.length.coerceIn(4, 16)) else f.value, fontFamily = FontFamily.Monospace)
                             }
-                            IconButton(onClick = { platform.copySecret(f.label, f.value, 60_000); scope.launch { snack.showSnackbar("${f.label} copied · clears in 60s") } }) {
+                            IconButton(onClick = { platform.copySecret(f.label, f.value, 60_000); scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar("${f.label} copied · clears in 60s") } }) {
                                 Icon(Icons.Rounded.ContentCopy, "Copy ${f.label}", tint = Accent)
                             }
                         }
@@ -381,6 +395,11 @@ private fun F(label: String, value: String, keyboard: KeyboardType = KeyboardTyp
     OutlinedTextField(value, onChange, modifier, label = { Text(label) }, singleLine = singleLine, minLines = if (singleLine) 1 else 3,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(14.dp))
 }
+
+/** A switch that a screen reader can name. */
+@Composable
+fun NamedSwitch(name: String, on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) =
+    Switch(on, onChange, modifier.semantics { contentDescription = name })
 
 @Composable
 fun StrengthBar(password: String) {
@@ -415,7 +434,8 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CardGradients.indices.forEach { i ->
                             Box(Modifier.size(34.dp).clip(CircleShape).background(cardBrush(i))
-                                .border(if (item.colorIndex == i) 3.dp else 0.dp, White, CircleShape).clickable { item = item.copy(colorIndex = i) })
+                                .border(if (item.colorIndex == i) 3.dp else 0.dp, White, CircleShape).clickable { item = item.copy(colorIndex = i) }
+                                .semantics { contentDescription = CardColorNames[i] + " card"; selected = item.colorIndex == i; role = Role.RadioButton })
                         }
                     }
                     LocalPlatform.current.ScanControls(item) { item = it }
@@ -446,7 +466,7 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                 }
                 F(if (item.kind == ItemKind.NOTE) "Note" else "Notes", item.notes, singleLine = false) { item = item.copy(notes = it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Favorite", modifier = Modifier.weight(1f)); Switch(item.favorite, { item = item.copy(favorite = it) })
+                    Text("Favorite", modifier = Modifier.weight(1f)); NamedSwitch("Favorite", item.favorite) { item = item.copy(favorite = it) }
                 }
                 validation?.let { Text("⚠ $it", color = Color(0xFFFF9500)) }
             }
@@ -474,7 +494,7 @@ fun GeneratorDialog(onDismiss: () -> Unit, onUse: (String) -> Unit) {
             Slider(length, { length = it; regen() }, valueRange = 8f..40f, steps = 31)
             listOf(Triple("Uppercase (A-Z)", upper) { v: Boolean -> upper = v }, Triple("Digits (0-9)", digits) { v: Boolean -> digits = v },
                 Triple("Symbols (!@#)", symbols) { v: Boolean -> symbols = v }).forEach { (label, value, set) ->
-                Row(verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(value, { set(it); regen() }) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); NamedSwitch(label, value) { set(it); regen() } }
             }
         }
     }, confirmButton = { TextButton(onClick = { onUse(pw) }) { Text("Use") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
@@ -493,13 +513,13 @@ fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, onOpen: (VaultI
             items(list, key = { it.id }) { item ->
                 Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).clickable { onOpen(item) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(cardBrush(item.colorIndex)), contentAlignment = Alignment.Center) {
-                        Text(item.title.take(1).uppercase(), fontWeight = FontWeight.Bold)
+                        Text(item.title.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(item.title, fontWeight = FontWeight.SemiBold)
                         Text(if (kind == ItemKind.PASSWORD) item.login.ifEmpty { item.website } else item.notes.lineSequence().firstOrNull().orEmpty(),
-                            color = White.copy(alpha = 0.6f), maxLines = 1)
+                            color = White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -532,7 +552,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
             SharingSettings(shares, account, store, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             SyncSettings(sync, store, account, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             Section("Security") {
-                if (LocalPlatform.current.hasBiometrics) RowItem(Icons.Rounded.Fingerprint, "Sign in with fingerprint / face", trailing = { Switch(lock.biometricEnabled, { lock.setBiometric(it) }) })
+                if (LocalPlatform.current.hasBiometrics) RowItem(Icons.Rounded.Fingerprint, "Sign in with fingerprint / face", trailing = { NamedSwitch("Sign in with fingerprint / face", lock.biometricEnabled) { lock.setBiometric(it) } })
                 RowItem(Icons.Rounded.Pin, "Change PIN") { lock.changingPin = true }
                 RowItem(Icons.Rounded.Lock, "Lock now") { lock.lock() }
             }
@@ -543,7 +563,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
             val platform = LocalPlatform.current
             if (platform.canReportCrashes) Section("Privacy") {
                 var crashReports by remember { mutableStateOf(platform.crashReportsOn()) }
-                RowItem(Icons.Rounded.BugReport, "Send crash reports", trailing = { Switch(crashReports, { on -> crashReports = on; platform.setCrashReports(on) }) })
+                RowItem(Icons.Rounded.BugReport, "Send crash reports", trailing = { NamedSwitch("Send crash reports", crashReports) { on -> crashReports = on; platform.setCrashReports(on) } })
                 Text("Only the crash type, where in the code it happened, the app version and the device model. Never your cards, passwords, notes, email or screen.",
                     fontSize = 13.sp, color = White.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 10.dp))
             }

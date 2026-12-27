@@ -183,6 +183,9 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
     }
 
     /** True when everything on this device is now also on the server. */
+    /** The items as the last sync left them. They are on the server already, so they don't need another sync. */
+    var settled: List<VaultItem>? = null; private set
+
     suspend fun syncNow(store: VaultStore, account: AccountStore): Boolean {
         if (offForTests || busy || !account.recoveryReady) return false
         val uid = account.session?.uid ?: return false; val code = account.recoveryCode ?: return false
@@ -191,7 +194,7 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
             if (disabled) withContext(Dispatchers.IO) { RemoteSwitches.refresh() }   // it may be back on
             if (disabled) { status = null; return false }
             val token = account.freshToken() ?: throw SyncException("Sign in again to sync.")
-            val local = store.items.map(PortableItem::of); val tombs = store.tombstones.toMap(); val restored = store.restored
+            val before = store.items; val local = before.map(PortableItem::of); val tombs = store.tombstones.toMap(); val restored = store.restored
             val result = withContext(Dispatchers.IO) {
                 val fs = Firestore(token)
                 var meta = meta(uid, fs)
@@ -211,9 +214,10 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
                 plan
             }
             if (result == null) { needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return false }
-            needsCode = false
+            needsCode = false; val untouched = store.items === before
             store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored, result.push)
             if (result.applyLocal.isNotEmpty() || result.removeLocal.isNotEmpty()) store.applySync(result.applyLocal.mapNotNull { it.toVaultItem() }, result.removeLocal.toSet())
+            if (untouched) settled = store.items
             if (joining == uid) saveJoining(null)
             lastSync = System.currentTimeMillis(); prefs.edit().putLong("sync.last", lastSync).apply()
             val n = result.applyLocal.size + result.removeLocal.size

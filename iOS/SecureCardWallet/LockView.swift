@@ -2,7 +2,9 @@ import SwiftUI
 
 struct LockView: View {
     @Environment(LockManager.self) private var lock
+    @Environment(\.scenePhase) private var phase
     @AppStorage("bio") private var bio = true
+    @State private var asked = false
     @State private var entry = ""
     @State private var firstEntry: String?
     @State private var message = ""
@@ -48,8 +50,12 @@ struct LockView: View {
         .frame(maxWidth: .infinity)
         .background(AppBackground())
         .onAppear { settingUp = !lock.hasPIN }
-        .task {
-            if lock.hasPIN && bio && lock.biometryAvailable && !LaunchArgs.uiTest { await lock.unlockWithBiometrics() }
+        // The app locks when it goes to the background, where Face ID can't ask. So it asks once each time the app is in front again.
+        .onChange(of: phase, initial: true) {
+            if phase == .background { asked = false }
+            guard phase == .active, !asked else { return }
+            asked = true
+            if lock.hasPIN && bio && lock.biometryAvailable && !LaunchArgs.uiTest { Task { await lock.unlockWithBiometrics() } }
         }
     }
 

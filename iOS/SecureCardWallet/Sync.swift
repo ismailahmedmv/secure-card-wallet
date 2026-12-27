@@ -184,6 +184,8 @@ extension Pausable {
     /// The uid of the account whose synced wallet this device has joined but not downloaded yet: from when its recovery code is accepted until the first sync has finished.
     private var joined: String? { didSet { UserDefaults.standard.set(joined, forKey: "sync.joined") } }
     private var pending: Task<Void, Never>?
+    /// The items as the last sync left them. They are on the server already, so they don't need another sync.
+    private(set) var settled: [VaultItem]?
     /// UI tests never sync.
     private let offForTests: Bool
     /// The remote "sync" switch is off for everyone. Never true in UI tests. It only pauses syncing: `remoteMeta`, `lookUpRemote` and
@@ -291,7 +293,7 @@ extension Pausable {
             for (id, f) in try await fs.list("vaults/\(uid)/items") {
                 remote[id] = RemoteRecord(updated: FirestoreREST.int(f, "updated"), deleted: FirestoreREST.bool(f, "deleted"), box: FirestoreREST.str(f, "box") ?? "")
             }
-            let restored = store.restored
+            let before = store.items, restored = store.restored
             let decrypt = { (r: RemoteRecord) -> PortableItem? in (try? SyncCrypto.open(r.box, key)).flatMap { try? JSONDecoder().decode(PortableItem.self, from: $0) } }
             let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, restored: restored, decrypt: decrypt)
             for item in plan.push {
@@ -302,11 +304,13 @@ extension Pausable {
                 try await fs.set("vaults/\(uid)/items/\(id)", ["box": FirestoreREST.str(""), "updated": FirestoreREST.int(t), "deleted": FirestoreREST.bool(true)])
             }
             guard account.session?.uid == uid else { return false }   // signed out meanwhile: the items stay off this device
+            let untouched = store.items == before
             store.clearTombstones(Array(plan.pushDeletes.keys))
             store.clearRestored(restored, uploaded: plan.push)
             if !plan.applyLocal.isEmpty || !plan.removeLocal.isEmpty {
                 store.applySync(upserts: plan.applyLocal.compactMap(\.vaultItem), removing: Set(plan.removeLocal))
             }
+            if untouched { settled = store.items }
             lastSync = Date(); joined = nil
             let changes = plan.applyLocal.count + plan.removeLocal.count
             status = changes > 0 ? "Synced — \(changes) change\(changes == 1 ? "" : "s") from your other devices." : nil

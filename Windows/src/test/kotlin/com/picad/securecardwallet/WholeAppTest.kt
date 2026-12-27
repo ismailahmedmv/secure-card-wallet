@@ -69,6 +69,27 @@ class WholeAppTest {
     @Test fun everyScreenButtonAndSettingWithThePhonesOptions() = walk(phone = true) { signUp(); addEditDelete(); everySetting() }
     @Test fun wrongPinsHaveToWait() = walk(phone = false) { app -> signUp(); wrongPins(); app.clock += 31_000 }
 
+    @Test fun aListIsWhereYouLeftIt() = phoneTest {
+        val app = TestApp().seeded(items = (10..60).map { VaultItem(kind = ItemKind.BANK_CARD, title = "Card $it", number = "4111 1111 1111 1111") }); setContent { app.Content() }
+        val h = Hands(this); val list = { onAllNodes(hasScrollToNodeAction()).onFirst() }
+        list().performScrollToNode(hasText("Card 45")); h.tap("Card 45"); h.see("Card number"); h.tapIcon("Back")
+        onNodeWithText("Card 45").assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("Search")).performTextReplacement("Card 2"); waitForIdle(); h.tap("Card 25"); h.see("Card number"); h.tapIcon("Back")
+        onNodeWithText("Card 25").assertExists(); assertTrue("still searching", onAllNodesWithText("Card 45").fetchSemanticsNodes().isEmpty())
+    }
+    @Test fun whatSyncBringsIsNotSentAgain() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
+        fun reads() = synchronized(app.cloud) { app.cloud.requests.count { it.method == "GET" && "/items" in it.url } }
+        waitUntil(20_000) { !app.vault.sync.busy && app.vault.sync.lastSync > 0 }; mainClock.advanceTimeBy(5000); waitForIdle()
+        OtherDevice().apply { signIn("alex@example.com"); assertTrue(join("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE") == null); add(ItemKind.BANK_CARD, "From the other phone"); assertTrue(sync()) }
+        val before = reads(); app.vault.lock.unlocked = true
+        runOnIdle { kotlinx.coroutines.runBlocking { app.vault.sync.syncNow(app.vault.store, app.vault.account) } }
+        h.see("From the other phone"); mainClock.advanceTimeBy(10_000); waitForIdle(); Thread.sleep(500); waitForIdle()
+        org.junit.Assert.assertEquals("one sync reads the items once", before + 1, reads())
+        app.vault.store.upsert(app.vault.store.items.first().copy(title = "Changed here")); mainClock.advanceTimeBy(5000)
+        waitUntil("a change here still syncs", 10_000) { reads() == before + 2 }
+    }
+
     /** Thousands of taps, swipes, typing and Esc in random places. Nothing may crash, and the app must still work afterwards. */
     @Test fun randomTaps() = repeat(4) { round ->
         val seed = 20261227 + round; val random = Random(seed)

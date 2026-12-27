@@ -52,7 +52,10 @@ final class FullTest: XCTestCase {
             start("-skipLock", "-tab", "3"); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"]); picture("theme")
             start("-skipLock", "-tab", "3"); find(app.buttons["appIconLink"]); tap(app.buttons["appIconLink"]); picture("app-icon")
             start("-skipLock", "-tab", "3"); find(app.buttons["Change PIN"]); tap(app.buttons["Change PIN"]); picture("change-pin")
-            start("-skipLock", "-tab", "3"); find(app.buttons["signOut"]); tap(app.buttons["signOut"]); picture("sign-out")
+            start("-skipLock", "-tab", "3"); find(app.buttons["signOut"]); tap(app.buttons["signOut"])
+            XCTAssertTrue(app.buttons["Back up & sign out"].waitForExistence(timeout: 8), "asks before signing out (\(name))"); picture("sign-out")
+            start("-skipLock", "-tab", "3"); find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"])
+            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 8), "asks before deleting the account (\(name))"); picture("delete-account")
         }
     }
 

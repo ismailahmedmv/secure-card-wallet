@@ -112,7 +112,7 @@ on_apple() {
     build=(-project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$simulator" -derivedDataPath "$RESULTS/derived-$(basename "$project")" DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
     xcodebuild build-for-testing "${build[@]}" && "$ROOT/scripts/test.sh" settle "$simulator" &&
     xcodebuild test-without-building "${build[@]}" "${only[@]}" -parallel-testing-enabled NO \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 3000 -maximum-test-execution-time-allowance 3000) 2>&1 | tee "$log" \
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 7200 -maximum-test-execution-time-allowance 7200) 2>&1 | tee "$log" \
     | { grep --line-buffered -E "^Simulator is ready|Test Case.*(passed|failed|skipped)|^AUDIT SERIOUS" || true; } || { grep -E "error:|Test Case.*(passed|failed|skipped)|^AUDIT|Testing failed" "$log" | grep -vE "^AUDIT note.*(Contrast|Dynamic Type)" | sort -u | sed -n 1,300p; tail -30 "$log"; return 1; }
   grep -E "Test Case.*(passed|failed|skipped)|^AUDIT" "$log" | sort -u
   ! grep -q "Test Case.*skipped" "$log"

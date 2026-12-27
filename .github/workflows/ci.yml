@@ -12,7 +12,7 @@ on:
         options: [all, android, ios, windows]
         default: all
 
-  # From the TestFlight workflow, which tests and archives the app before it asks for approval.
+  # From the TestFlight workflow, which tests and archives the app before it signs and uploads it.
   workflow_call:
     inputs:
       platform:
@@ -106,7 +106,7 @@ jobs:
           name: ios-archive
           path: build/ios-release/SecureCardWallet.xcarchive.tar.gz
           if-no-files-found: error
-          retention-days: 30   # as long as a run can wait for approval
+          retention-days: 7
           compression-level: 0
 
   windows:

@@ -126,7 +126,14 @@ final class FullTest: XCTestCase {
     func testLocksWithASheetOpen() {
         open(["-resetPIN"]); pin("2580"); pin("2580"); see("My Cards")
         app.buttons["addButton"].tap(); write("field.title", "Half typed")
-        XCUIDevice.shared.press(.home); sleep(2); app.activate(); save("first-moment-back")   // look at it: nothing of the card may show
+        XCUIDevice.shared.press(.home)
+        for _ in 0..<60 where app.state == .runningForeground { sleep(1) }   // slow computers take a while
+        XCTAssertNotEqual(app.state, .runningForeground); sleep(5)
+        // Look at these two pictures: nothing of the card may show in the app switcher or when someone comes back.
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998)).press(forDuration: 0.1, thenDragTo: phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 1)
+        sleep(2); save("app-switcher")
+        app.activate(); save("first-moment-back")
         let typed = app.textFields["field.title"]
         see("Enter PIN"); XCTAssertTrue(typed.waitForNonExistence(timeout: 10)); save("locked-after-sheet")
         pin("2580"); see("My Cards")

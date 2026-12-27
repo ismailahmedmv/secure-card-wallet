@@ -1,6 +1,5 @@
 package com.picad.securecardwallet
 
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -278,12 +278,13 @@ class ShareCenter(private val offForTests: Boolean = false, private val onlyUnex
 
 // MARK: UI
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConfirmEmailNote(shares: ShareCenter, account: AccountStore) {
     val scope = rememberCoroutineScope()
     Column {
         Text("Confirm that ${account.session?.email} is yours to share items and receive them.", fontSize = 13.sp)
-        Row {
+        FlowRow {
             TextButton(enabled = !shares.busy, modifier = Modifier.testTag("sendConfirmation"), onClick = { scope.launch { shares.message = account.sendConfirmation() } }) { Text("Send link") }
             TextButton(enabled = !shares.busy, modifier = Modifier.testTag("recheckConfirmation"), onClick = { scope.launch { shares.recheckConfirmation(account) } }) { Text("I've confirmed") }
         }
@@ -337,9 +338,12 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     if (sent) AlertDialog(onDismissRequest = { sent = false }, title = { Text("Sent") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (shares.sent.isEmpty()) Text("No pending shares.")
-            shares.sent.forEach { s -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { ShareRow(s, "${s.itemKind.title} to ${s.toEmail}", null) }
-                TextButton(onClick = { scope.launch { shares.remove(s, account) } }) { Text("Revoke", color = Color(0xFFFF6B6B)) } } }
+            shares.sent.forEach { s ->
+                val row = @Composable { ShareRow(s, "${s.itemKind.title} to ${s.toEmail}", null) }
+                val revoke = @Composable { TextButton(onClick = { scope.launch { shares.remove(s, account) } }) { Text("Revoke", color = Color(0xFFFF6B6B)) } }
+                if (largeText) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { row(); revoke() }
+                else Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { row() }; revoke() }
+            }
         }
     }, confirmButton = { TextButton(onClick = { sent = false }) { Text("Close") } })
     opened?.let { s -> ReceivedShareDialog(s, shares, account, store) { opened = null } }
@@ -349,7 +353,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     val icon = when (s.itemKind) { ItemKind.BANK_CARD -> Icons.Rounded.CreditCard; ItemKind.DISCOUNT_CARD -> Icons.Rounded.Loyalty; ItemKind.PASSWORD -> Icons.Rounded.Key; ItemKind.NOTE -> Icons.Rounded.StickyNote2 }
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(icon, Color(0xFF0A84FF), 34); Spacer(Modifier.width(12.dp))
-        Column { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)) }
+        Column { Text(title); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)) }
     }
 }
 
@@ -370,7 +374,7 @@ fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, st
             when {
                 item != null -> {
                     if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) CardFace(item, reveal = reveal)
-                    Text(item.title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(item.title, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 1.3.em)
                     TextButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null); Spacer(Modifier.width(6.dp)); Text(if (reveal) "Hide" else "Reveal") }
                     listOf(Triple("Card number", if (item.kind == ItemKind.BANK_CARD) CardLogic.formatted(item.number) else item.number, item.kind == ItemKind.BANK_CARD),
                         Triple("Cardholder", item.holder, false), Triple("Expiry", item.expiry, false), Triple("CVV/CVC", item.cvv, true), Triple("PIN", item.pin, true),

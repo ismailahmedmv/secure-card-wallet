@@ -12,6 +12,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -72,7 +74,7 @@ fun WelcomeScreen(account: AccountStore, google: GoogleAuthorizer, backup: Backu
             Spacer(Modifier.height(20.dp))
             Text("Secure Card Wallet", fontSize = 30.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text("Your cards, passwords and notes — encrypted and backed up safely.", color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(24.dp)); Spacer(Modifier.weight(1f))
             error?.let { Text(it, color = Color(0xFFFF6B6B), textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp)) }
             if (google.available) PrimaryButton(if (busy) "Connecting…" else "Continue with Google", Modifier.testTag("googleButton"), enabled = !busy, light = true, icon = Icons.Rounded.AccountCircle) {
                 busy = true; error = null
@@ -193,14 +195,13 @@ fun RecoveryCreateScreen(account: AccountStore) {
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(LocalContentColor.current.copy(alpha = 0.1f)).padding(18.dp), contentAlignment = Alignment.Center) {
                 RecoveryCodeText(code, 20, Modifier.testTag("recoveryCode"))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("Copy", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy) { platform.copySecret("Recovery code", code, 120_000) }
-                if (platform.canShareText) PrimaryButton("Share", Modifier.weight(1f), icon = Icons.Rounded.Share) {
-                    platform.shareText("Save recovery code", "Secure Card Wallet recovery code: $code")
-                }
-            }
-            Row(Modifier.fillMaxWidth().clickable { saved = !saved }, verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(saved, { saved = it }); Text("I saved my recovery code somewhere safe")
+            val copy = @Composable { m: Modifier -> PrimaryButton("Copy", m, icon = Icons.Rounded.ContentCopy) { platform.copySecret("Recovery code", code, 120_000) } }
+            val share = @Composable { m: Modifier -> if (platform.canShareText) PrimaryButton("Share", m, icon = Icons.Rounded.Share) {
+                platform.shareText("Save recovery code", "Secure Card Wallet recovery code: $code") } }
+            if (largeText) { copy(Modifier); share(Modifier) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { copy(Modifier.weight(1f)); share(Modifier.weight(1f)) }
+            Row(Modifier.fillMaxWidth().toggleable(saved, role = Role.Checkbox) { saved = it }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(saved, null, Modifier.padding(12.dp)); Text("I saved my recovery code somewhere safe")
             }
             OutlinedTextField(verify, { verify = it.uppercase().take(4) }, label = { Text("Type the last 4 characters") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             PrimaryButton("Continue", light = true, enabled = saved && RecoveryCode.normalize(verify) == last4) { account.storeRecoveryCode(code, true) }

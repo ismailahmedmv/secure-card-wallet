@@ -70,18 +70,21 @@ struct CardFace: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(item.title.isEmpty ? "New card" : item.title).font(.headline).lineLimit(1)
-                    if status == .soon || status == .expired {
-                        Text(status == .expired ? "EXPIRED" : "EXPIRES SOON").font(.caption2.bold())
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(.orange.opacity(0.9), in: .capsule)
-                    }
                     Spacer()
                     Text(isBank ? CardLogic.brand(for: item.number).rawValue : "MEMBER")
                         .font(.system(.headline, design: .rounded).weight(.heavy)).italic()
                 }
                 Spacer()
                 if isBank {
-                    RoundedRectangle(cornerRadius: 6).fill(LinearGradient(colors: [Color(hex: 0xF5D37A), Color(hex: 0xBF9532)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 44, height: 32)
+                    HStack {
+                        RoundedRectangle(cornerRadius: 6).fill(LinearGradient(colors: [Color(hex: 0xF5D37A), Color(hex: 0xBF9532)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 44, height: 32)
+                        Spacer()
+                        if status == .soon || status == .expired {   // not beside the name, which needs the room
+                            Text(status == .expired ? "EXPIRED" : "EXPIRES SOON").font(.caption2.bold()).lineLimit(1)
+                                .padding(.horizontal, 8).padding(.vertical, 3).background(.orange.opacity(0.9), in: .capsule)
+                        }
+                    }
                 } else {
                     Image(systemName: "barcode").font(.system(size: 34))
                 }

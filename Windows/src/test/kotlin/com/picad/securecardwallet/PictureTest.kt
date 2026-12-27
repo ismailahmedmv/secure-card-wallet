@@ -60,7 +60,7 @@ class PictureTest {
         Screen("Cards, end of the list", wallet()) { tap("Cards"); ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(3) },
         Screen("Discount cards", wallet()) { tap("Discount cards"); see("Coffee Club") },
         Screen("No cards", wallet(emptyList())) { see("No cards yet") },
-        Screen("Nothing found", wallet()) { type("Search", "zzz"); gone("Everyday Visa") },
+        Screen("Nothing found", wallet()) { type("Search", "zzz"); see("Nothing found"); gone("Everyday Visa") },
         Screen("Sync is paused", { cloud.switches = """{"sync": false, "sharing": true}"""; seeded(items = emptyList()); vault.sync.join("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE", vault.account); RemoteSwitches.refresh() }) { see("Sync is paused", part = true) },
         Screen("Passwords", wallet()) { tap("Passwords"); see("GitHub") },
         Screen("Notes", wallet()) { tap("Notes"); see("Passport") },

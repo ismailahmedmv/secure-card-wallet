@@ -93,7 +93,7 @@ final class FullTest: XCTestCase {
         XCTAssertTrue(app.staticTexts["Delete \"Wi-Fi\"?"].waitForExistence(timeout: 4), "a swipe asks before it deletes"); app.buttons.matching(identifier: "Delete").allElementsBoundByIndex.last?.tap(); see("No notes")
 
         app.tabBars.buttons["Cards"].tap(); tap(app.buttons["Bank cards"])
-        app.swipeDown(); let search = app.searchFields.firstMatch; tap(search); search.typeText("zzz"); see("No cards yet")
+        app.swipeDown(); let search = app.searchFields.firstMatch; tap(search); search.typeText("zzz"); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "zzz")).firstMatch.waitForExistence(timeout: 8), "says that nothing matches")
 
         // settings
         open(["-skipLock", "-tab", "3"])

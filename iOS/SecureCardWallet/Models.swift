@@ -87,6 +87,11 @@ enum CardLogic {
         guard d.count >= 4 else { return d }
         return "•••• •••• •••• " + d.suffix(4)
     }
+    /// For lists: short enough that large text doesn't cut off the last four digits, which tell cards apart.
+    static func ending(_ s: String) -> String {
+        let d = digits(s)
+        return d.count < 4 ? d : "•••• " + d.suffix(4)
+    }
 
     /// The first day of the last month the card is valid.
     static func lastMonth(_ mmyy: String, calendar: Calendar = .current) -> Date? {

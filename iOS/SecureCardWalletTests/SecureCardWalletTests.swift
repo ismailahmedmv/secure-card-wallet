@@ -24,6 +24,7 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertEqual(CardLogic.formatted("4111111111111111"), "4111 1111 1111 1111")
         XCTAssertEqual(CardLogic.formatted("41 11-11"), "4111 11")
         XCTAssertEqual(CardLogic.masked("4111111111111111"), "•••• •••• •••• 1111")
+        XCTAssertEqual(CardLogic.ending("4111111111111111"), "•••• 1111")
         XCTAssertEqual(ItemEditor.formatExpiry("1229"), "12/29")
         XCTAssertEqual(ItemEditor.formatExpiry("1"), "1")
         XCTAssertEqual(ItemEditor.formatExpiry("12/2"), "12/2")

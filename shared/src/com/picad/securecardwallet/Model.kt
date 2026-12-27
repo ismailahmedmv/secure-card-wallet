@@ -67,6 +67,8 @@ object CardLogic {
 
     fun formatted(s: String) = digits(s).chunked(4).joinToString(" ")
     fun masked(s: String): String { val d = digits(s); return if (d.length < 4) d else "•••• •••• •••• " + d.takeLast(4) }
+    /** For lists: short enough that large text doesn't cut off the last four digits, which tell cards apart. */
+    fun ending(s: String): String { val d = digits(s); return if (d.length < 4) d else "•••• " + d.takeLast(4) }
     fun formatExpiry(v: String): String { val d = digits(v).take(4); return if (d.length > 2) d.take(2) + "/" + d.drop(2) else d }
 
     /** The first day of the last month the card is valid. */

@@ -243,7 +243,7 @@ struct ItemRow: View {
         switch item.kind {
         case .password: item.login.isEmpty ? item.website : item.login
         case .note: item.notes.components(separatedBy: .newlines).first ?? ""
-        case .bankCard: CardLogic.masked(item.number)
+        case .bankCard: CardLogic.ending(item.number)
         case .discountCard: item.number
         }
     }

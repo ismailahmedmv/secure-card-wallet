@@ -372,7 +372,7 @@ private fun ItemRow(item: VaultItem, onClick: () -> Unit) {
         Column {
             Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(when (item.kind) {
-                ItemKind.BANK_CARD -> CardLogic.masked(item.number)
+                ItemKind.BANK_CARD -> CardLogic.ending(item.number)
                 ItemKind.DISCOUNT_CARD -> item.number
                 ItemKind.PASSWORD -> item.login.ifEmpty { item.website }
                 ItemKind.NOTE -> item.notes.lineSequence().firstOrNull().orEmpty()

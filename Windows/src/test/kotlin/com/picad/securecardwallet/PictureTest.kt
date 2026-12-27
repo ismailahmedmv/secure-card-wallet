@@ -66,7 +66,7 @@ class PictureTest {
         Screen("Bank card, shown", wallet()) { open("Cards", "Everyday Visa")(); tap("Reveal"); see("4821") },
         Screen("Bank card, back", wallet()) { open("Cards", "Everyday Visa")(); tap("Reveal"); tap("Flip"); see("CVV  123") },
         Screen("Expired card, long names", wallet()) { open("Cards", "Family holiday savings platinum card")(); see("This card has expired"); tap("Reveal") },
-        Screen("Discount card", wallet()) { tap("Discount cards"); tap("The neighbourhood supermarket club"); see("Edit") },
+        Screen("Discount card", wallet()) { tap("Discount cards"); ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("The neighbourhood supermarket club")); tap("The neighbourhood supermarket club"); see("Edit") },
         Screen("Password", wallet()) { open("Passwords", "The long name of a government service")(); tap("Reveal") },
         Screen("Note", wallet()) { open("Notes", "Passport")(); tap("Reveal") },
         Screen("Delete?", wallet()) { open("Cards", "Everyday Visa")(); tap("Delete"); see("Delete \"Everyday Visa\"?") },

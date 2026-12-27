@@ -1,5 +1,6 @@
 package com.picad.securecardwallet
 
+import androidx.compose.ui.unit.em
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -294,7 +295,7 @@ fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, shares: Sha
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(Icons.Rounded.CloudSync, null, Modifier.size(44.dp), tint = Color(0xFF32ADE6))
-            Text("Welcome back", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Welcome back", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
             Text("Your wallet is synced from another device. Enter your recovery code to unlock it here.", color = LocalContentColor.current.copy(alpha = 0.65f))
             OutlinedTextField(code, { code = it }, label = { Text("Recovery code") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("restoreCodeField"),
                 textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace))
@@ -307,7 +308,7 @@ fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, shares: Sha
         }
     }
     if (confirmFresh) AlertDialog(onDismissRequest = { confirmFresh = false }, title = { Text("Start with an empty wallet?") },
-        text = { Text("Items synced from your other devices can't be recovered without the code.") },
+        text = { DialogText("Items synced from your other devices can't be recovered without the code.") },
         confirmButton = { TextButton(onClick = { confirmFresh = false; scope.launch { shares.removeKeys(account); sync.deleteRemote(account); onFresh() } }) { Text("Start fresh", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { confirmFresh = false }) { Text("Cancel") } })
 }

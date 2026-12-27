@@ -1,5 +1,6 @@
 package com.picad.securecardwallet
 
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -295,13 +296,10 @@ fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore,
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { shares.message = null; shares.refresh(account) }
     AlertDialog(onDismissRequest = onDone, icon = { Icon(Icons.Rounded.IosShare, null) }, title = { Text("Share ${item.kind.title}") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(email, { email = it }, label = { Text("Their email") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("shareEmail"),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(once, { once = true }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("One-time view", fontSize = 13.sp) }
-                SegmentedButton(!once, { once = false }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Permanent copy", fontSize = 13.sp) }
-            }
+            Choice(listOf("One-time view", "Permanent copy"), if (once) 0 else 1) { once = it == 0 }
             Text(if (once) "They can view it once — no copying or saving. It disappears when they close it, or after 24 hours."
                  else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
             Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
@@ -351,7 +349,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     val icon = when (s.itemKind) { ItemKind.BANK_CARD -> Icons.Rounded.CreditCard; ItemKind.DISCOUNT_CARD -> Icons.Rounded.Loyalty; ItemKind.PASSWORD -> Icons.Rounded.Key; ItemKind.NOTE -> Icons.Rounded.StickyNote2 }
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(icon, Color(0xFF0A84FF), 34); Spacer(Modifier.width(12.dp))
-        Column { Text(title, maxLines = 1); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)) }
+        Column { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)) }
     }
 }
 

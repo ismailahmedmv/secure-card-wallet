@@ -1,5 +1,7 @@
 package com.picad.securecardwallet
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -99,7 +101,7 @@ private val tileColors = mapOf(
 @Composable
 fun ThemePickerDialog(t: ThemeSettings, onDone: () -> Unit) {
     AlertDialog(onDismissRequest = onDone, title = { Text("Theme") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ThemeStyle.entries.forEach { s ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { t.set(style = s) }
                     .border(if (t.style == s) 2.dp else 1.dp, if (t.style == s) LocalPalette.current.accent else Color.Gray.copy(0.3f), RoundedCornerShape(16.dp)).padding(10.dp),
@@ -110,11 +112,7 @@ fun ThemePickerDialog(t: ThemeSettings, onDone: () -> Unit) {
                     if (t.style == s) Icon(Icons.Rounded.CheckCircle, null, tint = LocalPalette.current.accent)
                 }
             }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ThemeMode.entries.forEachIndexed { i, m ->
-                    SegmentedButton(selected = t.mode == m, onClick = { t.set(mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size)) { Text(m.title, fontSize = 13.sp) }
-                }
-            }
+            Choice(ThemeMode.entries.map { it.title }, ThemeMode.entries.indexOf(t.mode)) { t.set(mode = ThemeMode.entries[it]) }
         }
     }, confirmButton = { TextButton(onClick = onDone) { Text("Done") } })
 }

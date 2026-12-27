@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP=com.picad.securecardwallet
 OLD_ANDROID="${OLD_ANDROID:-5278fe2d51c4404159a4bd06d2fc86b73bd828a4}"   # what the Play Store has now. Change it after each release.
-OLD_IOS="${OLD_IOS:-2109e6fd}"   # what testers have now (1.1.0 build 4). Change it after each release.
+OLD_IOS="${OLD_IOS:-2109e6f697d9f95f103ae3cc183fd1c443b0e0e2}"   # what testers have now (1.1.0 build 4). Change it after each release.
 OLD_WINDOWS="${OLD_WINDOWS:-e8c0755ea2928dec68a80af5357406a9860129e2}"   # the newest signed copy. Change it after each one that is given out.
 RESULTS="$ROOT/build/full-test"
 mkdir -p "$RESULTS"

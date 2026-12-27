@@ -18,7 +18,7 @@ param(
     [string]$IdentityName = 'PLACEHOLDER.SecureCardWallet',
     [string]$Publisher = 'CN=00000000-0000-0000-0000-000000000000',
     [string]$PublisherDisplayName = 'PICAD PVT LTD',
-    # Four parts. The Store needs the last one to be 0, such as 1.1.0.0. Default: appVersion in build.gradle.kts plus ".0".
+    # Four parts. The Store needs the last one to be 0, such as 1.1.0.0. Default: APP_VERSION, or appVersion in build.gradle.kts, plus ".0".
     # With -TestSign the default ends in the hours since December 1, 2026, so a newer copy installs over an older one.
     # Without that, Windows asks to remove the old copy first, which deletes its vault.
     [string]$Version,
@@ -72,10 +72,14 @@ foreach ($item in 'SecureCardWallet.exe', 'app', 'runtime') {
 }
 
 if (-not $Version) {
-    $match = Select-String -Path (Join-Path $projectDir 'build.gradle.kts') -Pattern 'val appVersion = "(\d+\.\d+\.\d+)"' | Select-Object -First 1
-    if (-not $match) { throw 'Could not read appVersion from build.gradle.kts. Pass -Version.' }
+    $base = $env:APP_VERSION
+    if (-not $base) {
+        $match = Select-String -Path (Join-Path $projectDir 'build.gradle.kts') -Pattern '^val appVersion = .*"(\d+\.\d+\.\d+)"' | Select-Object -First 1
+        if (-not $match) { throw 'Could not read appVersion from build.gradle.kts. Pass -Version.' }
+        $base = $match.Matches[0].Groups[1].Value
+    }
     $build = if ($TestSign) { [int][Math]::Floor(([DateTime]::UtcNow - [DateTime]'2026-12-01').TotalHours) } else { 0 }
-    $Version = $match.Matches[0].Groups[1].Value + ".$build"
+    $Version = "$base.$build"
 }
 if ($Version -notmatch '^[1-9]\d{0,4}(\.(0|[1-9]\d{0,4})){3}$' -or ($Version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
     throw "Version '$Version' is not valid. Use four numbers up to 65535, where the first isn't 0, for example 1.1.0.0."

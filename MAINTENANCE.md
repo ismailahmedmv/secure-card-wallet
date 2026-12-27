@@ -28,17 +28,17 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 1. **Update tools.** In `ci.yml` and `testflight.yml`, change `xcode-27` to the newest Xcode machine that GitHub offers. In `Android/`, update the Gradle wrapper (`./gradlew wrapper --gradle-version <latest>`) and the plugin versions in `Android/build.gradle.kts` to the newest stable releases that support the new target SDK.
 2. **Update libraries, on purpose.** Bump each version in `Android/app/build.gradle.kts` and `Windows/build.gradle.kts` to its newest stable release (both compile `shared/`, so keep Kotlin and Compose in step), and Google Sign-In's `exactVersion` in `iOS/project.yml`. Skip any that need code changes unless the old one stops working.
 3. **Raise the targets.** Android: `compileSdk` and `targetSdk`. Read Google's "behavior changes" page for that Android version first.
-4. **Bump versions**, if it's a new release. Android: `versionName`. iOS: `MARKETING_VERSION`. The two upload workflows number their builds themselves.
+4. **Pick the new version**, for example 1.2.0. The Release workflow puts it in every app and numbers the builds itself. The version in the project files is only what test builds show.
 5. **Test.** On GitHub, open Actions, choose Tests, then Run workflow. `scripts/test.sh` runs the same tests on a computer.
    For Windows, run the Windows package workflow, which tests first.
-6. **Build and upload.** Run the Google Play testing workflow for Android and the TestFlight workflow for iPhone, iPad and Mac (both below).
+6. **Build and upload.** Run the Release workflow with that version. It includes step 5, and the two upload workflows below.
 7. **Release.** Internal testing first, then production, in Play Console and App Store Connect. In Play Console, promote the build that was tested, so its number stays the highest. Follow the steps in [RELEASE-CHECKS.md](RELEASE-CHECKS.md), which include a security review before and two checks after.
 
 ## iPhone and iPad builds for TestFlight
 
 The TestFlight workflow (`.github/workflows/testflight.yml`) tests the app, then signs it with Apple's cloud certificate and uploads it. If a test fails, nothing is uploaded. The build goes to TestFlight only. It is not sent for review or released.
 
-To run it: Actions, TestFlight, Run workflow (branch `main`). It needs no approval, so start it only when a build should go to TestFlight. Builds are numbered 100 plus the run number.
+To run it: Actions, TestFlight, Run workflow (branch `main`). It needs no approval, so start it only when a build should go to TestFlight. For a new version use the Release workflow, which runs this one. Builds are numbered by the minutes since 1 December 2026, so a newer build always has a higher number.
 
 Set-up, once, in the repository's Settings, Environments, New environment, named `testflight`:
 
@@ -54,7 +54,7 @@ The key is an App Store Connect **team** key with the **Admin** role, which clou
 
 The Google Play testing workflow (`.github/workflows/play-testing.yml`) tests the app, builds the release bundle, then signs it with the upload key and puts it on the **internal testing** track. If a test fails, nothing is uploaded. It can't release to everyone: the script only names the internal track, and its Google account may only release to testing tracks.
 
-To run it: Actions, Google Play testing, Run workflow (branch `main`). Builds are numbered 100 plus the run number. A build must have a higher number than every earlier one, so if you ever upload by hand with a higher number, raise the 100 in `ci.yml`. If a store review is under way, the upload stops instead of cancelling it.
+To run it: Actions, Google Play testing, Run workflow (branch `main`). For a new version use the Release workflow, which runs this one. Builds are numbered by the minutes since 1 December 2026, because Google Play only takes a higher number than every earlier one. So don't upload one by hand with a higher number than that. If a store review is under way, the upload stops instead of cancelling it.
 
 No Google key is stored. GitHub vouches for each run and Google gives it a 10-minute pass, but only for this repository, branch `main` and the environment `play-testing`.
 

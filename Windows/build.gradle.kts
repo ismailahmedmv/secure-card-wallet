@@ -8,7 +8,7 @@ plugins {
     id("org.jetbrains.compose") version "1.8.2"
 }
 
-val appVersion = "1.1.0"
+val appVersion = providers.environmentVariable("APP_VERSION").orNull?.ifBlank { null } ?: "1.1.0"   // the Release workflow sets APP_VERSION
 
 kotlin {
     jvmToolchain(21)

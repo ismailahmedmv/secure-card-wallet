@@ -87,8 +87,9 @@ final class FullTest: XCTestCase {
         pin("2580"); pin("2580"); see("No cards yet")
 
         // add, change, look at, delete
-        app.buttons["addButton"].tap(); write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230")
-        for color in ["Purple card", "Green card"] { tap(app.buttons[color]) }
+        app.buttons["addButton"].tap()
+        for color in ["Purple card", "Green card"] { tap(app.buttons[color]) }   // first, because the keyboard scrolls them away
+        write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230")
         app.buttons["saveButton"].tap(); see("VISA"); see("•••• •••• •••• 1111")
         tap(app.staticTexts["Test Visa"]); tap(app.buttons["revealButton"]); see("4111 1111 1111 1111"); tap(app.buttons["Flip"]); usleep(800_000); tap(app.buttons["Flip"])
         for label in ["Copy Card number", "Copy Expiry"] { find(app.buttons[label]); tap(app.buttons[label]) }
@@ -162,6 +163,7 @@ final class FullTest: XCTestCase {
     private func see(_ text: String, line: UInt = #line) { XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 8) || app.navigationBars[text].exists, "not on screen: \(text)", line: line) }
     private func tap(_ e: XCUIElement, line: UInt = #line) {
         guard e.firstMatch.waitForExistence(timeout: 6) else { XCTFail("nothing to tap: \(e)", line: line); return }
+        for _ in 0..<20 where !e.firstMatch.isHittable { usleep(200_000) }   // a screen may still be sliding in. What stays covered fails below.
         e.firstMatch.tap()
     }
     private func flip(_ s: XCUIElement) { s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); usleep(400_000) }

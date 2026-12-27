@@ -99,10 +99,7 @@ struct BackupSection: View {
                 if on { Task { do { _ = try await GoogleAuth.driveAccessToken(interactive: true); backup.driveOn = true } catch { backup.status = (error as? LocalizedError)?.errorDescription ?? "Couldn't connect Google Drive." } } }
                 else { backup.driveOn = false }
             })) {
-                VStack(alignment: .leading) {
-                    TileLabel("Google Drive", systemImage: "externaldrive.fill.badge.icloud")
-                    if backup.driveOn, let e = GoogleAuth.connectedEmail { Text(e).font(.caption).foregroundStyle(.secondary) }
-                }
+                TileLabel("Google Drive", systemImage: "externaldrive.fill.badge.icloud", detail: backup.driveOn ? GoogleAuth.connectedEmail : nil)
             }.accessibilityIdentifier("toggle.drive")
             Button {
                 guard let s = account.session, let code = account.recoveryCode else { return }

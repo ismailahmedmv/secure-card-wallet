@@ -3,6 +3,7 @@ import SwiftUI
 struct LockView: View {
     @Environment(LockManager.self) private var lock
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage("bio") private var bio = true
     @State private var asked = false
     @State private var entry = ""
@@ -16,11 +17,15 @@ struct LockView: View {
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
-            Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
-                .frame(width: 96, height: 96).appGlass(in: .circle)
+            if !textSize.isAccessibilitySize {   // very large text needs the room
+                Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
+                    .frame(width: 96, height: 96).appGlass(in: .circle).accessibilityHidden(true)
+            }
             Text(title).font(.title2.bold()).foregroundStyle(.primary)
             Text(message.isEmpty ? (settingUp ? "Your PIN protects your encrypted vault" : " ") : message)
-                .font(.footnote).foregroundStyle(.secondary).frame(height: 18)
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 18).padding(.horizontal, 24)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             HStack(spacing: 18) {
                 ForEach(0..<4, id: \.self) { i in
                     Circle().fill(i < entry.count ? Color.primary : Color.primary.opacity(0.2)).frame(width: 14, height: 14)

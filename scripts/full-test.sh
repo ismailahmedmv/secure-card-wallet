@@ -165,5 +165,5 @@ case "${part#apple:}" in
   ios-server) ios_server ;;
   ios-with-server) TEST_RUNNER_SCW_EMULATOR="$FIRESTORE_EMULATOR_HOST" on_apple iPhone "$ROOT" SecureCardWalletTests/TwoDevicesTests ;;
   show)     python3 "$ROOT/scripts/show-pictures.py" "$2" ;;
-  *) sed -n '2,22p' "$0"; exit 2 ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
 esac

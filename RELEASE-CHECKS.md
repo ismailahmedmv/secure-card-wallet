@@ -1,14 +1,46 @@
-# Release checks (every major release)
+# Release checks
+
+Every release that people outside the team can get, however small, goes through these steps. That means the stores, public or outside testers, and a Windows copy given to others. TestFlight and Play internal testing for the team don't need them.
+
+1. Every check on the pull requests has passed, including the [automatic scans](#automatic-scans-on-every-change).
+2. For a major release, the [checks below](#checks-for-a-major-release) have passed.
+3. The [independent security review](docs/SECURITY-REVIEW.md) of exactly this commit answered Pass or Pass with notes.
+4. The [reasons to stop](docs/AFTER-RELEASE.md) are written down for this release.
+5. The owner has said yes to this release.
+6. After the release, the [checks at 30 minutes and 24 hours](docs/AFTER-RELEASE.md) are done.
+
+Pull requests merge without asking once every check passes, and TestFlight uploads for the team need no approval. A live store release always needs the owner's yes.
+
+## Automatic scans on every change
+
+The Security scans workflow (`.github/workflows/security.yml`) runs by itself on every pull request and every change to `main`:
+
+| Scan | Finds | Known and accepted (the baseline) |
+|---|---|---|
+| Leaked keys | Keys and passwords in the files and in the branch's whole history (gitleaks) | `.gitleaks.toml` |
+| Library holes | Published holes in the libraries inside the Android, Windows, iPhone, iPad and Mac apps, including the ones other libraries bring in (osv.dev) | `scripts/library-scan-baseline.txt` |
+
+Only findings outside the baseline fail. The library scan doesn't cover build tools and test libraries, which aren't in the apps, or holes that nobody has published. A hole published today can fail a pull request that didn't cause it.
+
+### When a scan fails
+
+This repository and its logs are public. Don't describe in a pull request, commit, log or baseline how a hole that is still in the live apps could be used. Tell the owner privately.
+
+- **Leaked key:** run `scripts/check.sh secrets` on a computer to see where it is. Treat the key as stolen: cancel it and make a new one first, then remove it from the code. Deleting the line isn't enough, because the history keeps it. Add it to `.gitleaks.toml` only if it is public by design or already cancelled.
+- **Library hole:** update the library to the fixed version. If there's no fix, or the app doesn't use the part with the hole, add a line with a neutral reason to `scripts/library-scan-baseline.txt`. The next security review reads every new line there.
+- **The scan itself broke** (a download failed, or osv.dev didn't answer): run it again. Don't merge around it.
+
+## Checks for a major release
 
 Run these before a major release goes to TestFlight / a Play testing track, and again before production. Everything here is free. The tests run on GitHub's standard machines, started by hand and only while the repository is public. The other checks are scripts that run on a computer with the right tools and sign-ins. Phased (staged) release is deliberately not used.
 
 | # | Check | How | Who |
 |---|---|---|---|
 | 1 | Tests | On GitHub: Actions, Tests, Run workflow. `scripts/test.sh` runs the same tests on a computer. | Claude |
-| 2 | Secret scan | `scripts/check.sh secrets` (gitleaks, whole history). Once per Mac: `scripts/check.sh hook` blocks commits with secrets. | Claude |
+| 2 | Secret scan | GitHub runs it on every change (above). On a computer: `scripts/check.sh secrets`. Once per Mac: `scripts/check.sh hook` blocks commits with secrets. | Claude |
 | 3 | Lint | `scripts/check.sh lint` (SwiftLint bug/privacy rules incl. "no console logging"; Android Lint incl. accessibility). Old findings are in baselines; only new ones fail. | Claude |
 | 4 | Accessibility | `scripts/check.sh a11y` runs Apple's accessibility audit on the main screens. Android: Google's Accessibility Scanner app on the QA build, plus the accessibility part of the pre-launch report (#6). | Claude; Scanner needs a phone |
-| 5 | Dependencies | Dependabot alerts and security-fix PRs on GitHub (`.github/dependabot.yml`). Check there are none open. | Claude |
+| 5 | Dependencies | The library scan (above) is green on `main`: open Actions, Security scans, Run workflow for a fresh answer. Dependabot alerts and security-fix PRs on GitHub (`.github/dependabot.yml`). Check there are none open. | Claude |
 | 6 | Play pre-launch report | Automatic for every upload to a Play testing track: Google runs the app on real phones and reports crashes, accessibility, security and performance. Read it in Play Console → Test and release → Pre-launch report before promoting. Its test account must be a QA account with fake cards only. | Claude in Play Console |
 | 7 | Crashes and freezes | Sentry (stack traces, via the Sentry connector), plus `scripts/store-health.py` for Xcode Organizer diagnostics and Android vitals. Fix anything new before promoting. | Claude |
 | 8 | Tester and user feedback | `scripts/store-health.py` reads TestFlight feedback, App Store reviews and Play reviews. `scripts/schedule-health.sh` runs it every Monday 09:00 and saves a report in the shared folder's `health/`. | Claude |

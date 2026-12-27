@@ -1,4 +1,5 @@
-# Secret scanning config for gitleaks (run by scripts/check.sh on the Mac).
+# Secret scanning config for gitleaks (scripts/check.sh secrets, also run by GitHub on every change).
+# The allowlist is the baseline: what was already here and is safe. Anything else fails the scan.
 title = "Secure Card Wallet"
 
 [extend]

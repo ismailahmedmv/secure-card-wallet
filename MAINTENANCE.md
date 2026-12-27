@@ -32,7 +32,7 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 5. **Test.** On GitHub, open Actions, choose Tests, then Run workflow. `scripts/test.sh` runs the same tests on a computer.
    For Windows, run the Windows package workflow, which tests first.
 6. **Build and upload.** Run the Google Play testing workflow for Android and the TestFlight workflow for iPhone, iPad and Mac (both below).
-7. **Release.** Internal testing first, then production, in Play Console and App Store Connect. In Play Console, promote the build that was tested, so its number stays the highest.
+7. **Release.** Internal testing first, then production, in Play Console and App Store Connect. In Play Console, promote the build that was tested, so its number stays the highest. Follow the steps in [RELEASE-CHECKS.md](RELEASE-CHECKS.md), which include a security review before and two checks after.
 
 ## iPhone and iPad builds for TestFlight
 

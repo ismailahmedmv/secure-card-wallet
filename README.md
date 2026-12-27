@@ -35,7 +35,8 @@ The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone, iPad a
 ## Crash reports, release checks, remote switches
 
 - Crash reporting uses Sentry, with strict privacy settings. See "Crash reporting" in `RELEASE-CHECKS.md`.
-- Before every major release, run the checks in `RELEASE-CHECKS.md` (`scripts/check.sh`, `scripts/store-health.py`).
+- Every release follows the steps in `RELEASE-CHECKS.md`: scans, an independent [security review](docs/SECURITY-REVIEW.md), and [checks after the release](docs/AFTER-RELEASE.md).
+- The Security scans workflow (`security.yml`) looks for leaked keys and library holes on every pull request, by itself.
 - `site/public/switches.json` can turn sync or sharing off for everyone without a new build.
 - What the stores are told about data: `docs/STORE-PRIVACY.md`.
 

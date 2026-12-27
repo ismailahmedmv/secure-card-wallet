@@ -8,6 +8,9 @@ on:
       part:
         type: string
         default: full
+      test:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -46,6 +49,27 @@ jobs:
           path: Windows/build/pictures
           if-no-files-found: ignore
           retention-days: 30
+
+  one-test:
+    name: One test again
+    if: ${{ !github.event.repository.private && inputs.part == 'full-one-test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        env:
+          TESTS: ${{ inputs.test }}
+        run: |
+          set -f   # a * in a name is not a file
+          scripts/full-test.sh one-test $TESTS
 
   windows-update:
     name: Windows update

@@ -49,7 +49,7 @@ This repository and its logs are public. Don't describe in a pull request, commi
 
 ## The full test
 
-Uses the whole app like a person would, on every platform it is on, before every release. It uses made-up cards, and a stand-in or a local emulator in place of the live service. Start it on GitHub: Actions, Tests, Run workflow, `full`. One part at a time: `full-screens` (Windows, and the screens it shares with Android), `full-android` or `full-apple`. On a computer: `scripts/full-test.sh` lists the parts.
+Uses the whole app like a person would, on every platform it is on, before every release. It uses made-up cards, and a stand-in or a local emulator in place of the live service. Start it on GitHub: Actions, Tests, Run workflow, `full`. One part at a time: `full-screens` (Windows, and the screens it shares with Android), `full-android` or `full-apple`. After a fix, `full-one-test` runs only the screen tests you name. On a computer: `scripts/full-test.sh` lists the parts.
 
 | Part | What it does |
 |---|---|

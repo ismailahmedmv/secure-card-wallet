@@ -57,7 +57,9 @@ jobs:
   ios:
     name: ${{ matrix.name }}
     if: ${{ !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
-    runs-on: xcode-27
+    # The app that ships is built on xcode-27 (below). A simulator freezes that machine since its December 2026 image
+    # (github.com/actions/runner-images/issues/15553), so the simulator tests use macos-26 until that is fixed.
+    runs-on: ${{ matrix.suite == 'mac' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false

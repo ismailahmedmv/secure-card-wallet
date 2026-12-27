@@ -71,8 +71,6 @@ ios_tests() {
   echo "==> $device tests: $suite"
   ios_project
   local udid; udid="$(ios_simulator "$device")"
-  # Start the simulator first, so its first start doesn't count against the tests.
-  xcrun simctl bootstatus "$udid" -b > /dev/null
   local results="${RESULTS_DIR:-$ROOT/build/test-results}"
   mkdir -p "$results"
   local bundle="$results/$device-$suite.xcresult"

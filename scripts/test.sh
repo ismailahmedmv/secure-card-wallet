@@ -72,13 +72,15 @@ failed_steps() {
   grep -E -A3 "^(Testing failed|Failing tests):|Restarting after|exceeded execution time|: error: " "$1" | cut -c1-500 | head -40 || true
 }
 
-# ios_tests <iPhone|iPad> <unit|ui|layout|all>
+# ios_tests <iPhone|iPad> <unit|ui|layout|unit-layout|all>
 ios_tests() {
   local device="$1" suite="$2" only=()
   case "$suite" in
     unit)   only=(-only-testing:SecureCardWalletTests) ;;
     ui)     only=(-only-testing:SecureCardWalletUITests) ;;
     layout) only=(-only-testing:SecureCardWalletUITests/AdaptiveLayoutTests) ;;
+    # In one go, because a second build beside a running simulator is very slow on GitHub's Macs.
+    unit-layout) only=(-only-testing:SecureCardWalletTests -only-testing:SecureCardWalletUITests/AdaptiveLayoutTests) ;;
   esac
   [ "$(uname)" = Darwin ] || { echo "iOS tests need a Mac; skipping."; return 0; }
   echo "==> $device tests: $suite"
@@ -129,11 +131,11 @@ case "$what" in
   ios)         ios_tests iPhone all ;;
   ios-unit)    ios_tests iPhone unit ;;
   ios-ui)      ios_tests iPhone ui ;;
-  ipad)        ios_tests iPad unit; ios_tests iPad layout ;;
+  ipad)        ios_tests iPad unit-layout ;;
   ipad-unit)   ios_tests iPad unit ;;
   ipad-layout) ios_tests iPad layout ;;
   mac)         mac_build ;;
-  all)         android; ios_tests iPhone all; ios_tests iPad unit; ios_tests iPad layout; mac_build ;;
+  all)         android; ios_tests iPhone all; ios_tests iPad unit-layout; mac_build ;;
   *) echo "Usage: $0 [all|android|ios|ios-unit|ios-ui|ipad|ipad-unit|ipad-layout|mac]" >&2; exit 2 ;;
 esac
 echo "==> All requested tests passed"

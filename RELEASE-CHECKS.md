@@ -52,7 +52,7 @@ Then, for the same commit:
 - **Fix what was found, and run the failed parts again.** Report big problems right away.
 - **End with one list for the owner:** works, fixed, still broken, not tested and why.
 
-After a release, put the released commits in `OLD_ANDROID` and `OLD_IOS` at the top of `scripts/full-test.sh`, so that the next update test starts from what people have.
+After a release, put the released commits in `OLD_ANDROID`, `OLD_IOS` and `OLD_WINDOWS` at the top of `scripts/full-test.sh`, so that the next update test starts from what people have.
 
 ## Checks for a major release
 

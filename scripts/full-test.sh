@@ -7,6 +7,7 @@
 #   scripts/full-test.sh server          two devices and two people, with the real server rules on a local emulator
 #   scripts/full-test.sh android         the real Android app on a running emulator: every screen, turning, accessibility, random taps
 #   scripts/full-test.sh android-update  the live Android version, filled with cards, then updated to this one
+#   scripts/full-test.sh windows-update  the Windows version people have now, filled with cards, then opened by this one (on Windows)
 #   scripts/full-test.sh ios-pictures    pictures of every iPhone screen in every style ("ipad-pictures" for the iPad)
 #   scripts/full-test.sh ios             every iPhone button and setting, locking and random taps
 #   scripts/full-test.sh ios-update      the iPhone version people have now, filled with cards, then updated to this one
@@ -20,6 +21,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP=com.picad.securecardwallet
 OLD_ANDROID="${OLD_ANDROID:-5278fe2d51c4404159a4bd06d2fc86b73bd828a4}"   # what the Play Store has now. Change it after each release.
 OLD_IOS="${OLD_IOS:-2109e6fd}"   # what testers have now (1.1.0 build 4). Change it after each release.
+OLD_WINDOWS="${OLD_WINDOWS:-e8c0755ea2928dec68a80af5357406a9860129e2}"   # the newest signed copy. Change it after each one that is given out.
 RESULTS="$ROOT/build/full-test"
 mkdir -p "$RESULTS"
 
@@ -73,6 +75,16 @@ GRADLE
   echo "==> open the new version"; on_phone "$APP.AfterUpdateTest"
 }
 
+windows_update() {
+  local old; old="$(mktemp -d)/old"
+  SCW_UPDATE_FOLDER="$(mktemp -d)/Secure Card Wallet"; export SCW_UPDATE_FOLDER
+  git -C "$ROOT" worktree add --detach "$old" "$OLD_WINDOWS" >/dev/null
+  cp "$ROOT/Windows/update-test/FillOldVersion.kt" "$old/Windows/src/test/kotlin/com/picad/securecardwallet/"
+  echo "==> fill the old version"; (cd "$old/Windows" && ./gradlew --no-daemon --console=plain test --tests '*FillOldVersion')
+  echo "==> open the new version"; desktop --tests '*AfterUpdateTest'
+  git -C "$ROOT" worktree remove --force "$old" || true
+}
+
 server() {
   local tools=firebase-tools@15.40.0   # the newest that runs on Java 21
   (cd "$ROOT/firebase" && npx --yes $tools emulators:exec --only firestore,auth --project demo-scw \
@@ -122,6 +134,7 @@ case "${1:-}" in
   screens)  desktop --tests '*WholeAppTest' --tests '*SpeedTest' ;;
   pictures) desktop --tests '*PictureTest' ;;
   server)   server ;;
+  windows-update) windows_update ;;
   android-build) build_android ;;
   android)  android ;;
   android-update) android_update ;;
@@ -132,5 +145,5 @@ case "${1:-}" in
   ios-server) ios_server ;;
   ios-with-server) TEST_RUNNER_SCW_EMULATOR="$FIRESTORE_EMULATOR_HOST" on_apple iPhone "$ROOT" SecureCardWalletTests/TwoDevicesTests ;;
   show)     python3 "$ROOT/scripts/show-pictures.py" "$2" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,21p' "$0"; exit 2 ;;
 esac

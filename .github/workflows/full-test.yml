@@ -47,6 +47,25 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  windows-update:
+    name: Windows update
+    if: ${{ !github.event.repository.private && contains(fromJSON('["full", "full-screens"]'), inputs.part) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # it builds the old version too
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        shell: bash
+        run: scripts/full-test.sh windows-update
+
   android:
     name: Android ${{ matrix.api }} emulator
     if: ${{ !github.event.repository.private && contains(fromJSON('["full", "full-android"]'), inputs.part) }}

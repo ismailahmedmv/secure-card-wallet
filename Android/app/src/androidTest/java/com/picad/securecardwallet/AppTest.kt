@@ -64,6 +64,14 @@ class AppTest {
         }
     } } }
 
+    /** Which part of the screen a result is about. The library keeps it one or two steps away, under names that differ between versions. */
+    private fun where(result: Any): String {
+        fun step(from: Any, type: String) = from.javaClass.methods.firstOrNull { it.parameterCount == 0 && it.returnType.simpleName == type }?.let { runCatching { it.invoke(from) }.getOrNull() }
+        val part = step(result, "ViewHierarchyElement") ?: step(result, "AccessibilityHierarchyCheckResult")?.let { step(it, "ViewHierarchyElement") } ?: return " ($result)"
+        fun of(name: String) = part.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 }?.let { runCatching { it.invoke(part) }.getOrNull() }
+        return " (${of("getClassName")} ${of("getBoundsInScreen")} ${of("getText")} ${of("getResourceName")})"
+    }
+
     /** Google's accessibility checks (the same as the Accessibility Scanner app), and a picture of each screen. */
     @Test fun screensPassTheAccessibilityChecks() { seed(); app { hands().run {
         val found = sortedSetOf<String>(); val out = File(ctx.getExternalFilesDir(null), "pictures").apply { deleteRecursively(); mkdirs() }; var n = 0
@@ -74,7 +82,7 @@ class AppTest {
             var results = emptyList<com.google.android.apps.common.testing.accessibility.framework.AccessibilityViewCheckResult>()
             runOnUiThread { results = validator.checkAndReturnResults(view) }
             for (type in listOf(AccessibilityCheckResultType.ERROR, AccessibilityCheckResultType.WARNING))
-                AccessibilityCheckResultUtils.getResultsForType(results, type).forEach { r -> found += "$type $name: ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}" }
+                AccessibilityCheckResultUtils.getResultsForType(results, type).forEach { r -> found += "$type $name: ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}${where(r)}" }
             InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { b ->
                 File(out, "%02d-$name.png".format(++n)).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         }
@@ -99,7 +107,7 @@ class AppTest {
                 when (random.nextInt(10)) {
                     0 -> root.performTouchInput { swipe(spot, Offset(spot.x, random.nextInt(size.height).toFloat()), 120) }
                     1 -> onAllNodes(hasSetTextAction()).let { f -> val n = f.fetchSemanticsNodes().size; if (n > 0) f[random.nextInt(n)].performTextInput("Made up 1234") }
-                    2 -> if (roots > 1 || activity!!.onBackPressedDispatcher.hasEnabledCallbacks()) back()
+                    2 -> if (activity!!.onBackPressedDispatcher.hasEnabledCallbacks()) back()   // without one, going back closes the app
                     3, 4, 5 -> onAllNodes(hasClickAction()).let { b -> val n = b.fetchSemanticsNodes().size
                         if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().let { node -> last[last.lastIndex] = "$step:" + (node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text) ?: node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)); node.config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } } }
                     else -> root.performTouchInput { click(spot) }

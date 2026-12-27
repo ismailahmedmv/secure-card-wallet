@@ -64,6 +64,8 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000) {
     fun tapIcon(description: String) = press(hasContentDescription(description) and hasClickAction() or
         (hasClickAction() and hasAnyDescendant(hasContentDescription(description))))
     fun tapTag(tag: String) = press(hasTestTag(tag))
+    /** The message about a copy covers the bottom of the screen. Scrolling past a button first keeps it out from under there. */
+    fun scrollTo(text: String) { waitFor(hasText(text)); ui.onAllNodes(hasText(text)).onLast().performScrollTo() }
     fun flip(switch: String) = press(isToggleable() and hasContentDescription(switch))
     fun type(field: String, value: String) {
         val m = hasSetTextAction() and hasText(field); waitFor(m)
@@ -115,7 +117,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         // look at it
         tap("Test Visa"); see("Card number"); assertFalse(sees("4111 1111 1111 1111")); assertFalse(sees("4821"))
         tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); tap("Flip"); see("CVV  123"); tap("Flip"); tap("Hide"); gone("4821")
-        listOf("Card number", "Cardholder", "Expiry", "CVV/CVC", "PIN", "Notes").forEach { tapIcon("Copy $it"); see("$it copied", part = true) }
+        listOf("Card number", "Cardholder", "Expiry", "CVV/CVC", "PIN", "Notes").forEach { scrollTo("Delete"); tapIcon("Copy $it"); see("$it copied", part = true) }
         // change it
         tap("Edit"); see("Edit Bank Card"); type("Name", "Not kept"); tap("Cancel"); see("Test Visa")
         tap("Edit"); type("Name", "Main Visa"); flip("Favorite"); tapTag("saveButton"); see("Main Visa"); tapIcon("Back")

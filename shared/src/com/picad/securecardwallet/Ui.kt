@@ -472,10 +472,10 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                 actions = { TextButton(onClick = { onSave(item) }, enabled = item.title.isNotBlank(), modifier = Modifier.testTag("saveButton")) { Text("Save") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = White))
         } }) { pad ->
-            Column(Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) {
                     CardFace(item, reveal = true)
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         CardGradients.indices.forEach { i ->
                             Box(Modifier.size(34.dp).clip(CircleShape).background(cardBrush(i))
                                 .border(if (item.colorIndex == i) 3.dp else 0.dp, White, CircleShape).clickable { item = item.copy(colorIndex = i) }

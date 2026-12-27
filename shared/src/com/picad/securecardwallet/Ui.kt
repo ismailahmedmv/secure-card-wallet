@@ -3,7 +3,12 @@
 package com.picad.securecardwallet
 
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.core.animateFloatAsState
@@ -26,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -80,6 +86,8 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
     CompositionLocalProvider(LocalPalette provides palette, LocalThemeSettings provides theme) {
     MaterialTheme(colorScheme = palette.scheme) {
         CompositionLocalProvider(LocalContentColor provides palette.ink) {
+            val platform = LocalPlatform.current
+            LaunchedEffect(store.items, store.reminders.on) { if (platform.canRemind) platform.remindOn(if (store.reminders.on) ExpiryReminders.dates(store.items) else emptyList()) }
             when {
                 !account.signedIn -> WelcomeScreen(account, google, backup)
                 !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync, shares)
@@ -116,6 +124,8 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean, fo
     var first by remember { mutableStateOf<String?>(null) }
     var msg by remember { mutableStateOf("") }
     var setup by remember { mutableStateOf(!lock.hasPin) }   // choosing a new PIN, not entering the current one
+    var chosen by remember { mutableIntStateOf(lock.pinLength) }
+    val length = if (setup) chosen else lock.pinLength
     val title = when {
         !setup -> if (changing) "Enter your current PIN" else "Enter PIN"
         first == null -> if (changing) "Choose a new PIN" else "Create a PIN"
@@ -138,7 +148,7 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean, fo
     }
     fun tap(d: String) {
         if (!setup && lock.secondsLeft() > 0) { msg = PinLimiter.message(lock.secondsLeft()); entry = ""; return }
-        if (entry.length < 4) { entry += d; if (entry.length == 4) submit() }
+        if (entry.length < length) { entry += d; if (entry.length == length) submit() }
     }
 
     val platform = LocalPlatform.current; val fingerprint = remember { platform.biometricsReady }
@@ -162,10 +172,11 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean, fo
             Spacer(Modifier.height(8.dp))
             Text(msg.ifEmpty { hint }, if (msg.isEmpty() && hint.isBlank()) Modifier.clearAndSetSemantics { } else Modifier, color = White.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 1.4.em, textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
-            Row(Modifier.semantics { contentDescription = "${entry.length} of 4 digits entered" }, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                repeat(4) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < entry.length) White else White.copy(alpha = 0.2f))) }
+            Row(Modifier.semantics { contentDescription = "${entry.length} of $length digits entered" }, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                repeat(length) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < entry.length) White else White.copy(alpha = 0.2f))) }
             }
             if (!setup) TextButton(onClick = forgot::ask, enabled = !forgot.busy, modifier = Modifier.padding(top = 12.dp).testTag("forgotPin")) { Text(if (forgot.busy) "Backing up…" else "Forgot PIN?") }
+            if (setup && first == null) TextButton(onClick = { chosen = if (chosen == 4) 6 else 4; entry = "" }, modifier = Modifier.padding(top = 12.dp).testTag("pinLength")) { Text(if (chosen == 4) "Use 6 digits instead" else "Use 4 digits instead") }
             Spacer(Modifier.weight(1f))
             listOf("123", "456", "789").forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) { row.forEach { c -> Key(c.toString()) { tap(c.toString()) } } }
@@ -205,7 +216,10 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
     val kept = rememberSaveableStateHolder()   // where each list was while a card is open
     var query by rememberSaveable { mutableStateOf("") }   // one search for every tab
     val newItem: (ItemKind) -> Unit = { editing = VaultItem(kind = it, colorIndex = Random.nextInt(CardGradients.size)) }
-    val go: (Int) -> Unit = { tab = it; query = ""; detailId = null }
+    var expiring by remember { mutableStateOf(false) }   // the cards behind the count in Settings
+    var offer by remember { mutableStateOf(false) }; val platform = LocalPlatform.current
+    val go: (Int) -> Unit = { tab = it; query = ""; detailId = null; expiring = false }
+    val save: (VaultItem) -> Unit = { store.upsert(it); editing = null; offer = platform.canRemind && store.reminders.mayOffer && ExpiryReminders.dates(listOf(it)).isNotEmpty() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = LocalPlatform.current.sideMenu && maxWidth >= 900.dp
@@ -214,20 +228,23 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
             Box(Modifier.weight(1f)) {
                 if (e != null) {
                     LocalPlatform.current.BackHandler { editing = null }
-                    EditorScreen(e, isNew = store.items.none { it.id == e.id }, onCancel = { editing = null }, onSave = { store.upsert(it); editing = null })
+                    EditorScreen(e, isNew = store.items.none { it.id == e.id }, onCancel = { editing = null }, onSave = save)
                 } else if (detail != null) {
                     LocalPlatform.current.BackHandler { detailId = null }
                     sharing?.let { ShareItemDialog(it, shares, account) { sharing = null } }
                     DetailScreen(detail, onShare = { sharing = detail }, onBack = { detailId = null }, onEdit = { editing = detail }, onDelete = { store.delete(detail); detailId = null })
+                } else if (expiring) {
+                    LocalPlatform.current.BackHandler { expiring = false }
+                    ExpiringScreen(store, wide, onBack = { expiring = false }, onOpen = { detailId = it.id })
                 } else AppBackground(wide) {
                     Scaffold(containerColor = Color.Transparent, bottomBar = { if (!wide) BottomBar(tab, go) }) { pad ->
                         Box(Modifier.padding(pad).fillMaxSize()) { kept.SaveableStateProvider(tab) {
                             val search = Search(query, { query = it }, wide)
                             when (tab) {
-                                0 -> CardsScreen(store, note, search, onOpen = { detailId = it.id }, onAdd = newItem)
+                                0 -> CardsScreen(store, note, search, onOpen = { detailId = it.id }, onAdd = newItem, onExpiring = { expiring = true })
                                 1 -> ListScreen(store, ItemKind.PASSWORD, note, search, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.PASSWORD) })
                                 2 -> ListScreen(store, ItemKind.NOTE, note, search, onOpen = { detailId = it.id }, onAdd = { newItem(ItemKind.NOTE) })
-                                else -> Box(Modifier.align(Alignment.TopCenter).widthIn(max = LocalPlatform.current.maxContentWidth)) { SettingsScreen(store, lock, account, backup, google, sync, shares) }
+                                else -> Box(Modifier.align(Alignment.TopCenter).widthIn(max = LocalPlatform.current.maxContentWidth)) { SettingsScreen(store, lock, account, backup, google, sync, shares, onExpiring = { expiring = true }) }
                             }
                         } }
                     }
@@ -235,6 +252,29 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
             }
         }
     }
+    if (offer) OfferReminder(store.reminders) { offer = false }
+}
+
+/** Offered once, right after a card with a date is saved. */
+@Composable
+private fun OfferReminder(reminders: ExpiryReminders, onDone: () -> Unit) {
+    val ask = LocalPlatform.current.reminderPermission { allowed -> if (allowed) reminders.turn(true); onDone() }
+    LaunchedEffect(Unit) { reminders.offered() }
+    AlertDialog(onDismissRequest = onDone, title = { Text("Remind you before a card expires?") },
+        text = { DialogText("You get a notification at the start of a card's last month. It doesn't show the card's name or number. You can change this in Settings.") },
+        confirmButton = { TextButton(onClick = ask) { Text("Remind me") } }, dismissButton = { TextButton(onClick = onDone) { Text("No thanks") } })
+}
+
+@Composable
+private fun ExpiringScreen(store: VaultStore, wide: Boolean, onBack: () -> Unit, onOpen: (VaultItem) -> Unit) = AppBackground(wide) {
+    val cards = store.expiring
+    Scaffold(containerColor = Color.Transparent, topBar = { TextThatFits(1.3f) {
+        TopAppBar(title = { Text("Expiring cards", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = White, navigationIconContentColor = White))
+    } }) { pad -> Box(Modifier.padding(pad)) {
+        CardGrid(cards, wide, onOpen, rememberLazyGridState(), hasTop = cards.isEmpty()) { Empty("Nothing expires soon", "Cards show up here two months before they expire.") }
+    } }
 }
 
 private val Tabs = listOf("Cards" to Icons.Rounded.CreditCard, "Passwords" to Icons.Rounded.Key, "Notes" to Icons.AutoMirrored.Rounded.Notes, "Settings" to Icons.Rounded.Settings)
@@ -347,16 +387,20 @@ private fun SyncNote(text: String) {
 }
 
 @Composable
-private fun Empty(title: String, sub: String) {
+private fun Empty(title: String, sub: String, add: String? = null, onAdd: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, fontSize = 20.sp, lineHeight = 1.2.em, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center); Text(sub, color = White.copy(alpha = 0.6f), textAlign = TextAlign.Center)
+        if (add != null) PrimaryButton(add, Modifier.padding(top = 24.dp).widthIn(max = 360.dp).testTag("addFirst"), light = true, icon = Icons.Rounded.Add, onClick = onAdd)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CardsScreen(store: VaultStore, note: String?, search: Search, onOpen: (VaultItem) -> Unit, onAdd: (ItemKind) -> Unit) {
+fun CardsScreen(store: VaultStore, note: String?, search: Search, onOpen: (VaultItem) -> Unit, onAdd: (ItemKind) -> Unit, onExpiring: () -> Unit) {
     var kind by rememberSaveable { mutableStateOf(ItemKind.BANK_CARD) }
+    // Where the device can't remind anyone while the app is closed, the app says it when it's open.
+    val last = if (LocalPlatform.current.canRemind || kind != ItemKind.BANK_CARD) emptyList() else ExpiryReminders.lastMonth(store.items)
+    val dueKey = last.map { it.id + it.expiry }.sorted().joinToString(); val due = last.size.takeIf { it > 0 && dueKey != store.reminders.closed }
     val list = store.itemsOf(kind); val place = rememberLazyGridState(); val edge = if (search.wide) 24.dp else 16.dp
     Column(Modifier.fillMaxSize()) {
         ListHeader("My Cards", search, "Add card") { onAdd(kind) }
@@ -366,9 +410,19 @@ fun CardsScreen(store: VaultStore, note: String?, search: Search, onOpen: (Vault
                 FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(l) })
             }
         }
-        CardGrid(list, search.wide, onOpen, place, hasTop = note != null || list.isEmpty()) {
-            if (note != null) SyncNote(note) else Empty("No cards yet", "Tap + to add your first card.")
+        CardGrid(list, search.wide, onOpen, place, hasTop = note != null || list.isEmpty() || due != null) {
+            if (note != null) SyncNote(note) else if (due != null) ExpiryNote(due, onExpiring) { store.reminders.close(dueKey) }
+            else Empty("No cards yet", "Everything you add is encrypted on this device.", "Add your first card") { onAdd(kind) }
         }
+    }
+}
+
+@Composable
+private fun ExpiryNote(count: Int, onOpen: () -> Unit, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).clickable(onClick = onOpen).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.EventBusy, null, tint = Color(0xFFFF9500)); Spacer(Modifier.width(12.dp))
+        Text(if (count == 1) "A card expires at the end of this month" else "$count cards expire at the end of this month", Modifier.weight(1f).padding(vertical = 14.dp))
+        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close") }
     }
 }
 
@@ -476,6 +530,7 @@ private fun GlassButton(text: String, icon: ImageVector, tint: Color = White, on
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var reveal by remember { mutableStateOf(false) }
@@ -502,7 +557,13 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
                     }
                     if (item.kind == ItemKind.DISCOUNT_CARD && item.number.isNotBlank()) BarcodePanel(item.number)
                 } else {
-                    GlassButton(if (reveal) "Hide" else "Reveal", if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) { reveal = !reveal }
+                    val page = if (item.kind == ItemKind.PASSWORD) webAddress(item.website) else null; val browser = LocalUriHandler.current
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GlassButton(if (reveal) "Hide" else "Reveal", if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) { reveal = !reveal }
+                        if (page != null) GlassButton("Open website", Icons.Rounded.OpenInBrowser) {
+                            runCatching { browser.openUri(page) }.onFailure { scope.launch { snack.showSnackbar("No browser could open this website") } }
+                        }
+                    }
                 }
                 val st = CardLogic.expiryStatus(item.expiry)
                 if (item.kind == ItemKind.BANK_CARD && (st == ExpiryStatus.SOON || st == ExpiryStatus.EXPIRED)) {
@@ -536,9 +597,18 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
 
 @Composable
 private fun F(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, singleLine: Boolean = true,
-              modifier: Modifier = Modifier.fillMaxWidth(), onChange: (String) -> Unit) {
-    OutlinedTextField(value, onChange, modifier, label = { Text(label) }, singleLine = singleLine, minLines = if (singleLine) 1 else 3,
+              modifier: Modifier = Modifier.fillMaxWidth(), help: String? = null, wrong: Boolean = false, onChange: (String) -> Unit) {
+    OutlinedTextField(value, onChange, modifier, label = { Text(label) }, singleLine = singleLine, minLines = if (singleLine) 1 else 3, isError = wrong, supportingText = help?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(14.dp))
+}
+
+/** Hidden until the eye is tapped. */
+@Composable
+private fun SecretField(label: String, value: String, modifier: Modifier, onChange: (String) -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    OutlinedTextField(value, onChange, modifier, label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(14.dp),
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        trailingIcon = { IconButton(onClick = { shown = !shown }) { Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (shown) "Hide password" else "Show password") } })
 }
 
 /** Digits that get spaces or a slash while they are typed. The cursor stays behind the digit it was behind, so the next one lands in the right place. */
@@ -573,6 +643,7 @@ fun StrengthBar(password: String) {
 fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSave: (VaultItem) -> Unit) {
     var item by remember { mutableStateOf(initial) }
     var gen by remember { mutableStateOf(false) }
+    var nameless by remember { mutableStateOf(false) }; val nameField = remember { FocusRequester() }   // Save was tapped without a name
     val validation = when {
         item.kind != ItemKind.BANK_CARD -> null
         item.number.isNotEmpty() && !CardLogic.luhnValid(item.number) -> "Card number looks invalid (checksum failed)"
@@ -583,7 +654,7 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
         Scaffold(containerColor = Color.Transparent, topBar = { TextThatFits(1.3f) {
             TopAppBar(title = { Text(if (isNew) "New ${item.kind.title}" else "Edit ${item.kind.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { TextButton(onClick = onCancel) { Text("Cancel") } },
-                actions = { TextButton(onClick = { onSave(item) }, enabled = item.title.isNotBlank(), modifier = Modifier.testTag("saveButton")) { Text("Save") } },
+                actions = { TextButton(onClick = { if (item.title.isBlank()) { nameless = true; nameField.requestFocus() } else onSave(item) }, modifier = Modifier.testTag("saveButton")) { Text("Save") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = White))
         } }) { pad ->
             Column(Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -598,7 +669,15 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                     }
                     LocalPlatform.current.ScanControls(item) { item = it }
                 }
-                F(if (item.kind == ItemKind.PASSWORD) "Service name" else "Name", item.title, modifier = Modifier.fillMaxWidth().testTag("field.title")) { item = item.copy(title = it) }
+                val (label, example) = when (item.kind) {
+                    ItemKind.BANK_CARD -> "Card name" to "Everyday Visa"
+                    ItemKind.DISCOUNT_CARD -> "Card name" to "Coffee Club"
+                    ItemKind.PASSWORD -> "Service name" to "GitHub"
+                    ItemKind.NOTE -> "Title" to "Home Wi-Fi"
+                }
+                val missing = nameless && item.title.isBlank()
+                F(label, item.title, modifier = Modifier.fillMaxWidth().focusRequester(nameField).testTag("field.title"), wrong = missing,
+                    help = if (missing) "Fill this in to save, for example \"$example\"" else if (item.title.isBlank()) "For example \"$example\"" else null) { item = item.copy(title = it) }
                 when (item.kind) {
                     ItemKind.BANK_CARD -> {
                         DigitsField("Card number", item.number, { CardLogic.formatted(CardLogic.digits(it).take(19)) }) { item = item.copy(number = it) }
@@ -614,7 +693,7 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                     ItemKind.PASSWORD -> {
                         F("Login / email", item.login, KeyboardType.Email) { item = item.copy(login = it) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            F("Password", item.secret, KeyboardType.Password, modifier = Modifier.weight(1f)) { item = item.copy(secret = it) }
+                            SecretField("Password", item.secret, Modifier.weight(1f)) { item = item.copy(secret = it) }
                             IconButton(onClick = { gen = true }) { Icon(Icons.Rounded.AutoAwesome, "Generate password", tint = Accent) }
                         }
                         if (item.secret.isNotEmpty()) StrengthBar(item.secret)
@@ -667,7 +746,7 @@ fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, search: Search,
         LazyVerticalGrid(if (search.wide) GridCells.Adaptive(340.dp) else GridCells.Fixed(1), state = place, contentPadding = PaddingValues(if (search.wide) 24.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (note != null) item(span = { GridItemSpan(maxLineSpan) }) { SyncNote(note) }
-            else if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Empty(if (password) "No passwords" else "No notes", "Tap + to add one.") }
+            else if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Empty(if (password) "No passwords" else "No notes", "Everything you add is encrypted on this device.", if (password) "Add your first password" else "Add your first note", onAdd) }
             items(list, key = { it.id }) { ItemRow(it) { onOpen(it) } }
         }
     }
@@ -675,7 +754,7 @@ fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, search: Search,
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, backup: BackupManager, google: GoogleAuthorizer, sync: SyncManager, shares: ShareCenter) {
+fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, backup: BackupManager, google: GoogleAuthorizer, sync: SyncManager, shares: ShareCenter, onExpiring: () -> Unit) {
     var confirmErase by remember { mutableStateOf(false) }
     @Composable fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
         Text(title.uppercase(), fontSize = 12.sp, color = White.copy(alpha = 0.6f), modifier = Modifier.padding(start = 8.dp, top = 8.dp))
@@ -694,21 +773,33 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
             Row(Modifier.fillMaxWidth().glass().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconTile(Icons.Rounded.Shield, Accent, 58)
                 Spacer(Modifier.width(14.dp))
-                Column { Text("Secure Card Wallet", fontWeight = FontWeight.SemiBold); Text("${store.items.size} items · AES-256-GCM encrypted", color = White.copy(alpha = 0.6f), fontSize = 13.sp) }
+                Column { Text("Secure Card Wallet", fontWeight = FontWeight.SemiBold); Text("${store.items.size} items · encrypted on this device", color = White.copy(alpha = 0.6f), fontSize = 13.sp) }
             }
-            AccountSettings(account, backup, store, google, lock, sync, shares, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
-            SignInMethods(account, google, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
-            SharingSettings(shares, account, store, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
-            SyncSettings(sync, store, account, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             Section("Security") {
                 if (LocalPlatform.current.hasBiometrics) RowItem(Icons.Rounded.Fingerprint, "Sign in with fingerprint / face", trailing = { NamedSwitch("Sign in with fingerprint / face", lock.biometricEnabled) { lock.setBiometric(it) } })
                 RowItem(Icons.Rounded.Pin, "Change PIN") { lock.changingPin = true }
                 RowItem(Icons.Rounded.Lock, "Lock now") { lock.lock() }
             }
+            BackupSettings(account, backup, store, google, sync, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
+            AppearanceSettings(row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             Section("Vault") {
                 ItemKind.entries.forEach { k -> RowItem(Icons.Rounded.Folder, k.title + "s", trailing = { Text("${store.itemsOf(k).size}") }) }
-                RowItem(Icons.Rounded.EventBusy, "Expiring / expired cards", trailing = { Text("${store.expiringCount}", color = if (store.expiringCount > 0) Color(0xFFFF9500) else White) })
+                val soon = store.expiring.size
+                RowItem(Icons.Rounded.EventBusy, "Expiring / expired cards", trailing = {
+                    Text("$soon", color = if (soon > 0) Color(0xFFFF9500) else White)
+                    if (soon > 0) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = White.copy(alpha = 0.6f))
+                }, onClick = if (soon > 0) onExpiring else null)
+                if (LocalPlatform.current.canRemind) {
+                    var refused by remember { mutableStateOf(false) }
+                    val ask = LocalPlatform.current.reminderPermission { allowed -> refused = !allowed; if (allowed) store.reminders.turn(true) }
+                    RowItem(Icons.Rounded.Notifications, "Remind me before a card expires", trailing = {
+                        NamedSwitch("Remind me before a card expires", store.reminders.on) { on -> if (on) ask() else store.reminders.turn(false) } })
+                    if (refused) Text("Notifications are off for this app. Turn them on in your phone's settings, then try again.", fontSize = 13.sp, color = Color(0xFFFF9500), modifier = Modifier.padding(bottom = 10.dp))
+                }
             }
+            SharingSettings(shares, account, store, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
+            SyncSettings(sync, store, account, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
+            SignInMethods(account, google, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             val platform = LocalPlatform.current
             if (platform.canReportCrashes) Section("Privacy") {
                 var crashReports by remember { mutableStateOf(platform.crashReportsOn()) }
@@ -721,6 +812,7 @@ fun SettingsScreen(store: VaultStore, lock: LockManager, account: AccountStore, 
                     fontSize = 13.sp, color = White.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 10.dp))
             }
             Section("Danger zone") { RowItem(Icons.Rounded.DeleteForever, "Erase all data", Color(0xFFFF6B6B)) { confirmErase = true } }
+            AccountSettings(account, backup, store, google, lock, sync, shares, row = { i, l, t, tr, c -> RowItem(i, l, t, tr, c) }, section = { t, c -> Section(t, c) })
             Text("Version ${LocalPlatform.current.appVersion}", fontSize = 12.sp, color = White.copy(alpha = 0.5f), modifier = Modifier.padding(8.dp))
         }
     }

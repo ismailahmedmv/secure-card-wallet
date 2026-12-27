@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 
 /** The key-value settings store. Same shape as Android's SharedPreferences, so both platforms share the code that uses it. */
 interface Prefs {
@@ -44,6 +45,13 @@ interface Platform {
     val appVersion: String
     /** Empty when the icon can't be changed. */
     val icons: List<IconChoice> get() = emptyList()
+
+    /** The device can show a reminder on a later day while the app is closed. */
+    val canRemind: Boolean get() = false
+    /** Replaces all earlier reminders. */
+    fun remindOn(days: List<LocalDate>) {}
+    /** What to call to ask for permission to show them. */
+    @Composable fun reminderPermission(onAnswer: (Boolean) -> Unit): () -> Unit = { onAnswer(false) }
 
     val canReportCrashes: Boolean get() = false
     fun crashReportsOn(): Boolean = false

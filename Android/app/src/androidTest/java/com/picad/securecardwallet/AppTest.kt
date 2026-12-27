@@ -51,14 +51,14 @@ class AppTest {
     }
     private fun AndroidComposeUiTest<MainActivity>.hands() = Hands(this, 30_000)
     private fun AndroidComposeUiTest<MainActivity>.back() { runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle() }
-    private fun walk(steps: Walkthrough.() -> Unit) = app { Walkthrough(hands(), cloud, hasBiometrics = true, back = { back() }).steps() }
+    private fun walk(steps: Walkthrough.() -> Unit) = app { Walkthrough(hands(), cloud, hasBiometrics = true, reminders = true, back = { back() }).steps() }
 
     @Test fun everyScreenButtonAndSetting() = walk { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); forgotPin(); eraseAndDeleteAccount() }
     @Test fun wrongPinsHaveToWait() = walk { signUp(); wrongPins() }
 
     /** Turning the phone must not lock the app or lose what was typed. */
     @Test fun turningThePhoneKeepsYourWork() { seed(); app { hands().run {
-        pin("2580"); tapTag("addButton"); type("Name", "Half typed")
+        pin("2580"); tapTag("addButton"); type("Card name", "Half typed")
         for (way in listOf(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)) {
             runOnUiThread { activity!!.requestedOrientation = way }; Thread.sleep(2500); waitForIdle(); see("Half typed"); see("New Bank Card")
         }

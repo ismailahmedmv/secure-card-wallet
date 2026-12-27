@@ -56,7 +56,9 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
     init { load(); if (seed && items.isEmpty()) { items = DemoData.items; save() } }
 
     fun itemsOf(kind: ItemKind) = items.filter { it.kind == kind }.sortedWith(compareBy<VaultItem>({ !it.favorite }, { it.title.lowercase() }))
-    val expiringCount get() = items.count { it.kind == ItemKind.BANK_CARD && CardLogic.expiryStatus(it.expiry) in setOf(ExpiryStatus.SOON, ExpiryStatus.EXPIRED) }
+    /** Bank cards that have expired or will soon, the oldest date first. */
+    val expiring get() = items.filter { it.kind == ItemKind.BANK_CARD && CardLogic.expiryStatus(it.expiry) in setOf(ExpiryStatus.SOON, ExpiryStatus.EXPIRED) }.sortedBy { CardLogic.lastMonth(it.expiry) }
+    val reminders = ExpiryReminders(prefs)
 
     fun upsert(item: VaultItem) {
         val n = item.copy(updated = System.currentTimeMillis())
@@ -117,13 +119,15 @@ class LockManager(private val prefs: Prefs, uptime: () -> Long) {
     fun unlockedByBiometrics() { clearFailures(); unlocked = true }
     var biometricEnabled by mutableStateOf(prefs.getBoolean("bio", true))
         private set
+    /** 4 or 6. A PIN from before there was a choice has 4 digits and nothing saved here. */
+    val pinLength get() = if (prefs.getLong("pin.length", 4) == 6L) 6 else 4
     val hasPin get() = prefs.getString("pin.hash", null) != null
     private fun b64(b: ByteArray) = Base64.getEncoder().encodeToString(b)
 
     fun setBiometric(on: Boolean) { biometricEnabled = on; prefs.edit().putBoolean("bio", on).apply() }
     fun setPin(pin: String) {
         val salt = PinHasher.newSalt()
-        prefs.edit().putString("pin.salt", b64(salt)).putString("pin.hash", b64(PinHasher.hash(pin, salt))).apply()
+        prefs.edit().putString("pin.salt", b64(salt)).putString("pin.hash", b64(PinHasher.hash(pin, salt))).putLong("pin.length", pin.length.toLong()).apply()
         clearFailures()
     }
     fun verify(pin: String): Boolean {
@@ -133,6 +137,6 @@ class LockManager(private val prefs: Prefs, uptime: () -> Long) {
         if (ok) clearFailures() else { limiter.miss(); failed = limiter.failed }
         return ok
     }
-    fun resetPin() { prefs.edit().remove("pin.salt").remove("pin.hash").apply() }
+    fun resetPin() { prefs.edit().remove("pin.salt").remove("pin.hash").remove("pin.length").apply() }
     fun lock() { unlocked = false; changingPin = false }
 }

@@ -22,6 +22,7 @@ import kotlin.random.Random
 class TestApp(val cloud: FakeFirebase = FakeFirebase().use(), val phone: Boolean = false) {
     private val dir: File = Files.createTempDirectory("scw").toFile()
     private object Plain : KeyProtector { override fun protect(data: ByteArray) = data; override fun unprotect(data: ByteArray) = data }
+    @Volatile var reminded: List<java.time.LocalDate>? = null
     @Volatile var clock = 1_000_000L
     var vault = open(); private set
     private fun open() = Vault(dir, Plain, java.util.Properties(), { clock }) {}.also { RemoteSwitches.init(it.prefs) }
@@ -35,6 +36,9 @@ class TestApp(val cloud: FakeFirebase = FakeFirebase().use(), val phone: Boolean
         override val canShareText = true
         override val sideMenu = false
         override val canKeepBright = true
+        override val canRemind = true
+        override fun remindOn(days: List<java.time.LocalDate>) { reminded = days }
+        @Composable override fun reminderPermission(onAnswer: (Boolean) -> Unit) = { onAnswer(true) }
         override val canReportCrashes = true
         override val maxContentWidth = androidx.compose.ui.unit.Dp.Unspecified
         override val pinKeySize = 76.dp
@@ -65,14 +69,14 @@ class WholeAppTest {
 
     private fun walk(phone: Boolean, steps: Walkthrough.(TestApp) -> Unit) = phoneTest {
         val app = TestApp(phone = phone); setContent { app.Content() }
-        Walkthrough(Hands(this), app.cloud, hasBiometrics = phone, back = { runOnUiThread { app.back() }; waitForIdle() }).steps(app)
+        Walkthrough(Hands(this), app.cloud, hasBiometrics = phone, reminders = phone, back = { runOnUiThread { app.back() }; waitForIdle() }).steps(app)
     }
 
     @Test fun everyScreenButtonAndSetting() = walk(phone = false) { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); forgotPin(); eraseAndDeleteAccount() }
     @Test fun everyScreenButtonAndSettingWithThePhonesOptions() = walk(phone = true) { signUp(); addEditDelete(); everySetting() }
     @Test fun wrongPinsHaveToWait() = phoneTest {
         val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
-        Walkthrough(h, app.cloud, hasBiometrics = false, back = {}).wrongPins()
+        Walkthrough(h, app.cloud, hasBiometrics = false, reminders = false, back = {}).wrongPins()
         app.clock += 10_000; mainClock.advanceTimeBy(2000); h.see("Too many attempts. Try again in 20 s.")
         app.clock += 21_000; mainClock.advanceTimeBy(2000); h.gone("Too many attempts", part = true); h.pin("2580"); h.see("My Cards")
     }
@@ -151,6 +155,27 @@ class WholeAppTest {
         assertTrue("side by side: $rows", rows.map { it.top }.distinct().size == 1 && rows.map { it.left }.distinct().size == 3)
         h.tap("Passwords"); h.see("Add password"); h.tap("GitHub"); h.see("Login"); h.tap("Notes"); h.see("Passport"); h.tap("Settings"); h.see("Change PIN")
         h.tap("Cards"); h.tapTag("addButton"); h.see("New Bank Card"); h.gone("Lock now"); h.tap("Cancel"); h.tap("Lock now"); h.see("Enter PIN")
+    }
+    @Test fun remindsBeforeACardExpires() = phoneTest {
+        val app = TestApp(phone = true).seeded(items = emptyList()); setContent { app.Content() }; val h = Hands(this)
+        h.tap("Add your first card"); h.type("Card name", "Visa"); h.type("Expiry (MM/YY)", "1239"); h.tapTag("saveButton"); h.see("Remind you before a card expires?")
+        org.junit.Assert.assertEquals("nothing before a yes", emptyList<Any>(), app.reminded); h.tap("Remind me"); h.until("a reminder") { app.reminded == listOf(java.time.LocalDate.of(2039, 12, 1)) }
+        h.tapTag("addButton"); h.type("Card name", "Other"); h.type("Expiry (MM/YY)", "0638"); h.tapTag("saveButton"); h.see("Other"); assertTrue("asked once", !h.sees("Remind me"))
+        h.until("both") { app.reminded!!.map { it.year } == listOf(2038, 2039) }
+        h.tap("Settings"); h.tap("Back up & sign out"); h.tap("Sign out"); h.see("Continue with Email"); h.until("none after signing out") { app.reminded!!.isEmpty() }
+    }
+    /** Windows can't remind anyone while the app is closed, so it says it when the app opens. */
+    @Test fun aNoteAboutCardsInTheirLastMonth() = phoneTest {
+        val now = java.time.LocalDate.now(); val expiry = "%02d/%02d".format(now.monthValue, now.year % 100)
+        val app = TestApp().seeded(items = listOf(VaultItem(kind = ItemKind.BANK_CARD, title = "Ends now", expiry = expiry), VaultItem(kind = ItemKind.BANK_CARD, title = "Ends later", expiry = "12/39"))); setContent { app.Content() }; val h = Hands(this)
+        h.tap("A card expires at the end of this month"); h.see("Expiring cards"); h.see("Ends now"); assertTrue(!h.sees("Ends later")); h.tap("Ends now"); h.see("This card expires soon"); h.tapIcon("Back"); h.see("Expiring cards"); h.tapIcon("Back")
+        h.tapIcon("Close"); h.gone("A card expires at the end of this month"); app.restart(); org.junit.Assert.assertNotNull(app.vault.store.reminders.closed)
+    }
+    @Test fun aPasswordIsHiddenWhileEditing() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
+        h.tap("Passwords"); h.tap("Netflix"); h.tap("Edit"); h.see("Edit Password")
+        fun shown() = onNode(hasSetTextAction() and hasText("Password")).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        org.junit.Assert.assertEquals("•".repeat(13), shown()); h.tapIcon("Show password"); org.junit.Assert.assertEquals("Popcorn-2026!", shown()); h.tapIcon("Hide password"); org.junit.Assert.assertEquals("•".repeat(13), shown())
     }
     @Test fun whatSyncBringsIsNotSentAgain() = phoneTest {
         val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)

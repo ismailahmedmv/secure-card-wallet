@@ -48,5 +48,7 @@ jobs:
           java-version: |
             21
             17
+      # Keeps the downloads from the last run on main, because Maven Central refuses machines that ask for too much.
+      - uses: gradle/actions/setup-gradle@v4
       - name: Scan
         run: scripts/check.sh libraries

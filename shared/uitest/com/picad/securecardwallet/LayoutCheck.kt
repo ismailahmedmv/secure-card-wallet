@@ -30,7 +30,8 @@ object LayoutCheck {
             if ((tall || wide || text.multiParagraph.didExceedMaxLines) && !shortened && !field) found += "cut off: \"$words\""
             if (!field && '@' !in words && "//" !in words) for (line in 0 until text.lineCount - 1) {
                 val end = text.getLineEnd(line); val t = text.layoutInput.text.text
-                if (end in 1 until t.length && t[end - 1].isLetter() && t[end].isLetter() && t.length < 60) { found += "broken in the middle of a word: \"$words\""; break }
+                val word = t.take(end).takeLastWhile { !it.isWhitespace() } + t.drop(end).takeWhile { !it.isWhitespace() }   // one with a digit is a password or a code, which may break anywhere
+                if (end in 1 until t.length && t[end - 1].isLetter() && t[end].isLetter() && t.length < 60 && word.none { it.isDigit() }) { found += "broken in the middle of a word: \"$words\""; break }
             }
             val shown = n.boundsInRoot
             if (shown.isEmpty || n.up().any { it.scrolls() }) { if (!shown.isEmpty) seen += n to shown; return@forEach }

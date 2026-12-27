@@ -38,7 +38,7 @@ jobs:
         run: scripts/full-test.sh ${{ matrix.part }}
       - name: Show the pictures in the log
         if: ${{ !cancelled() && matrix.part == 'pictures' }}
-        run: scripts/full-test.sh show Windows/build/pictures
+        run: pip install --quiet --break-system-packages pillow && scripts/full-test.sh show Windows/build/pictures
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && matrix.part == 'pictures' }}
         with:

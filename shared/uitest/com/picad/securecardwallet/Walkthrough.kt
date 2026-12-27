@@ -2,6 +2,8 @@
 
 package com.picad.securecardwallet
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -76,7 +78,7 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000) {
     fun pin(digits: String) = digits.forEach { ui.onNodeWithTag("key.$it").performClick(); ui.waitForIdle() }
     fun enabled(text: String) = ui.onAllNodes(hasText(text) and hasClickAction()).onLast().let { runCatching { it.assertIsEnabled() }.isSuccess }
     fun textOf(tag: String): String { waitFor(hasTestTag(tag)); return ui.onNodeWithTag(tag).fetchSemanticsNode().config
-        .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)!!.joinToString("") { it.text } }
+        .getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text } }
     fun until(what: String, condition: () -> Boolean) = ui.waitUntil(what, patience, condition)
 }
 

@@ -24,7 +24,7 @@ class SyncTest {
         assertEquals(listOf("a", "c"), plan.push.map { it.id })
     }
     @Test fun whatChangedHereMeanwhileStays() {
-        fun v(id: String, title: String) = VaultItem(id = id, kind = ItemKind.NOTE, title = title)
+        fun v(id: String, title: String) = VaultItem(id = id, kind = ItemKind.NOTE, title = title, updated = 1)
         val before = listOf(v("same", "a"), v("edited", "a"), v("deleted", "a"))
         assertEquals(setOf("edited", "deleted", "added"), SyncPlanner.changedMeanwhile(before, listOf(v("same", "a"), v("edited", "b"), v("added", "a"))))
     }

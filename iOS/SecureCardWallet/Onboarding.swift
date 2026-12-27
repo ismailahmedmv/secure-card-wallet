@@ -48,6 +48,8 @@ struct WelcomeView: View {
                 if let e = account.errorMessage, !showEmail {
                     Text(e).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center)
                 }
+                Text("Already use the app on another device? Sign in the same way here.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Text("By continuing you agree to keep your recovery code safe. We can't read your data.")
                     .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }

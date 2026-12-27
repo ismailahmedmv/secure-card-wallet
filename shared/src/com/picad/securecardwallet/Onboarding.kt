@@ -87,6 +87,8 @@ fun WelcomeScreen(account: AccountStore, google: GoogleAuthorizer, backup: Backu
             }
             Spacer(Modifier.height(12.dp))
             PrimaryButton("Continue with Email", Modifier.testTag("emailButton"), icon = Icons.Rounded.Email) { email = true }
+            Text("Already use the app on another device? Sign in the same way here. If that was with ${if (google.available) "Apple" else "Apple or Google"}, first add an email password there, in Settings → Sign-in methods.",
+                fontSize = 13.sp, lineHeight = 1.4.em, color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp).testTag("otherDeviceHelp"))
             Text("By continuing you agree to keep your recovery code safe. We can't read your data.", fontSize = 12.sp, color = LocalContentColor.current.copy(alpha = 0.5f), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
         }
     }

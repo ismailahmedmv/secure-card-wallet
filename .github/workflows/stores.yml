@@ -1,5 +1,10 @@
-# After the Release workflow: checks that a version may go to people outside the team, and later marks it as released.
-# Start it: Actions, Stores, Run workflow. It publishes nothing itself. How it all fits: RELEASE-CHECKS.md.
+# After the Release workflow: checks that a version may go to people outside the team, releases it on Google Play and the
+# App Store after the owner's yes, and later marks it as released. Start it: Actions, Stores, Run workflow.
+# How it all fits: RELEASE-CHECKS.md.
+#
+# The yes: "Release to everyone" stops and waits until the owner approves the run on GitHub. The rights to release exist only
+# in the "store-release" environment, which GitHub opens after that approval and only to main. The script checks the
+# approval too, so a missing reviewer setting can't let a release through.
 name: Stores
 
 on:
@@ -17,7 +22,7 @@ on:
       step:
         description: "What to do. Mark it as released only once people can get it"
         type: choice
-        options: [Check that it is ready, Mark it as released]
+        options: [Check that it is ready, Practice the release, Release to everyone, Mark it as released]
         default: Check that it is ready
       security_review:
         description: "For the check: the answer of the independent security review"
@@ -28,6 +33,10 @@ on:
         description: "For the check: the commit that was reviewed"
         type: string
         required: false
+      whats_new:
+        description: "For the release: what's new, for people in the stores (at most 500 characters)"
+        type: string
+        required: false
 
 run-name: "${{ inputs.step }}: ${{ inputs.version }} (${{ inputs.platforms }})"
 
@@ -35,13 +44,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: release   # not while a release is being built
+  group: stores   # one at a time
   cancel-in-progress: false
 
 jobs:
   stores:
     name: ${{ inputs.step }}
-    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{ !github.event.repository.private && github.ref == 'refs/heads/main'
+      && contains(fromJSON('["Check that it is ready", "Mark it as released"]'), inputs.step) }}
     permissions:
       actions: read     # the results of the security scans
       contents: write   # tags
@@ -60,3 +71,60 @@ jobs:
           REVIEWED_COMMIT: ${{ inputs.reviewed_commit }}
           COMMAND: ${{ inputs.step == 'Mark it as released' && 'live' || 'check' }}
         run: python3 -I scripts/release-steps.py "$COMMAND"
+
+  builds:
+    name: What would be released
+    if: >-
+      ${{ !github.event.repository.private && github.ref == 'refs/heads/main'
+      && contains(fromJSON('["Practice the release", "Release to everyone"]'), inputs.step) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.builds.outputs.android }}
+      apple: ${{ steps.builds.outputs.apple }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the store steps
+        run: python3 -I scripts/store-release.py test
+      - name: Find the builds
+        id: builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PLATFORMS: ${{ inputs.platforms }}
+          WHATS_NEW: ${{ inputs.whats_new }}
+          PRACTICE: ${{ inputs.step != 'Release to everyone' }}
+        run: python3 -I scripts/release-steps.py send
+
+  # Waits here for the owner. One job for both stores, so that one yes is enough. It has the rights to release, so it
+  # installs nothing and its action is pinned to an exact commit.
+  release:
+    name: ${{ inputs.step }}
+    needs: builds
+    environment: store-release
+    permissions:
+      actions: read     # to see the owner's approval
+      contents: read
+      id-token: write   # lets this job prove to Google which repository and environment it runs in
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ${{ inputs.step }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          WHATS_NEW: ${{ inputs.whats_new }}
+          PRACTICE: ${{ inputs.step != 'Release to everyone' }}
+          ANDROID_BUILD: ${{ needs.builds.outputs.android }}
+          APPLE_BUILD: ${{ needs.builds.outputs.apple }}
+          PLAY_IDENTITY_PROVIDER: ${{ secrets.PLAY_IDENTITY_PROVIDER }}
+          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: python3 -I scripts/store-release.py

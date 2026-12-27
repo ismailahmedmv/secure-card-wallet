@@ -41,7 +41,7 @@ def call(method, url, token=None, body=None, content_type="application/json"):
 def setting(name):
     value = os.environ.get(name, "").strip()
     if not value:
-        sys.exit(f"{name} is empty. Add it to the play-testing environment (see MAINTENANCE.md).")
+        sys.exit(f"{name} is empty. Add it to this workflow's environment on GitHub (see MAINTENANCE.md).")
     return value
 
 

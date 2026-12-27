@@ -82,5 +82,5 @@ dependencies {
     // Crash reporting only (no replay, NDK or performance modules)
     implementation("io.sentry:sentry-android-core:8.68.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
 }

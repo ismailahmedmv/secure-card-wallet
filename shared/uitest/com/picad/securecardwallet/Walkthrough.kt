@@ -224,6 +224,21 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         typeTag("restoreCodeField", code.lowercase()); tap("Unlock"); see("Create a PIN"); pin("2580"); pin("2580"); see("Renamed Visa")
     }
 
+    /** Signed in and unlocked with the PIN 2580. It ends the same way. */
+    fun forgotPin() = with(h) {
+        cloud.offline = true
+        tap("Notes"); tapTag("addButton"); type("Name", "Not synced yet"); tapTag("saveButton"); see("Not synced yet")
+        tap("Settings"); tap("Lock now"); repeat(5) { see("Enter PIN"); pin("0000") }; see("Too many attempts", part = true)
+        tap("Forgot PIN?"); see("You need your recovery code to get back in.", part = true); see("Anything that hasn't synced or been backed up is lost.", part = true); tap("Cancel"); see("Enter PIN")
+        tap("Forgot PIN?"); tap("Sign out"); see("Your items aren't backed up"); tap("Stay signed in"); see("Enter PIN"); assertFalse(sees("Not synced yet"))
+        cloud.offline = false; tap("Forgot PIN?"); tap("Sign out"); see("Continue with Email")
+        // Signing in isn't enough: nothing shows before the recovery code is right, and only then a new PIN can be chosen.
+        tap("Continue with Email"); tap("Already have an account? Sign in"); typeTag("field.email", me); typeTag("field.password", OtherDevice.PASSWORD); tap("Sign in")
+        see("Welcome back"); typeTag("restoreCodeField", RecoveryCode.generate()); tap("Unlock"); see("That code doesn't match your account."); assertFalse(sees("Create a PIN"))
+        typeTag("restoreCodeField", code); tap("Unlock"); see("Create a PIN"); assertFalse(sees("Forgot PIN?")); pin("2580"); pin("2580")
+        tap("Notes"); see("Not synced yet")
+    }
+
     fun wrongPins() = with(h) {
         tap("Settings"); tap("Lock now"); repeat(5) { see("Enter PIN"); pin("0000") }; see("Too many attempts", part = true)
         pin("2"); see("Too many attempts", part = true)

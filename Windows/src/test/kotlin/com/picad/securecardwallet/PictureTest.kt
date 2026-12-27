@@ -54,6 +54,8 @@ class PictureTest {
         Screen("Create a PIN", { seeded(); vault.lock.resetPin(); vault.lock.unlocked = false }) { see("Create a PIN") },
         Screen("Enter PIN", { seeded(locked = true) }) { see("Enter PIN"); pin("25") },
         Screen("Too many PINs", { seeded(locked = true) }) { repeat(5) { pin("0000") }; see("Too many attempts", part = true) },
+        Screen("Forgot PIN?", { seeded(locked = true) }) { tap("Forgot PIN?"); see("Forgot your PIN?") },
+        Screen("Forgot PIN, items not backed up", { seeded(locked = true) }) { app -> app.cloud.offline = true; tap("Forgot PIN?"); tap("Sign out"); see("Your items aren't backed up") },
         Screen("Cards", wallet()) { see("My Cards") },
         Screen("Cards, end of the list", wallet()) { tap("Cards"); ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(3) },
         Screen("Discount cards", wallet()) { tap("Discount cards"); see("Coffee Club") },

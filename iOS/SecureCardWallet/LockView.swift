@@ -9,15 +9,20 @@ struct LockView: View {
     @State private var firstEntry: String?
     @State private var message = ""
     @State private var settingUp = false
+    @State private var forgot = false
+    @State private var signingOut = false
 
     private var title: String { settingUp ? (firstEntry == nil ? "Create a PIN" : "Confirm PIN") : "Enter PIN" }
     private let rows = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
 
-    var body: some View {
-        VStack(spacing: 24) {
+    /// `small` is for short screens, where the keys matter more than the picture.
+    private func pad(small: Bool) -> some View {
+        VStack(spacing: small ? 12 : 24) {
             Spacer()
-            Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
-                .frame(width: 96, height: 96).appGlass(in: .circle)
+            if !small {
+                Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
+                    .frame(width: 96, height: 96).appGlass(in: .circle)
+            }
             Text(title).font(.title2.bold()).foregroundStyle(.primary)
             Text(message.isEmpty ? (settingUp ? "Your PIN protects your encrypted vault" : " ") : message)
                 .font(.footnote).foregroundStyle(.secondary).frame(height: 18)
@@ -25,6 +30,10 @@ struct LockView: View {
                 ForEach(0..<4, id: \.self) { i in
                     Circle().fill(i < entry.count ? Color.primary : Color.primary.opacity(0.2)).frame(width: 14, height: 14)
                 }
+            }
+            if !settingUp {
+                Button { forgot = true } label: { Text(signingOut ? "Backing up…" : "Forgot PIN?").font(.callout.weight(.semibold)).frame(minHeight: 44) }
+                    .buttonStyle(.borderless).disabled(signingOut).accessibilityIdentifier("forgotPIN")
             }
             Spacer()
             GlassEffectContainer(spacing: 20) {
@@ -45,10 +54,19 @@ struct LockView: View {
                     }
                 }
             }
-            Spacer(minLength: 30)
+            Spacer(minLength: small ? 8 : 30)
         }
-        .frame(maxWidth: .infinity)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) { pad(small: false); pad(small: true) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppBackground())
+        .signingOut(asking: $forgot, busy: $signingOut, title: "Forgot your PIN?", message: """
+            To choose a new PIN, sign out and sign in again. You need your recovery code to get back in. Without it, your items can't be recovered.
+
+            Signing out removes everything from this device. We try to back it up first and ask again if that doesn't work. Anything that hasn't synced or been backed up is lost.
+            """)
         .onAppear { settingUp = !lock.hasPIN }
         // The app locks when it goes to the background, where Face ID can't ask. So it asks once each time the app is in front again.
         .onChange(of: phase, initial: true) {

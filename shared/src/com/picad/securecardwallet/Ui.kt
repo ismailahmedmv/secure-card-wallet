@@ -78,8 +78,13 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
             when {
                 !account.signedIn -> WelcomeScreen(account, google, backup)
                 !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync, shares)
-                !lock.unlocked -> LockScreen(lock, onBiometric)
-                lock.changingPin -> LockScreen(lock, onBiometric, changing = true)
+                // The key starts the screen over when the app locks, so that an open "Change PIN" can't be finished without the PIN.
+                !lock.unlocked || lock.changingPin -> key(lock.unlocked) {
+                    val leave = rememberSignOut(store, lock, account, backup, google, sync)
+                    LockScreen(lock, onBiometric, changing = lock.unlocked, forgot = leave)
+                    SignOutDialogs(leave, "Forgot your PIN?", "To choose a new PIN, sign out and sign in again. You need your recovery code to get back in. Without it, your items can't be recovered.\n\n" +
+                        "Signing out removes everything from this device. We try to back it up first and ask again if that doesn't work. Anything that hasn't synced or been backed up is lost.")
+                }
                 else -> { MainScreen(store, lock, account, backup, google, sync, shares)
                     var notice by remember { mutableStateOf(store.unreadable) }
                     if (notice) AlertDialog(onDismissRequest = { notice = false }, title = { Text("Saved items couldn't be opened") },
@@ -101,7 +106,7 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
 }
 
 @Composable
-fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean = false) {
+fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean, forgot: SignOut) {
     var entry by remember { mutableStateOf("") }
     var first by remember { mutableStateOf<String?>(null) }
     var msg by remember { mutableStateOf("") }
@@ -113,7 +118,6 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean = f
     }
     val hint = when {
         setup -> "Your PIN protects your encrypted vault"
-        changing -> "Forgot it? Sign out, then sign in again to set a new one."
         else -> " "
     }
 
@@ -149,6 +153,7 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean = f
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 repeat(4) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < entry.length) White else White.copy(alpha = 0.2f))) }
             }
+            if (!setup) TextButton(onClick = forgot::ask, enabled = !forgot.busy, modifier = Modifier.padding(top = 12.dp).testTag("forgotPin")) { Text(if (forgot.busy) "Backing up…" else "Forgot PIN?") }
             Spacer(Modifier.weight(1f))
             listOf("123", "456", "789").forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) { row.forEach { c -> Key(c.toString()) { tap(c.toString()) } } }

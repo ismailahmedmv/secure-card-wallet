@@ -34,8 +34,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -229,6 +231,46 @@ fun RestoreScreen(account: AccountStore, backup: BackupManager, store: VaultStor
     }
 }
 
+/**
+ * Signing out of this device, from Settings and from "Forgot PIN?" on the lock screen. It asks first, then saves what is here
+ * to sync or the backup. When neither works it asks again, because signing out wipes this device.
+ */
+class SignOut(private val scope: CoroutineScope, private val save: suspend () -> Boolean, private val wipe: () -> Unit) {
+    var asking by mutableStateOf(false); private set
+    var busy by mutableStateOf(false); private set
+    var unsaved by mutableStateOf(false); private set
+
+    fun ask() { if (!busy) asking = true }
+    fun cancel() { asking = false; unsaved = false }
+    fun saveAndLeave() { asking = false; if (busy) return; busy = true; scope.launch {
+        // If the screen closes meanwhile, because the person got in after all, this stops here and nothing is wiped.
+        val saved = try { save() } finally { busy = false }
+        ensureActive()
+        if (saved) wipe() else unsaved = true } }
+    fun leaveAnyway() { unsaved = false; wipe() }
+}
+
+@Composable
+fun rememberSignOut(store: VaultStore, lock: LockManager, account: AccountStore, backup: BackupManager, google: GoogleAuthorizer, sync: SyncManager): SignOut {
+    val scope = rememberCoroutineScope()
+    return remember { SignOut(scope, save = {
+        while (sync.busy) delay(100)
+        val synced = sync.syncNow(store, account); val backedUp = backup.driveOn && backup.autoBackup(store, account, sync)
+        synced || backedUp || store.items.isEmpty() && !store.unreadable
+    }, wipe = { store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }) }
+}
+
+@Composable
+fun SignOutDialogs(leave: SignOut, title: String, text: String) {
+    if (leave.asking) AlertDialog(onDismissRequest = leave::cancel, title = { Text(title) }, text = { DialogText(text) },
+        confirmButton = { TextButton(onClick = leave::saveAndLeave) { Text("Sign out", color = Color(0xFFFF6B6B)) } },
+        dismissButton = { TextButton(onClick = leave::cancel) { Text("Cancel") } })
+    if (leave.unsaved) AlertDialog(onDismissRequest = leave::cancel, title = { Text("Your items aren't backed up") },
+        text = { DialogText("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") },
+        confirmButton = { TextButton(onClick = leave::leaveAnyway) { Text("Sign out anyway", color = Color(0xFFFF6B6B)) } },
+        dismissButton = { TextButton(onClick = leave::cancel) { Text("Stay signed in") } })
+}
+
 @Composable
 fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultStore, google: GoogleAuthorizer, lock: LockManager, sync: SyncManager, shares: ShareCenter,
                     row: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, Color, (@Composable () -> Unit), (() -> Unit)?) -> Unit,
@@ -256,16 +298,10 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     var currentIcon by remember { mutableStateOf(platform.currentIcon()) }; var themePicker by remember { mutableStateOf(false) }
     val themeSettings = LocalThemeSettings.current
     val s = account.session
-    var confirmSignOut by remember { mutableStateOf(false) }; var leaving by remember { mutableStateOf(false) }; var unsaved by remember { mutableStateOf(false) }
-    fun signOut() { store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
-    fun backUpAndSignOut() { if (leaving) return; leaving = true; scope.launch {
-        while (sync.busy) delay(100)
-        val synced = sync.syncNow(store, account); val backedUp = backup.driveOn && backup.autoBackup(store, account, sync)
-        leaving = false
-        if (synced || backedUp || store.items.isEmpty()) signOut() else unsaved = true } }
+    val leave = rememberSignOut(store, lock, account, backup, google, sync)
     section("Account") {
         row(Icons.Rounded.Person, s?.email?.ifBlank { "Signed in" } ?: "Signed in", LocalContentColor.current, { Text(s?.provider ?: "", color = Dim, fontSize = 13.sp) }, null)
-        row(Icons.AutoMirrored.Rounded.Logout, if (leaving) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { if (!leaving) confirmSignOut = true }
+        row(Icons.AutoMirrored.Rounded.Logout, if (leave.busy) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { leave.ask() }
         row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", Color(0xFFFF6B6B), {}) { if (!deleting) confirmDelete = true }
         deleteError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFFA94D), modifier = Modifier.padding(bottom = 8.dp).testTag("deleteError")) }
     }
@@ -297,14 +333,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         confirmButton = { TextButton(onClick = { platform.copySecret("Recovery code", account.recoveryCode ?: "", 120_000); showCode = false }) { Text("Copy") } },
         dismissButton = { TextButton(onClick = { showCode = false }) { Text("Close") } })
     restoreMsg?.let { m -> AlertDialog(onDismissRequest = { restoreMsg = null }, title = { Text("Restore") }, text = { DialogText(m) }, confirmButton = { TextButton(onClick = { restoreMsg = null }) { Text("OK") } }) }
-    if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false }, title = { Text("Sign out?") },
-        text = { DialogText("Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.") },
-        confirmButton = { TextButton(onClick = { confirmSignOut = false; backUpAndSignOut() }) { Text("Sign out", color = Color(0xFFFF6B6B)) } },
-        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } })
-    if (unsaved) AlertDialog(onDismissRequest = { unsaved = false }, title = { Text("Your items aren't backed up") },
-        text = { DialogText("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") },
-        confirmButton = { TextButton(onClick = { unsaved = false; signOut() }) { Text("Sign out anyway", color = Color(0xFFFF6B6B)) } },
-        dismissButton = { TextButton(onClick = { unsaved = false }) { Text("Stay signed in") } })
+    SignOutDialogs(leave, "Sign out?", "Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.")
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete your account?") },
         text = { DialogText("This deletes your account, your Google Drive backup and everything on this device. It can't be undone.") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; deleteAccount() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },

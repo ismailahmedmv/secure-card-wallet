@@ -33,6 +33,7 @@ final class FullTest: XCTestCase {
             start("-signedOut"); picture("welcome")
             tap(app.buttons["emailButton"]); picture("email")
             start("-resetPIN"); picture("create-pin")
+            for d in "25802580" { tap(app.buttons["key.\(d)"]) }; start(); picture("enter-pin"); tap(app.buttons["forgotPIN"]); picture("forgot-pin")
             start("-skipLock", "-empty"); picture("no-cards")
             start("-skipLock"); picture("cards")
             app.buttons["addButton"].tap(); picture("new-bank-card"); app.swipeUp(); picture("new-bank-card-end"); cancel()

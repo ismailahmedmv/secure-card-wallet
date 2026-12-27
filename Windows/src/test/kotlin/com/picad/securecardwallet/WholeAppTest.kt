@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,9 +66,30 @@ class WholeAppTest {
         Walkthrough(Hands(this), app.cloud, hasBiometrics = phone, back = { runOnUiThread { app.back() }; waitForIdle() }).steps(app)
     }
 
-    @Test fun everyScreenButtonAndSetting() = walk(phone = false) { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); eraseAndDeleteAccount() }
+    @Test fun everyScreenButtonAndSetting() = walk(phone = false) { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); forgotPin(); eraseAndDeleteAccount() }
     @Test fun everyScreenButtonAndSettingWithThePhonesOptions() = walk(phone = true) { signUp(); addEditDelete(); everySetting() }
     @Test fun wrongPinsHaveToWait() = walk(phone = false) { app -> signUp(); wrongPins(); app.clock += 31_000 }
+
+    @Test fun forgotPinWipesOnlyAfterAskingAndNeverUnlocks() = phoneTest {
+        val app = TestApp().seeded(locked = true); setContent { app.Content() }; val h = Hands(this); val v = app.vault; val all = v.store.items.size
+        app.cloud.offline = true
+        h.tap("Forgot PIN?"); h.tap("Sign out"); h.see("Your items aren't backed up"); assertTrue(v.store.items.size == all && v.lock.hasPin && v.account.signedIn && !v.lock.unlocked)
+        h.tap("Sign out anyway"); h.see("Continue with Email")
+        assertTrue("nothing is left here", v.store.items.isEmpty() && !v.lock.hasPin && v.account.recoveryCode == null && !v.account.signedIn && !v.lock.unlocked)
+        assertTrue("signing out isn't deleting", v.store.tombstones.isEmpty() && app.cloud.account("alex@example.com") != null)
+    }
+    /** The person remembers the PIN, or uses a finger, while the app is still saving. */
+    @Test fun unlockingStopsForgotPin() = phoneTest {
+        val app = TestApp().seeded(locked = true); setContent { app.Content() }; val h = Hands(this); val v = app.vault
+        runBlocking { v.sync.paused { h.tap("Forgot PIN?"); h.tap("Sign out"); h.see("Backing up…"); h.pin("2580"); h.see("My Cards") } }
+        mainClock.advanceTimeBy(5000); waitForIdle(); Thread.sleep(500); waitForIdle()
+        h.see("My Cards"); assertTrue(v.store.items.isNotEmpty() && v.lock.hasPin && v.account.signedIn)
+    }
+    @Test fun lockingStopsAPinChange() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
+        h.tap("Settings"); h.tap("Change PIN"); h.pin("2580"); h.see("Choose a new PIN"); runOnUiThread { app.vault.lock.lock() }; waitForIdle()
+        h.see("Enter PIN"); h.pin("1111"); h.see("Incorrect PIN"); assertTrue(!app.vault.lock.unlocked)
+    }
 
     @Test fun aListIsWhereYouLeftIt() = phoneTest {
         val app = TestApp().seeded(items = (10..60).map { VaultItem(kind = ItemKind.BANK_CARD, title = "Card $it", number = "4111 1111 1111 1111") }); setContent { app.Content() }

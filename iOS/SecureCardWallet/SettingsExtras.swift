@@ -11,7 +11,6 @@ struct AccountSection: View {
     @Environment(ShareCenter.self) private var shares
     @State private var confirmSignOut = false
     @State private var signingOut = false
-    @State private var confirmUnsaved = false
     @State private var confirmDelete = false
 
     var body: some View {
@@ -28,13 +27,8 @@ struct AccountSection: View {
         }.disabled(signingOut || account.deleting)
         SignInMethodsSection().disabled(account.deleting)
         SyncSection()
-        .confirmationDialog("Sign out? Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Back up & sign out", role: .destructive) { Task { await signOut() } }
-        }
-        .alert("Your items aren't backed up", isPresented: $confirmUnsaved) {
-            Button("Sign out anyway", role: .destructive) { wipeAndSignOut() }
-            Button("Stay signed in", role: .cancel) {}
-        } message: { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") }
+        .signingOut(asking: $confirmSignOut, busy: $signingOut, title: "Sign out?",
+                    message: "Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.")
         .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
         }
@@ -64,13 +58,6 @@ struct AccountSection: View {
         case .failed(let message): account.errorMessage = message
         }
     }
-    @MainActor private func wipeAndSignOut() { store.eraseAll(); lock.resetPIN(); account.signOut(); sync.leave(); lock.lock() }
-    /// Wipes this device only when its items were just synced or backed up. Otherwise it asks again first.
-    @MainActor private func signOut() async {
-        guard !signingOut else { return }
-        signingOut = true; defer { signingOut = false }
-        if await Self.syncAndBackUp(store: store, account: account, sync: sync, backup: backup) { wipeAndSignOut() } else { confirmUnsaved = true }
-    }
     /// Returns whether the items on this device are now stored in at least one of the two places, or there are none.
     /// If this device joined a synced wallet and still couldn't sync, the backup stays as it is, because it may hold items that aren't here yet.
     @MainActor static func syncAndBackUp(store: VaultStore, account: AccountStore, sync: SyncManager, backup: BackupManager) async -> Bool {
@@ -81,6 +68,50 @@ struct AccountSection: View {
                await backup.backupNow(items: items, uid: s.uid, code: code, interactive: false) { saved = true }
         } while store.items != items
         return saved || items.isEmpty
+    }
+}
+
+/// Signing out of this device, from Settings and from "Forgot PIN?" on the lock screen. It asks first, then saves what is here to sync
+/// or a backup. When neither works it asks again, because signing out wipes this device.
+private struct SigningOut: ViewModifier {
+    @Environment(AccountStore.self) private var account
+    @Environment(VaultStore.self) private var store
+    @Environment(LockManager.self) private var lock
+    @Environment(BackupManager.self) private var backup
+    @Environment(SyncManager.self) private var sync
+    @Binding var asking: Bool
+    @Binding var busy: Bool
+    let title: String
+    let message: String
+    @State private var unsaved = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert(title, isPresented: $asking) {
+                Button("Sign out", role: .destructive) { Task { await saveAndLeave() } }.accessibilityIdentifier("confirmSignOut")
+                Button("Cancel", role: .cancel) {}
+            } message: { Text(message) }
+            .alert("Your items aren't backed up", isPresented: $unsaved) {
+                Button("Sign out anyway", role: .destructive) { leave() }
+                Button("Stay signed in", role: .cancel) {}
+            } message: { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") }
+    }
+
+    /// Wipes this device only when its items were just synced or backed up. Otherwise it asks again first.
+    @MainActor private func saveAndLeave() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        let wasLocked = !lock.isUnlocked
+        let saved = await AccountSection.syncAndBackUp(store: store, account: account, sync: sync, backup: backup)
+        if wasLocked && lock.isUnlocked { return }   // remembered the PIN after all: nothing is wiped
+        if saved { leave() } else { unsaved = true }
+    }
+    @MainActor private func leave() { store.eraseAll(); lock.resetPIN(); account.signOut(); sync.leave(); lock.lock() }
+}
+
+extension View {
+    func signingOut(asking: Binding<Bool>, busy: Binding<Bool>, title: String, message: String) -> some View {
+        modifier(SigningOut(asking: asking, busy: busy, title: title, message: message))
     }
 }
 

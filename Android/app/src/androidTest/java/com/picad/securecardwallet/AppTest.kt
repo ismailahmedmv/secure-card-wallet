@@ -53,7 +53,7 @@ class AppTest {
     private fun AndroidComposeUiTest<MainActivity>.back() { runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle() }
     private fun walk(steps: Walkthrough.() -> Unit) = app { Walkthrough(hands(), cloud, hasBiometrics = true, back = { back() }).steps() }
 
-    @Test fun everyScreenButtonAndSetting() = walk { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); eraseAndDeleteAccount() }
+    @Test fun everyScreenButtonAndSetting() = walk { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); forgotPin(); eraseAndDeleteAccount() }
     @Test fun wrongPinsHaveToWait() = walk { signUp(); wrongPins() }
 
     /** Turning the phone must not lock the app or lose what was typed. */

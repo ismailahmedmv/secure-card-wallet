@@ -202,6 +202,7 @@ final class SecureCardWalletTests: XCTestCase {
         StubServer.answer = { sent = ($0, $1); return reply }; defer { StubServer.answer = nil }
         try await api.revokeApple(idToken: "id", authorizationCode: "code")
         XCTAssertEqual(sent?.0.url?.absoluteString, "https://identitytoolkit.googleapis.com/v2/accounts:revokeToken?key=k"); XCTAssertEqual(sent?.0.httpMethod, "POST")
+        XCTAssertEqual(sent?.0.timeoutInterval, 10)   // an account deletion waits for it
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(sent?.1)), ["providerId": "apple.com", "tokenType": "CODE", "token": "code", "idToken": "id"])
         reply = (400, #"{"error":{"message":"INVALID_ID_TOKEN"}}"#)
         do { try await api.revokeApple(idToken: "id", authorizationCode: "code"); XCTFail("refused") } catch { XCTAssertEqual(error as? AuthError, .server("INVALID_ID_TOKEN")) }

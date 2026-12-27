@@ -409,13 +409,15 @@ final class SyncTests: XCTestCase {
     }
 }
 
-/// Answers the requests of the mock account ("Bearer t"), sign-in requests and the one for the remote switches. `reply` is a status and a body, or nil for no connection.
+/// Answers the requests of the test accounts (their tokens begin with "t", their API key is "k"), sign-in requests and the one for the remote switches.
+/// `reply` is a status and a body, or nil for no connection.
 final class StubServer: URLProtocol {
     static var reply: (Int, String)?
     /// Set this to answer each request differently. It also gets the body, which URLSession passes on as a stream.
     static var answer: ((URLRequest, Data) -> (Int, String)?)?
     override class func canInit(with request: URLRequest) -> Bool {
-        request.value(forHTTPHeaderField: "Authorization") == "Bearer t" || request.url?.host == "identitytoolkit.googleapis.com" || request.url == RemoteSwitches.url
+        request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer t") == true || request.url?.query == "key=k"
+            || request.url?.host == "identitytoolkit.googleapis.com" || request.url == RemoteSwitches.url
     }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {

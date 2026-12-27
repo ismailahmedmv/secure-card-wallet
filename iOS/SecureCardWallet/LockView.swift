@@ -31,6 +31,7 @@ struct LockView: View {
                     Circle().fill(i < entry.count ? Color.primary : Color.primary.opacity(0.2)).frame(width: 14, height: 14)
                 }
             }
+            .accessibilityElement(children: .ignore).accessibilityLabel("\(entry.count) of 4 digits entered")
             if !settingUp {
                 Button { forgot = true } label: { Text(signingOut ? "Backing up…" : "Forgot PIN?").font(.callout.weight(.semibold)).frame(minHeight: 44) }
                     .buttonStyle(.borderless).disabled(signingOut).accessibilityIdentifier("forgotPIN")
@@ -68,6 +69,14 @@ struct LockView: View {
             Signing out removes everything from this device. We try to back it up first and ask again if that doesn't work. Anything that hasn't synced or been backed up is lost.
             """)
         .onAppear { settingUp = !lock.hasPIN }
+        .task(id: lock.failedAttempts) {   // counts the wait down, also when the app was closed meanwhile
+            guard lock.hasPIN, lock.secondsLeft() > 0 else { return }
+            while lock.secondsLeft() > 0 {
+                message = Self.waitMessage(lock.secondsLeft())
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            message = ""
+        }
         // The app locks when it goes to the background, where Face ID can't ask. So it asks once each time the app is in front again.
         .onChange(of: phase, initial: true) {
             if phase == .background { asked = false }

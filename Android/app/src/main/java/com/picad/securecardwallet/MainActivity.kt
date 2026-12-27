@@ -62,7 +62,7 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
     }
 
     override fun signOut() {
-        runCatching { Identity.getAuthorizationClient(this) }
+        runCatching { Identity.getSignInClient(this).signOut() }   // so the next sign-in can choose another account
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

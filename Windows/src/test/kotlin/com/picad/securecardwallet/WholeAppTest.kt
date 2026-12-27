@@ -68,7 +68,41 @@ class WholeAppTest {
 
     @Test fun everyScreenButtonAndSetting() = walk(phone = false) { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); forgotPin(); eraseAndDeleteAccount() }
     @Test fun everyScreenButtonAndSettingWithThePhonesOptions() = walk(phone = true) { signUp(); addEditDelete(); everySetting() }
-    @Test fun wrongPinsHaveToWait() = walk(phone = false) { app -> signUp(); wrongPins(); app.clock += 31_000 }
+    @Test fun wrongPinsHaveToWait() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
+        Walkthrough(h, app.cloud, hasBiometrics = false, back = {}).wrongPins()
+        app.clock += 10_000; mainClock.advanceTimeBy(2000); h.see("Too many attempts. Try again in 20 s.")
+        app.clock += 21_000; mainClock.advanceTimeBy(2000); h.gone("Too many attempts", part = true); h.pin("2580"); h.see("My Cards")
+    }
+
+    @Test fun digitsLandWhereTheyAreTyped() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this); h.tapTag("addButton")
+        fun field(label: String) = onNode(hasSetTextAction() and hasText(label))
+        fun typed(label: String) = field(label).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        "5123456789012346".forEach { field("Card number").performTextInput("$it"); waitForIdle() }; org.junit.Assert.assertEquals("5123 4567 8901 2346", typed("Card number"))
+        "1234".forEach { field("Expiry (MM/YY)").performTextInput("$it"); waitForIdle() }; org.junit.Assert.assertEquals("12/34", typed("Expiry (MM/YY)"))
+        field("Card number").performTextInputSelection(androidx.compose.ui.text.TextRange(2)); field("Card number").performTextInput("9"); waitForIdle()
+        org.junit.Assert.assertEquals("a digit in the middle", "5192 3456 7890 1234 6", typed("Card number"))
+        field("Card number").performTextInput("8"); waitForIdle(); org.junit.Assert.assertEquals("5198 2345 6789 0123 46", typed("Card number"))
+    }
+    /** Leaving the app doesn't give a second look. */
+    @Test fun aOneTimeShareOpensOnce() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this); app.cloud.account("alex@example.com")!!.confirmed = true
+        val friend = OtherDevice().apply { signUp("sam@example.com"); newWallet(); app.cloud.account("sam@example.com")!!.confirmed = true }
+        kotlinx.coroutines.runBlocking { app.vault.account.freshToken(renew = true); app.vault.shares.refresh(app.vault.account); friend.account.freshToken(renew = true)
+            assertTrue(friend.shares.message, friend.shares.send(friend.add(ItemKind.NOTE, "Look once"), "alex@example.com", true, friend.account)); app.vault.shares.refresh(app.vault.account) }
+        h.tap("Settings"); h.tap("Shared with me"); h.tap("Secure Note from sam@example.com"); h.see("Look once")
+        runOnUiThread { app.vault.lock.lock() }; h.see("Enter PIN"); h.pin("2580"); h.tap("Cards"); h.see("My Cards")
+        h.until("the share is gone") { app.cloud.docs.keys.none { it.startsWith("shares/") } }
+        kotlinx.coroutines.runBlocking { app.vault.shares.refresh(app.vault.account) }; assertTrue(app.vault.shares.inbox.isEmpty())
+    }
+    /** The rules on the server refuse very long items. That mustn't stop the others. */
+    @Test fun aVeryLongNoteDoesNotStopSync() = phoneTest {
+        val app = TestApp().seeded(items = emptyList()); setContent { app.Content() }; val h = Hands(this)
+        app.vault.store.upsert(VaultItem(kind = ItemKind.NOTE, title = "Whole book", notes = "word ".repeat(12_000))); app.vault.store.upsert(VaultItem(kind = ItemKind.NOTE, title = "Short"))
+        h.tap("Settings"); h.tap("Sync now"); h.see("\"Whole book\" is too long to sync", part = true)
+        org.junit.Assert.assertEquals(1, app.cloud.docs.keys.count { "/items/" in it })
+    }
 
     @Test fun forgotPinWipesOnlyAfterAskingAndNeverUnlocks() = phoneTest {
         val app = TestApp().seeded(locked = true); setContent { app.Content() }; val h = Hands(this); val v = app.vault; val all = v.store.items.size
@@ -96,7 +130,7 @@ class WholeAppTest {
         val h = Hands(this); val list = { onAllNodes(hasScrollToNodeAction()).onFirst() }
         list().performScrollToNode(hasText("Card 45")); h.tap("Card 45"); h.see("Card number"); h.tapIcon("Back")
         onNodeWithText("Card 45").assertIsDisplayed()
-        onNode(hasSetTextAction() and hasText("Search")).performTextReplacement("Card 2"); waitForIdle(); h.tap("Card 25"); h.see("Card number"); h.tapIcon("Back")
+        h.typeTag("searchField", "Card 2"); list().performScrollToNode(hasText("Card 25")); h.tap("Card 25"); h.see("Card number"); h.tapIcon("Back")
         onNodeWithText("Card 25").assertExists(); assertTrue("still searching", onAllNodesWithText("Card 45").fetchSemanticsNodes().isEmpty())
     }
     @Test fun whatSyncBringsIsNotSentAgain() = phoneTest {

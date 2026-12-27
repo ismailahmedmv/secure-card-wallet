@@ -108,6 +108,11 @@ data class RemoteRecord(val updated: Long, val deleted: Boolean, val box: String
 data class SyncPlan(val applyLocal: List<PortableItem>, val removeLocal: List<String>, val push: List<PortableItem>, val pushDeletes: Map<String, Long>)
 
 object SyncPlanner {
+    /** Items that were changed, added or deleted here while a sync was running. What the server had doesn't replace them. The next sync compares them again. */
+    fun changedMeanwhile(before: List<VaultItem>, now: List<VaultItem>): Set<String> {
+        val old = before.associateBy { it.id }; val new = now.associateBy { it.id }
+        return (old.keys + new.keys).filter { old[it] != new[it] }.toSet()
+    }
     fun plan(local: List<PortableItem>, tombstones: Map<String, Long>, remote: Map<String, RemoteRecord>, decrypt: (RemoteRecord) -> PortableItem?, restored: Set<String> = emptySet()): SyncPlan {
         val apply = mutableListOf<PortableItem>(); val remove = mutableListOf<String>(); val push = mutableListOf<PortableItem>(); val del = mutableMapOf<String, Long>()
         val byId = local.groupBy { it.id }.mapValues { (_, v) -> v.maxBy { it.updated } }
@@ -157,6 +162,8 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
     }
 
     companion object {
+        /** The server refuses an item whose sealed text is this long (firestore.rules). About 44,000 letters. */
+        private const val MAX_BOX = 60_000
         const val PAUSED = "Sync is paused for maintenance."
         fun meta(uid: String, fs: Firestore): Meta? {
             val f = fs.get("vaults/$uid") ?: return null
@@ -196,6 +203,7 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
             if (disabled) { status = null; return false }
             val token = account.freshToken() ?: throw SyncException("Sign in again to sync.")
             val before = store.items; val local = before.map(PortableItem::of); val tombs = store.tombstones.toMap(); val restored = store.restored
+            val tooLong = mutableListOf<PortableItem>()
             val result = withContext(Dispatchers.IO) {
                 val fs = Firestore(token)
                 var meta = meta(uid, fs)
@@ -209,28 +217,36 @@ class SyncManager(private val prefs: Prefs, private val offForTests: Boolean = f
                 val key = SyncCrypto.key(code, meta.salt)
                 val remote = fs.list("vaults/$uid/items").associate { (id, f) -> id to RemoteRecord(Firestore.int(f, "updated"), Firestore.bool(f, "deleted"), Firestore.str(f, "box") ?: "") }
                 val plan = SyncPlanner.plan(local, tombs, remote, { r -> SyncCrypto.open(r.box, key)?.let { PortableItem.decode(it.decodeToString()) } }, restored)
-                plan.push.forEach { p -> fs.set("vaults/$uid/items/${p.id}", JSONObject().put("box", Firestore.str(SyncCrypto.seal(PortableItem.encode(p).toByteArray(), key)))
-                    .put("updated", Firestore.int(p.updated)).put("deleted", Firestore.bool(false))) }
+                plan.push.forEach { p ->
+                    val box = SyncCrypto.seal(PortableItem.encode(p).toByteArray(), key)
+                    if (box.length >= MAX_BOX) tooLong += p   // the others still sync
+                    else fs.set("vaults/$uid/items/${p.id}", JSONObject().put("box", Firestore.str(box)).put("updated", Firestore.int(p.updated)).put("deleted", Firestore.bool(false)))
+                }
                 plan.pushDeletes.forEach { (id, t) -> fs.set("vaults/$uid/items/$id", JSONObject().put("box", Firestore.str("")).put("updated", Firestore.int(t)).put("deleted", Firestore.bool(true))) }
                 plan
             }
             if (result == null) { needsCode = true; status = "Sync paused: enter the recovery code you use on your other devices."; return false }
             needsCode = false; val untouched = store.items === before
-            store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored, result.push)
-            if (result.applyLocal.isNotEmpty() || result.removeLocal.isNotEmpty()) store.applySync(result.applyLocal.mapNotNull { it.toVaultItem() }, result.removeLocal.toSet())
+            store.clearTombstones(result.pushDeletes.keys); store.clearRestored(restored, result.push - tooLong.toSet())
+            val changed = SyncPlanner.changedMeanwhile(before, store.items)
+            val apply = result.applyLocal.mapNotNull { it.toVaultItem() }.filter { it.id !in changed }; val remove = result.removeLocal.toSet() - changed
+            if (apply.isNotEmpty() || remove.isNotEmpty()) store.applySync(apply, remove)
             if (untouched) settled = store.items
             if (joining == uid) saveJoining(null)
             lastSync = System.currentTimeMillis(); prefs.edit().putLong("sync.last", lastSync).apply()
-            val n = result.applyLocal.size + result.removeLocal.size
-            status = if (n > 0) "Synced — $n change${if (n == 1) "" else "s"} from your other devices." else null
-            return true
-        } catch (e: Exception) { status = "Sync will retry: " + (e.message ?: "network error"); return false } finally { busy = false }
+            val n = apply.size + remove.size
+            status = if (tooLong.isNotEmpty()) "\"${tooLong[0].title}\" is too long to sync, so it is only on this device. Make it shorter to sync it."
+                else if (n > 0) "Synced — $n change${if (n == 1) "" else "s"} from your other devices." else null
+            return tooLong.isEmpty()
+        } catch (e: CancellationException) { throw e }   // the app was locked meanwhile
+        catch (e: Exception) { status = "Sync will retry: " + (e.message ?: "network error"); return false } finally { busy = false }
     }
 
-    suspend fun deleteRemote(account: AccountStore) {
-        if (offForTests) return   // deleting must work even while sync is switched off
-        val uid = account.session?.uid ?: return; val t = account.freshToken() ?: return
-        runCatching { deleteRemote(uid, t) }
+    /** Returns false when something is left. A new recovery code can't open what is left. */
+    suspend fun deleteRemote(account: AccountStore): Boolean {
+        if (offForTests) return true   // deleting must work even while sync is switched off
+        val uid = account.session?.uid ?: return false; val t = account.freshToken() ?: return false
+        return runCatching { deleteRemote(uid, t) }.isSuccess
     }
     /** Same, for deleting the account: throws when something couldn't be deleted. */
     suspend fun deleteRemote(uid: String, t: String) {
@@ -309,7 +325,7 @@ fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, shares: Sha
     }
     if (confirmFresh) AlertDialog(onDismissRequest = { confirmFresh = false }, title = { Text("Start with an empty wallet?") },
         text = { DialogText("Items synced from your other devices can't be recovered without the code.") },
-        confirmButton = { TextButton(onClick = { confirmFresh = false; scope.launch { shares.removeKeys(account); sync.deleteRemote(account); onFresh() } }) { Text("Start fresh", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = { confirmFresh = false; error = null; scope.launch { shares.removeKeys(account); if (sync.deleteRemote(account)) onFresh() else error = "Couldn't start fresh. Check your internet connection and try again." } }) { Text("Start fresh", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { confirmFresh = false }) { Text("Cancel") } })
 }
 

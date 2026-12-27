@@ -141,7 +141,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         tapLast("Delete"); see("Delete \"Wi-Fi\"?"); tapLast("Delete"); see("No notes")
 
         // search
-        tap("Cards"); tap("Bank cards"); type("Search", "main"); see("Main Visa"); type("Search", "zzz"); gone("Main Visa"); type("Search", ""); see("Main Visa")
+        tap("Cards"); tap("Bank cards"); typeTag("searchField", "main"); see("Main Visa"); typeTag("searchField", "zzz"); see("Nothing found"); gone("Main Visa"); typeTag("searchField", ""); see("Main Visa")
     }
 
     fun everySetting() = with(h) {

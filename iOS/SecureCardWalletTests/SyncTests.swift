@@ -28,6 +28,12 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(plan.applyLocal.map(\.title), ["remote-new", "remote-only"])
     }
 
+    func testWhatChangedHereMeanwhileStays() {
+        let same = VaultItem(kind: .note, title: "same"), edited = VaultItem(kind: .note, title: "a"), deleted = VaultItem(kind: .note, title: "gone"), added = VaultItem(kind: .note, title: "new")
+        var later = edited; later.title = "b"
+        XCTAssertEqual(SyncPlanner.changedMeanwhile(before: [same, edited, deleted], now: [same, later, added]), Set([edited, deleted, added].map { $0.id.uuidString.lowercased() }))
+    }
+
     func testDeletionsPropagate() {
         let plan = SyncPlanner.plan(local: [p("a", 10)], tombstones: ["b": 200, "d": 5],
                                     remote: ["a": rec(nil, 20, deleted: true), "b": rec(p("b", 100), 100), "d": rec(p("d", 50, title: "edited later"), 50)], decrypt: dec)

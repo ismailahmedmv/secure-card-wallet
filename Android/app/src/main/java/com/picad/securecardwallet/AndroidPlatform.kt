@@ -32,6 +32,7 @@ import javax.crypto.SecretKey
 class AndroidPlatform(private val ctx: Context) : Platform {
     /** False on phones without a fingerprint or face sensor. */
     override val hasBiometrics = BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+    override val biometricsReady get() = BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
     override val canShareText = true
     override val keyStorage = "held in the Android Keystore"
     override val appVersion: String = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""

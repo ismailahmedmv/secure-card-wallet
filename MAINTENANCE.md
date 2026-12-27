@@ -28,17 +28,17 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 1. **Update tools.** In `ci.yml` and `testflight.yml`, change `xcode-27` to the newest Xcode machine that GitHub offers. In `Android/`, update the Gradle wrapper (`./gradlew wrapper --gradle-version <latest>`) and the plugin versions in `Android/build.gradle.kts` to the newest stable releases that support the new target SDK.
 2. **Update libraries, on purpose.** Bump each version in `Android/app/build.gradle.kts` and `Windows/build.gradle.kts` to its newest stable release (both compile `shared/`, so keep Kotlin and Compose in step), and Google Sign-In's `exactVersion` in `iOS/project.yml`. Skip any that need code changes unless the old one stops working.
 3. **Raise the targets.** Android: `compileSdk` and `targetSdk`. Read Google's "behavior changes" page for that Android version first.
-4. **Bump versions.** Android: `versionCode` +1 and `versionName`. iOS: `MARKETING_VERSION` if it's a new release (the TestFlight workflow numbers its builds itself).
+4. **Pick the new version**, for example 1.2.0. The Release workflow puts it in every app and numbers the builds itself. The version in the project files is only what test builds show.
 5. **Test.** On GitHub, open Actions, choose Tests, then Run workflow. `scripts/test.sh` runs the same tests on a computer.
    For Windows, run the Windows package workflow, which tests first.
-6. **Build and upload.** `scripts/release.sh android` makes the signed `.aab`. For iPhone, iPad and Mac, run the TestFlight workflow (below).
-7. **Release.** Internal testing first, then production, in Play Console and App Store Connect. Follow the steps in [RELEASE-CHECKS.md](RELEASE-CHECKS.md), which include a security review before and two checks after.
+6. **Build and upload.** Run the Release workflow with that version. It includes step 5, and the two upload workflows below.
+7. **Release.** Internal testing first, then production, in Play Console and App Store Connect. In Play Console, promote the build that was tested, so its number stays the highest. Follow the steps in [RELEASE-CHECKS.md](RELEASE-CHECKS.md), which include a security review before and two checks after.
 
 ## iPhone and iPad builds for TestFlight
 
 The TestFlight workflow (`.github/workflows/testflight.yml`) tests the app, then signs it with Apple's cloud certificate and uploads it. If a test fails, nothing is uploaded. The build goes to TestFlight only. It is not sent for review or released.
 
-To run it: Actions, TestFlight, Run workflow (branch `main`). It needs no approval, so start it only when a build should go to TestFlight. Builds are numbered 100 plus the run number.
+To run it: Actions, TestFlight, Run workflow (branch `main`). It needs no approval, so start it only when a build should go to TestFlight. For a new version use the Release workflow, which runs this one. Builds are numbered by the minutes since 1 December 2026, so a newer build always has a higher number.
 
 Set-up, once, in the repository's Settings, Environments, New environment, named `testflight`:
 
@@ -49,6 +49,50 @@ Set-up, once, in the repository's Settings, Environments, New environment, named
 Don't add them as repository secrets: workflows on any branch could then read them.
 
 The key is an App Store Connect **team** key with the **Admin** role, which cloud signing needs. A team key works for every app in the account and can't be limited to one, so use a key made only for GitHub, and revoke it in App Store Connect if it could have been seen. The key doesn't expire, and Apple renews the cloud certificate.
+
+## Android builds for Google Play testing
+
+The Google Play testing workflow (`.github/workflows/play-testing.yml`) tests the app, builds the release bundle, then signs it with the upload key and puts it on the **internal testing** track. If a test fails, nothing is uploaded. It can't release to everyone: the script only names the internal track, and its Google account may only release to testing tracks.
+
+To run it: Actions, Google Play testing, Run workflow (branch `main`). For a new version use the Release workflow, which runs this one. Builds are numbered by the minutes since 1 December 2026, because Google Play only takes a higher number than every earlier one. So don't upload one by hand with a higher number than that. If a store review is under way, the upload stops instead of cancelling it.
+
+No Google key is stored. GitHub vouches for each run and Google gives it a 10-minute pass, but only for this repository, branch `main` and the environment `play-testing`.
+
+Set-up on Google's side, once, by an owner of the Google Cloud project that holds the service account. Open Cloud Shell (shell.cloud.google.com), fill in the first two lines and paste the block. It's free. If Google asks for a billing account or a card, stop.
+
+```bash
+(
+PROJECT=your-project-id
+ACCOUNT=the-service-account-email
+REPO=1485505560
+set -eu
+gcloud services enable androidpublisher.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project="$PROJECT"
+gcloud iam workload-identity-pools create secure-card-wallet --project="$PROJECT" --location=global --display-name="Secure Card Wallet"
+gcloud iam workload-identity-pools providers create-oidc github --project="$PROJECT" \
+  --location=global --workload-identity-pool=secure-card-wallet \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping='google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
+  --attribute-condition="assertion.repository_id=='$REPO' && assertion.ref=='refs/heads/main' && assertion.environment=='play-testing'"
+NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+POOL="projects/$NUMBER/locations/global/workloadIdentityPools/secure-card-wallet"
+gcloud iam service-accounts add-iam-policy-binding "$ACCOUNT" --project="$PROJECT" --condition=None \
+  --role=roles/iam.workloadIdentityUser --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/$REPO" > /dev/null
+echo "PLAY_SERVICE_ACCOUNT:   $ACCOUNT"
+echo "PLAY_IDENTITY_PROVIDER: $POOL/providers/github"
+)
+```
+
+1485505560 is this repository's number on GitHub. Unlike its name, nobody else can ever get it. The block is safe in a project that other apps use: it only adds. This app gets a trust pool of its own, so it can't change or widen another app's, and the block stops at the first error, for example if a pool with this name is already there.
+
+Set-up on GitHub's side, once, in the repository's Settings, Environments, New environment, named `play-testing`:
+
+- Deployment branches and tags: Selected branches and tags, `main` only. Do this before adding any secret, and don't loosen it.
+- Environment secrets, from the block above: `PLAY_IDENTITY_PROVIDER` and `PLAY_SERVICE_ACCOUNT`. They give no access by themselves. As secrets, they stay out of the public logs.
+- Environment secrets for signing: `ANDROID_KEYSTORE_BASE64` (on the Mac, `base64 -i <keystore file> | pbcopy` copies it), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+
+Don't add them as repository secrets: workflows on any branch could then read them. Check changes to the workflows and the scripts they run before they are merged.
+
+Before storing the upload key, check in Play Console (the Play app signing page) that the app signing key certificate and the upload key certificate have different fingerprints. If they are the same, don't put the key on GitHub: it would be the app's real signing key. If they differ, a leaked upload key can't change the app by itself, because uploading also needs access to the Play account, and the account owner can have Google replace it (same page, "Request upload key reset"). Keep a backup of the key either way.
 
 ## Keeping iOS package versions exact
 
@@ -61,4 +105,4 @@ Google Sign-In is pinned, but the small packages it pulls in still follow versio
 
 ## What needs whom
 
-Tests and TestFlight builds run on GitHub Actions, and TestFlight builds upload by themselves when the tests pass. Signed Android builds still use `scripts/release.sh` on a computer that has the signing files. Store submissions, new terms and paid account renewals need the account owner.
+Tests and TestFlight builds run on GitHub Actions, and TestFlight and Google Play testing builds upload by themselves when the tests pass. Store submissions, new terms and paid account renewals need the account owner.

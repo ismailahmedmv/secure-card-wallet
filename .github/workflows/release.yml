@@ -1,0 +1,116 @@
+# One button from a version number to our own testers, on every platform: tests, builds, signs, uploads to TestFlight and
+# Google Play's internal testing, makes the signed Windows copy and tags the commit.
+# Start it: Actions, Release, Run workflow, or scripts/release.sh start 1.2.0. How it all fits: RELEASE-CHECKS.md.
+# It can't reach the stores. If a part fails, choose "Re-run failed jobs": what is done isn't done again.
+# Free: standard machines, and skipped while the repository is private.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 1.2.0
+        type: string
+        required: true
+      platforms:
+        description: Platforms (apple = iPhone, iPad and Mac)
+        type: choice
+        options: [all, android, apple, windows]
+        default: all
+      dry_run:
+        description: "Dry run: do everything except the uploads and the tags"
+        type: boolean
+        default: false
+
+run-name: ${{ inputs.dry_run && 'Dry run of' || 'Release' }} ${{ inputs.version }} (${{ inputs.platforms }})
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release   # one at a time
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build_number: ${{ steps.plan.outputs.build_number }}   # made once, so every platform and every new try has the same
+      build: ${{ steps.plan.outputs.build }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test the release rules
+        run: python3 -I scripts/release-steps.py test
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PLATFORMS: ${{ inputs.platforms }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 -I scripts/release-steps.py plan
+
+  android:
+    name: Android
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.build), 'android') }}
+    permissions:
+      contents: read
+      id-token: write   # for the upload job's sign-in to Google
+    uses: ./.github/workflows/play-testing.yml
+    with:
+      version: ${{ inputs.version }}
+      build_number: ${{ needs.plan.outputs.build_number }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit   # needed for the upload job to read its own environment's secrets. The repository itself has none
+
+  apple:
+    name: Apple
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.build), 'apple') }}
+    uses: ./.github/workflows/testflight.yml
+    with:
+      version: ${{ inputs.version }}
+      build_number: ${{ needs.plan.outputs.build_number }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit
+
+  # Only makes the signed copy and keeps it with this run. It isn't sent to anyone or to the Microsoft Store.
+  windows:
+    name: Windows
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.build), 'windows') }}
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ inputs.version }}
+
+  # It can write tags, so it runs nothing but the script. It also runs when another platform failed.
+  mark-sent:
+    name: Tag what testers have
+    needs: [plan, android, apple, windows]
+    if: ${{ !cancelled() && needs.plan.outputs.dry_run == 'false' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PLATFORMS: ${{ inputs.platforms }}
+          BUILD_NUMBER: ${{ needs.plan.outputs.build_number }}
+          SENT: >-
+            [${{ needs.android.outputs.uploaded == 'true' && '"android",' || '' }}
+            ${{ needs.apple.outputs.uploaded == 'true' && '"apple",' || '' }}
+            ${{ needs.windows.result == 'success' && '"windows",' || '' }} ""]
+        run: python3 -I scripts/release-steps.py mark

@@ -24,6 +24,7 @@ These files are kept out of git and must be placed by hand:
 - Every test: `scripts/test.sh` (Android anywhere; iOS too when run on a Mac). Pass `android`, `ios`, `ios-unit`, `ios-ui`, `ipad` or `mac` to run one part.
 - The full test before a release, using the whole app like a person would: `scripts/full-test.sh` (see `RELEASE-CHECKS.md`).
 - Windows: see [Windows/README.md](Windows/README.md). A change in `shared/` needs both the Android and the Windows tests.
+- A release to our own testers, on every platform: Actions, Release, Run workflow, or `scripts/release.sh start 1.2.0` (see `RELEASE-CHECKS.md`).
 - Release files: `scripts/release.sh android` (signed `.aab`) or `scripts/release.sh ios` (archive and upload to TestFlight with the App Store Connect API key).
 - Live Firebase tests (`LiveCloudTests`) only run with `TEST_RUNNER_SCW_LIVE=1`.
 
@@ -31,7 +32,7 @@ See [MAINTENANCE.md](MAINTENANCE.md) for the yearly store update.
 
 ## CI
 
-The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone, iPad and Windows tests and a Mac build on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes. The Windows package workflow (`windows.yml`) works the same way. The TestFlight workflow (`testflight.yml`) runs the Apple tests, then signs and uploads the app to TestFlight if they pass. See [MAINTENANCE.md](MAINTENANCE.md).
+The Tests workflow (`.github/workflows/ci.yml`) runs the Android, iPhone, iPad and Windows tests and a Mac build on GitHub's standard machines. Start it by hand: Actions, Tests, Run workflow. It skips its jobs while the repository is private, so it can't use up paid minutes. The Windows package workflow (`windows.yml`) works the same way. The TestFlight workflow (`testflight.yml`) runs the Apple tests, then signs and uploads the app to TestFlight if they pass. The Google Play testing workflow (`play-testing.yml`) does the same for Android, to Google Play's internal testing track only. See [MAINTENANCE.md](MAINTENANCE.md).
 
 ## Crash reports, release checks, remote switches
 

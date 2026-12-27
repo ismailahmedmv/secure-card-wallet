@@ -23,9 +23,13 @@ on:
         type: boolean
         default: true
 
-  # From the Tests workflow, which has no Store values.
+  # From the Tests and Release workflows, which have no Store values.
   workflow_call:
     inputs:
+      version:
+        required: false
+        type: string
+        default: ''
       signed_copy:
         required: false
         type: boolean
@@ -43,6 +47,8 @@ jobs:
     if: ${{ !github.event.repository.private }}
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      APP_VERSION: ${{ inputs.version }}
     defaults:
       run:
         shell: pwsh

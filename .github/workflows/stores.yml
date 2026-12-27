@@ -1,0 +1,62 @@
+# After the Release workflow: checks that a version may go to people outside the team, and later marks it as released.
+# Start it: Actions, Stores, Run workflow. It publishes nothing itself. How it all fits: RELEASE-CHECKS.md.
+name: Stores
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 1.2.0
+        type: string
+        required: true
+      platforms:
+        description: Platforms (apple = iPhone, iPad and Mac)
+        type: choice
+        options: [android, apple, windows, all]
+        default: android
+      step:
+        description: "What to do. Mark it as released only once people can get it"
+        type: choice
+        options: [Check that it is ready, Mark it as released]
+        default: Check that it is ready
+      security_review:
+        description: "For the check: the answer of the independent security review"
+        type: choice
+        options: [Not done yet, Pass, Pass with notes, Block]
+        default: Not done yet
+      reviewed_commit:
+        description: "For the check: the commit that was reviewed"
+        type: string
+        required: false
+
+run-name: "${{ inputs.step }}: ${{ inputs.version }} (${{ inputs.platforms }})"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release   # not while a release is being built
+  cancel-in-progress: false
+
+jobs:
+  stores:
+    name: ${{ inputs.step }}
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    permissions:
+      actions: read     # the results of the security scans
+      contents: write   # tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ${{ inputs.step }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PLATFORMS: ${{ inputs.platforms }}
+          REVIEW: ${{ inputs.security_review }}
+          REVIEWED_COMMIT: ${{ inputs.reviewed_commit }}
+          COMMAND: ${{ inputs.step == 'Mark it as released' && 'live' || 'check' }}
+        run: python3 -I scripts/release-steps.py "$COMMAND"

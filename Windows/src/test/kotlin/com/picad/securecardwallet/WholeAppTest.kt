@@ -147,7 +147,7 @@ class WholeAppTest {
         h.tap("Everyday Visa"); h.see("Card number"); h.tapIcon("Back"); h.see("Bank site")
         h.typeTag("searchField", "11111111"); h.see("Everyday Visa"); h.typeTag("searchField", "GYM"); h.see("City Gym")
         h.typeTag("searchField", "4821"); h.see("Nothing found"); h.typeTag("searchField", "hidden"); h.see("Nothing found")   // PINs and passwords aren't searched
-        h.tapIcon("Clear search"); h.see("Passport"); h.typeTag("searchField", "visa"); h.tap("Cards"); h.gone("Bank site"); h.see("Travel Card")
+        h.tapIcon("Clear search"); h.see("Passport"); h.typeTag("searchField", "visa"); h.tap("Cards"); h.gone("Bank site"); h.see("Gold Amex")
     }
     /** A laptop screen: the menu at the side, and several cards at once. */
     @Test fun aWideWindow() = phoneTest(Size(1366f, 768f), Density(1f)) {

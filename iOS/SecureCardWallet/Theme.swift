@@ -150,7 +150,7 @@ struct StrengthBar: View {
         let color: Color = [.red, .red, .orange, .yellow, .green][s]
         HStack(spacing: 6) {
             ForEach(0..<4, id: \.self) { i in Capsule().fill(i < s ? color : Color.primary.opacity(0.15)).frame(height: 6) }
-            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).fixedSize().frame(minWidth: 80, alignment: .trailing)
+            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).frame(minWidth: 80, alignment: .trailing).fixedSize()
         }
     }
 }

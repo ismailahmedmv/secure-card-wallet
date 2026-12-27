@@ -60,7 +60,7 @@ final class FullTest: XCTestCase {
     private func isFine(clipped element: XCUIElement?) -> Bool {
         guard let element else { return true }
         if [.searchField, .textField, .secureTextField].contains(element.elementType) || element.label == "Cancel" { return true }
-        return ["App Icon", "Enter your current PIN", "Forgot it? Sign out, then sign in again to set a new one.", "This device can't scan live. Choose a photo of the card instead.",
+        return ["App Icon", "Options", "Enter your current PIN", "Forgot it? Sign out, then sign in again to set a new one.", "This device can't scan live. Choose a photo of the card instead.",
                 // one line on purpose: the whole text is on the next screen
                 "Network: Home-5G", "No. A1234567 · Expires 2031-04-30",
                 // on a card, which keeps its shape

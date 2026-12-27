@@ -116,6 +116,7 @@ class AppTest {
                 }
                 waitForIdle()
                 if (step % 15 == 0 && onAllNodesWithText("Enter PIN").fetchSemanticsNodes().isNotEmpty()) Hands(this).pin("2580")
+            } catch (e: NullPointerException) { throw AssertionError("The app closed itself at step $step, last taps: $last", e)
             } catch (e: AssertionError) { /* the spot or button was gone already */ }
             catch (e: IllegalStateException) {   // nothing of the app is on screen: Google's sign-in is in front of it, for example
                 val phone = InstrumentationRegistry.getInstrumentation().uiAutomation

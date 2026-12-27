@@ -36,7 +36,7 @@ on_phone() {
   # A test whose app stopped has no stack of its own. Say what Android knows about it.
   grep -E '^INSTRUMENTATION_(RESULT|CODE|FAILED|ABORTED)' "$RESULTS/instrument.txt" | head -5 || true
   adb logcat -d -b crash | tail -40 || true
-  adb logcat -d -b events | grep -E 'am_(crash|anr|kill|proc_died|low_memory)' | grep -E "$APP|low_memory" | tail -5 || true
+  adb logcat -d -b events | grep -E 'am_(crash|anr|kill|proc_died|low_memory)|wm_(finish|destroy|new_intent|relaunch)[a-z_]*' | grep -E "$APP|low_memory" | tail -25 || true
   return 1
 }
 build_android() { (cd "$ROOT/Android" && ./gradlew --no-daemon --console=plain -q assembleDebug assembleDebugAndroidTest); }

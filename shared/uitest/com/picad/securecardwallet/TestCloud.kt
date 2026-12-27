@@ -23,6 +23,8 @@ class CloudRequest(val method: String, val url: String, val headers: Map<String,
  */
 object TestCloud {
     @Volatile var answer: (CloudRequest) -> Http.Resp = { throw IOException("No test cloud is set up.") }
+    /** The last few requests, to explain a failed test. */
+    val recent = java.util.concurrent.ConcurrentLinkedDeque<String>()
     private var installed = false
 
     @Synchronized fun install() {
@@ -39,7 +41,7 @@ object TestCloud {
     private class Connection(u: URL) : HttpURLConnection(u) {
         private val sent = ByteArrayOutputStream()
         private val headers = mutableMapOf<String, String>()
-        private val resp by lazy { answer(CloudRequest(headers["X-HTTP-Method-Override"] ?: method, url.toString(), headers, sent.toString("UTF-8"))) }
+        private val resp by lazy { recent.add("${headers["X-HTTP-Method-Override"] ?: method} ${url.path.substringAfter("/documents")}"); if (recent.size > 8) recent.poll(); answer(CloudRequest(headers["X-HTTP-Method-Override"] ?: method, url.toString(), headers, sent.toString("UTF-8"))) }
         override fun setRequestProperty(key: String, value: String) { headers[key] = value }
         override fun connect() {}
         override fun disconnect() {}

@@ -49,7 +49,7 @@ class AppTest {
         runOnUiThread { activity!!.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }   // only here, for the pictures
         test()
     }
-    private fun AndroidComposeUiTest<MainActivity>.hands() = Hands(this, 30_000)
+    private fun AndroidComposeUiTest<MainActivity>.hands() = Hands(this, 30_000, onPhone = true)
     private fun AndroidComposeUiTest<MainActivity>.back() { runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle() }
     private fun walk(steps: Walkthrough.() -> Unit) = app { Walkthrough(hands(), cloud, hasBiometrics = true, reminders = true, back = { back() }).steps() }
 
@@ -135,7 +135,7 @@ class AppTest {
 class AfterUpdateTest {
     @Test fun everythingIsStillThere() {
         FakeFirebase().use().offline = true
-        runAndroidComposeUiTest(MainActivity::class.java) { Hands(this, 30_000).run {
+        runAndroidComposeUiTest(MainActivity::class.java) { Hands(this, 30_000, onPhone = true).run {
             see("Enter PIN"); pin("1111"); see("Incorrect PIN"); pin("2580"); see("My Cards"); see("Old Visa"); tap("Old Visa"); tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); see("Kept across updates")
             runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle()
             tap("Discount cards"); see("Old club"); tap("Passwords"); see("Old shop"); tap("Notes"); see("Old note"); tap("Settings"); see("old.user@example.com"); see("Clear Glass · Dark")

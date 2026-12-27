@@ -280,14 +280,16 @@ final class LocalBackupProvider: BackupProvider {
         } catch { status = error.localizedDescription; return false }
     }
 
-    /// `items` returns nil if the account has signed out by then. The wiped device must not replace the backup with an empty one.
-    func scheduleAutoBackup(items: @escaping () -> [VaultItem]?, uid: String, code: String, delay: Double = 4) {
+    /// Backs up shortly after a change. Skipped if the account has signed out by then: the wiped device must not replace the backup with an empty one.
+    /// Also skipped until the first sync of a device that joined a synced wallet has finished: the backup may hold items that aren't here yet.
+    func scheduleAutoBackup(store: VaultStore, account: AccountStore, sync: SyncManager, delay: Double = 4) {
+        guard account.recoveryReady, let s = account.session, let code = account.recoveryCode else { return }
         pending?.cancel()
         pending = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             while self?.busy == true, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
-            guard !Task.isCancelled, let self, let latest = items() else { return }
-            await self.backupNow(items: latest, uid: uid, code: code, interactive: false)
+            guard !Task.isCancelled, let self, account.session?.uid == s.uid, !sync.awaitsFirstSync(account) else { return }
+            await self.backupNow(items: store.items, uid: s.uid, code: code, interactive: false)
         }
     }
 

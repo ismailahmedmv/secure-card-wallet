@@ -45,6 +45,7 @@ struct CardsView: View {
                     Text("Bank cards").tag(ItemKind.bankCard)
                     Text("Discount cards").tag(ItemKind.discountCard)
                 }.pickerStyle(.segmented)
+                SyncPausedNote()
                 if list.isEmpty {
                     ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
                         .padding(.top, 60)
@@ -96,6 +97,7 @@ struct ItemListView: View {
             if sizeClass == .regular {
                 NavigationSplitView {
                     List(selection: $selection) {
+                        SyncPausedNote(inList: true)
                         ForEach(list) { item in ItemRow(item: item).tag(item.id).themedRow() }
                             .onDelete(perform: delete)
                     }
@@ -108,6 +110,7 @@ struct ItemListView: View {
             } else {
                 NavigationStack {
                     List {
+                        SyncPausedNote(inList: true)
                         ForEach(list) { item in
                             NavigationLink(value: item) { ItemRow(item: item) }.themedRow()
                         }

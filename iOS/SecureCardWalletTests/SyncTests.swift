@@ -1,4 +1,5 @@
 import XCTest
+import Observation
 @testable import SecureCardWallet
 
 final class SyncTests: XCTestCase {
@@ -96,11 +97,16 @@ final class SyncTests: XCTestCase {
     }
 
     // MARK: Syncing with a server
-    private let lastSync = UserDefaults.standard.object(forKey: "sync.last")   // the tests share this with the app
+    private let original = ["sync.last", "sync.joined", "switch.sync"].map { ($0, UserDefaults.standard.object(forKey: $0)) }   // the tests share these with the app
     private let account = AccountStore(mock: true, signedIn: true), store = VaultStore(inMemory: true), sync = SyncManager()
-    private func connect(_ cloud: StubCloud) { XCTAssertTrue(URLProtocol.registerClass(StubServer.self)); StubServer.answer = cloud.answer }
+    private func connect(_ cloud: StubCloud) {
+        XCTAssertTrue(URLProtocol.registerClass(StubServer.self)); StubServer.answer = cloud.answer
+        RemoteSwitches.session = .shared   // only the shared session asks StubServer
+        addTeardownBlock { RemoteSwitches.session = URLSession(configuration: .ephemeral) }
+    }
     override func tearDown() {
-        URLProtocol.unregisterClass(StubServer.self); StubServer.answer = nil; UserDefaults.standard.set(lastSync, forKey: "sync.last")
+        URLProtocol.unregisterClass(StubServer.self); StubServer.answer = nil
+        for (key, value) in original { UserDefaults.standard.set(value, forKey: key) }
         super.tearDown()
     }
 
@@ -197,7 +203,186 @@ final class SyncTests: XCTestCase {
         await sync.deleteRemote(account: account); XCTAssertTrue(cloud.docs.isEmpty)
     }
 
+    // MARK: While sync is paused, and before the first sync
+    /// What the switch was when it was last read. `StubCloud.switches` is what it is now.
+    private func turnSync(on: Bool) { UserDefaults.standard.set(on, forKey: "switch.sync") }
+
+    /// Another device has synced the item "Theirs". Returns the recovery code of that wallet.
+    @MainActor private func syncFromAnotherDevice() async throws -> String {
+        let other = VaultStore(inMemory: true); other.upsert(VaultItem(kind: .note, title: "Theirs"))
+        let synced = await SyncManager().syncNow(store: other, account: account); XCTAssertTrue(synced)
+        return try XCTUnwrap(account.recoveryCode)
+    }
+    /// Then this new device has just been given the right recovery code.
+    @MainActor private func joinAWalletFromAnotherDevice() async throws {
+        let code = try await syncFromAnotherDevice()
+        account.storeRecoveryCode(RecoveryCode.generate(), confirmed: false)   // this device doesn't have the code yet
+        guard case .found(let meta) = await sync.lookUpRemote(account: account) else { return XCTFail("The synced wallet wasn't found") }
+        XCTAssertFalse(sync.join(meta, code: RecoveryCode.generate(), account: account)); XCTAssertFalse(sync.awaitsFirstSync(account)); XCTAssertFalse(account.recoveryReady)
+        XCTAssertTrue(sync.join(meta, code: code.lowercased(), account: account)); XCTAssertTrue(sync.awaitsFirstSync(account)); XCTAssertTrue(account.recoveryReady)
+        XCTAssertEqual(account.recoveryCode, code)
+    }
+
+    @MainActor func testThePausedNote() async throws {
+        let uiTests = SyncManager(disabled: true), noCode = AccountStore(mock: true, signedIn: true); noCode.storeRecoveryCode(RecoveryCode.generate(), confirmed: false)
+        turnSync(on: true)
+        XCTAssertFalse(sync.pausedRemotely); XCTAssertNil(sync.pausedNote(account))
+
+        let told = expectation(description: "views look at it again")
+        withObservationTracking { _ = sync.pausedRemotely } onChange: { told.fulfill() }
+        turnSync(on: false); sync.switchesRead()
+        await fulfillment(of: [told], timeout: 5)
+        XCTAssertTrue(sync.pausedRemotely); XCTAssertEqual(sync.pausedNote(account), "Sync is paused for maintenance.")
+        XCTAssertNil(sync.pausedNote(noCode)); XCTAssertNil(sync.pausedNote(AccountStore(mock: true)))
+        XCTAssertFalse(uiTests.pausedRemotely); XCTAssertNil(uiTests.pausedNote(account))
+
+        turnSync(on: true); connect(StubCloud()); try await joinAWalletFromAnotherDevice()
+        XCTAssertNil(sync.pausedNote(account))
+        turnSync(on: false)
+        XCTAssertEqual(sync.pausedNote(account), "Sync is paused for maintenance. Your items will appear when it's back.")
+    }
+
+    /// An app that stays open notices by itself that sync is back.
+    @MainActor func testWhilePausedEveryAttemptReadsTheSwitchAgain() async {
+        let cloud = StubCloud(); connect(cloud); store.upsert(VaultItem(kind: .note, title: "Mine"))
+        var file: String?, reads = 0; cloud.switches = { reads += 1; return file }
+        func syncs(_ manager: SyncManager? = nil, _ who: AccountStore? = nil) async -> Bool { await (manager ?? sync).syncNow(store: store, account: who ?? account) }
+
+        turnSync(on: false); sync.status = "Sync will retry"
+        let unreadable = await syncs(); file = #"{"sync": false}"#
+        let off = await syncs()
+        XCTAssertFalse(unreadable); XCTAssertFalse(off); XCTAssertEqual(reads, 2); XCTAssertTrue(cloud.docs.isEmpty)
+        XCTAssertTrue(sync.pausedRemotely); XCTAssertNil(sync.status); XCTAssertFalse(sync.busy)
+
+        file = #"{"sync": true}"#
+        let inUITests = await syncs(SyncManager(disabled: true)), signedOut = await syncs(nil, AccountStore(mock: true))
+        XCTAssertFalse(inUITests); XCTAssertFalse(signedOut); XCTAssertEqual(reads, 2)   // these don't sync, so they don't ask
+
+        let told = expectation(description: "views look at it again")
+        withObservationTracking { _ = sync.pausedRemotely } onChange: { told.fulfill() }
+        let back = await syncs()
+        await fulfillment(of: [told], timeout: 5)
+        XCTAssertTrue(back); XCTAssertEqual(reads, 3); XCTAssertEqual(cloud.items.count, 1); XCTAssertNil(sync.pausedNote(account))
+        let on = await syncs(); XCTAssertTrue(on); XCTAssertEqual(reads, 3)   // while it is on, nothing asks again
+    }
+
+    /// The attempt that follows a change also goes on when sync is back. Whatever else wants to sync meanwhile leaves it to that one.
+    @MainActor func testAChangeIsSyncedOnceWhenTheSwitchIsBackOn() async {
+        let cloud = StubCloud(), asked = expectation(description: "asked for the switches"), go = DispatchSemaphore(value: 0); connect(cloud)
+        var reads = 0, lists = 0; cloud.beforeList = { lists += 1 }
+        cloud.switches = { reads += 1; asked.fulfill(); _ = go.wait(timeout: .now() + 5); return #"{"sync": true}"# }
+        turnSync(on: false); store.upsert(VaultItem(kind: .note, title: "Mine"))
+        sync.schedule(store: store, account: account, delay: 0)
+        await fulfillment(of: [asked], timeout: 5)
+        let second = await sync.syncNow(store: store, account: account); XCTAssertFalse(second)
+        go.signal()
+        await sync.paused { XCTAssertEqual(cloud.items.count, 1) }   // like deleting the account, this waits until the attempt has ended
+        XCTAssertEqual(reads, 1); XCTAssertEqual(lists, 1)
+    }
+
+    /// Someone else signs in while the switch is being read, and hasn't confirmed their new recovery code yet.
+    @MainActor func testAnAccountThatIsNotSetUpIsNotSyncedAfterReadingTheSwitch() async {
+        let cloud = StubCloud(), asked = expectation(description: "asked for the switches"), go = DispatchSemaphore(value: 0); connect(cloud)
+        cloud.switches = { asked.fulfill(); _ = go.wait(timeout: .now() + 5); return #"{"sync": true}"# }
+        turnSync(on: false); store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let running = Task { await sync.syncNow(store: store, account: account) }
+        await fulfillment(of: [asked], timeout: 5)
+        account.signOut(); await account.email(signUp: false, email: "other@example.com", password: "")
+        account.storeRecoveryCode(RecoveryCode.generate(), confirmed: false); go.signal()
+        let done = await running.value
+        XCTAssertFalse(done); XCTAssertFalse(sync.pausedRemotely); XCTAssertTrue(cloud.docs.isEmpty); XCTAssertNil(sync.status)
+    }
+
+    @MainActor func testAJoinedDeviceWaitsForItsFirstSync() async throws {
+        let cloud = StubCloud(), someoneElse = AccountStore(mock: true); connect(cloud)
+        try await joinAWalletFromAnotherDevice()
+        await someoneElse.email(signUp: false, email: "other@example.com", password: "")
+        let reopened = SyncManager()   // it still knows after the app was closed
+        XCTAssertTrue(reopened.awaitsFirstSync(account)); XCTAssertFalse(reopened.awaitsFirstSync(someoneElse))
+
+        cloud.offline = true
+        let offline = await reopened.syncNow(store: store, account: account); cloud.offline = false; turnSync(on: false)
+        let paused = await reopened.syncNow(store: store, account: account); turnSync(on: true)
+        XCTAssertFalse(offline); XCTAssertFalse(paused); XCTAssertTrue(reopened.awaitsFirstSync(account)); XCTAssertTrue(SyncManager().awaitsFirstSync(account))
+
+        let synced = await reopened.syncNow(store: store, account: account)
+        XCTAssertTrue(synced); XCTAssertEqual(store.items.map(\.title), ["Theirs"])
+        XCTAssertFalse(reopened.awaitsFirstSync(account)); XCTAssertFalse(SyncManager().awaitsFirstSync(account))
+    }
+
+    /// The first sync then isn't complete, but everything that can be downloaded is here.
+    @MainActor func testAnItemThatCannotBeOpenedDoesNotProlongTheWait() async throws {
+        let cloud = StubCloud(); connect(cloud); try await joinAWalletFromAnotherDevice()
+        let mine = VaultItem(kind: .note, title: "Mine"); store.upsert(mine)
+        cloud.docs["vaults/uitest/items/\(mine.id.uuidString.lowercased())"] = ["box": FirestoreREST.str("garbage"), "updated": FirestoreREST.int(.max)]
+        let complete = await sync.syncNow(store: store, account: account)
+        XCTAssertFalse(complete); XCTAssertEqual(store.items.map(\.title), ["Mine", "Theirs"]); XCTAssertFalse(sync.awaitsFirstSync(account))
+    }
+
+    /// This device was set up with a recovery code of its own, and is given the synced wallet's code later, in Settings.
+    @MainActor func testEnteringTheCodeInSettingsStartsTheWaitToo() async throws {
+        let cloud = StubCloud(), place = StubBackup(), backup = BackupManager(overrideProviders: [place]); connect(cloud)
+        let code = try await syncFromAnotherDevice(); account.storeRecoveryCode(RecoveryCode.generate(), confirmed: true)
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let ownCode = await sync.syncNow(store: store, account: account); XCTAssertFalse(ownCode); XCTAssertTrue(sync.needsCode)
+
+        func enter(_ code: String) async -> String? { await sync.useCode(code, store: store, account: account) }
+        let wrong = await enter(RecoveryCode.generate()); cloud.offline = true
+        let offline = await enter(code); cloud.offline = false; turnSync(on: false)
+        XCTAssertEqual(wrong, "That code doesn't match your account."); XCTAssertEqual(offline, "Couldn't reach the server. Try again.")
+        XCTAssertTrue(sync.needsCode); XCTAssertFalse(sync.awaitsFirstSync(account)); XCTAssertNotEqual(account.recoveryCode, code)
+
+        let right = await enter(code.lowercased())
+        XCTAssertNil(right); XCTAssertEqual(account.recoveryCode, code); XCTAssertFalse(sync.needsCode); XCTAssertNil(sync.status)
+        XCTAssertTrue(sync.awaitsFirstSync(account)); XCTAssertEqual(store.items.map(\.title), ["Mine"])
+        backup.scheduleAutoBackup(store: store, account: account, sync: sync, delay: 0)
+        try await Task.sleep(for: .milliseconds(200)); XCTAssertTrue(place.uploads.isEmpty)
+
+        cloud.switches = { #"{"sync": true}"# }
+        let synced = await sync.syncNow(store: store, account: account)
+        XCTAssertTrue(synced); XCTAssertFalse(sync.awaitsFirstSync(account)); XCTAssertEqual(store.items.map(\.title), ["Mine", "Theirs"])
+    }
+
+    @MainActor func testSigningOutEndsTheWait() async throws {
+        connect(StubCloud()); try await joinAWalletFromAnotherDevice()
+        sync.leave()
+        XCTAssertFalse(sync.awaitsFirstSync(account)); XCTAssertFalse(SyncManager().awaitsFirstSync(account)); XCTAssertFalse(sync.awaitsFirstSync(AccountStore(mock: true)))
+    }
+
+    private func titles(_ backup: Data?) throws -> [String] { try BackupCrypto.open(XCTUnwrap(backup), code: XCTUnwrap(account.recoveryCode)).items.map(\.title).sorted() }
+
+    @MainActor func testAutomaticBackupsWaitForTheFirstSync() async throws {
+        let place = StubBackup(), backup = BackupManager(overrideProviders: [place]), uploaded = expectation(description: "uploaded")
+        connect(StubCloud()); try await joinAWalletFromAnotherDevice(); turnSync(on: false)
+        func automatic() async throws -> Int {
+            backup.scheduleAutoBackup(store: store, account: account, sync: sync, delay: 0)
+            try await Task.sleep(for: .milliseconds(200)); return place.uploads.count
+        }
+        store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let added = try await automatic(); store.eraseAll()
+        let erased = try await automatic(); store.upsert(VaultItem(kind: .note, title: "Mine"))
+        XCTAssertEqual([added, erased], [0, 0])
+        let byHand = await backup.backupNow(items: store.items, uid: "uitest", code: try XCTUnwrap(account.recoveryCode))
+        XCTAssertTrue(byHand); XCTAssertEqual(try titles(place.uploads.last), ["Mine"])
+
+        place.onUpload = { uploaded.fulfill() }
+        backup.scheduleAutoBackup(store: store, account: account, sync: sync, delay: 0.5); turnSync(on: true)
+        let synced = await sync.syncNow(store: store, account: account); XCTAssertTrue(synced)   // done before that backup is due
+        await fulfillment(of: [uploaded], timeout: 5)
+        XCTAssertEqual(place.uploads.count, 2); XCTAssertEqual(try titles(place.uploads.last), ["Mine", "Theirs"])
+    }
+
     // MARK: Signing out
+    /// The backup may hold the wallet that isn't on this device yet, so it stays as it is and the person is asked first.
+    @MainActor func testSigningOutBeforeTheFirstSyncKeepsTheBackup() async throws {
+        let place = StubBackup(); connect(StubCloud()); try await joinAWalletFromAnotherDevice(); turnSync(on: false)
+        func safe() async -> Bool { await AccountSection.syncAndBackUp(store: store, account: account, sync: sync, backup: BackupManager(overrideProviders: [place])) }
+        let empty = await safe(); store.upsert(VaultItem(kind: .note, title: "Mine"))
+        let paused = await safe(); XCTAssertTrue(empty); XCTAssertFalse(paused); XCTAssertTrue(place.uploads.isEmpty)
+        turnSync(on: true)
+        let synced = await safe(); XCTAssertTrue(synced); XCTAssertEqual(try titles(place.uploads.last), ["Mine", "Theirs"])
+    }
+
     @MainActor func testSignOutNeedsASyncOrABackup() async {
         let cloud = StubCloud(), place = StubBackup(); connect(cloud)
         func safe(_ places: [BackupProvider]) async -> Bool {
@@ -224,13 +409,13 @@ final class SyncTests: XCTestCase {
     }
 }
 
-/// Answers the requests of the mock account ("Bearer t") and sign-in requests. `reply` is a status and a body, or nil for no connection.
+/// Answers the requests of the mock account ("Bearer t"), sign-in requests and the one for the remote switches. `reply` is a status and a body, or nil for no connection.
 final class StubServer: URLProtocol {
     static var reply: (Int, String)?
     /// Set this to answer each request differently. It also gets the body, which URLSession passes on as a stream.
     static var answer: ((URLRequest, Data) -> (Int, String)?)?
     override class func canInit(with request: URLRequest) -> Bool {
-        request.value(forHTTPHeaderField: "Authorization") == "Bearer t" || request.url?.host == "identitytoolkit.googleapis.com"
+        request.value(forHTTPHeaderField: "Authorization") == "Bearer t" || request.url?.host == "identitytoolkit.googleapis.com" || request.url == RemoteSwitches.url
     }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -256,6 +441,7 @@ final class StubCloud {
     var offline = false
     var refuse: (_ method: String, _ path: String) -> Bool = { _, _ in false }
     var beforeList: () -> Void = {}
+    var switches: () -> String? = { nil }   // the content of switches.json, or nil if it can't be read
     var queries: [String] = []   // the bodies of all queries
     var items: [String] { docs.keys.filter { $0.contains("/items/") } }
 
@@ -269,6 +455,7 @@ final class StubCloud {
 
     func answer(_ request: URLRequest, _ body: Data) -> (Int, String)? {
         if offline { return nil }
+        if request.url == RemoteSwitches.url { return switches().map { (200, $0) } }
         let method = request.httpMethod ?? "GET", url = request.url!.path
         func json(_ o: Any) -> (Int, String) { (200, String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)) }
         if url.hasSuffix(":runQuery") { queries.append(String(decoding: body, as: UTF8.self)); return json(shares(matching: body)) }

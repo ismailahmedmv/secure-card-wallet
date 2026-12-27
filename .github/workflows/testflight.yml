@@ -1,0 +1,40 @@
+# Tests the iPhone and iPad app, then signs it and uploads it to TestFlight. Started by hand only, from main.
+# Nothing is signed or uploaded until the owner approves the run: the Apple key is in the "testflight" environment,
+# which GitHub opens only after that approval. Set-up: MAINTENANCE.md. Skipped while the repository is private.
+name: TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/ci.yml
+    with:
+      platform: ios
+
+  # Keep this job small. It has the Apple key, so it installs nothing and its actions are pinned to exact commits.
+  upload:
+    name: Sign and upload to TestFlight
+    needs: test
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    environment: testflight
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: ios-archive
+          path: build/ios-release
+      - name: Sign and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: scripts/release.sh ios-upload

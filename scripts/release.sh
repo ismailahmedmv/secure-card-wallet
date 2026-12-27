@@ -4,6 +4,10 @@
 #   scripts/release.sh android   Signed Play bundle (.aab) in Android/app/build/outputs/bundle/release/
 #   scripts/release.sh ios       Archive and upload to App Store Connect (TestFlight). Mac only.
 #
+# The TestFlight workflow on GitHub uses these two instead, so that the step that has the Apple key runs no other code:
+#   scripts/release.sh ios-archive   Release archive for iPhone and iPad, without any Apple key.
+#   scripts/release.sh ios-upload    Sign that archive with Apple's cloud certificate, check it and upload it.
+#
 # Bump the version first (see MAINTENANCE.md). Nothing here submits for review or
 # releases to users: that stays a manual step in Play Console / App Store Connect.
 #
@@ -56,8 +60,100 @@ ios() {
   echo "Uploaded. It shows in TestFlight after Apple finishes processing (usually 5 to 30 minutes)."
 }
 
+# Writes the Firebase config if it isn't there. Both values are public: they are in this repository and in every copy of the app.
+firebase_config() {
+  local plist="$ROOT/iOS/SecureCardWallet/GoogleService-Info.plist" api client
+  [ -f "$plist" ] && return
+  api="$(sed -n 's/^const val FIREBASE_API_KEY = "\(.*\)"$/\1/p' "$ROOT/shared/src/com/picad/securecardwallet/Account.kt")"
+  client="$(plutil -extract GIDClientID raw "$ROOT/iOS/SecureCardWallet/Info.plist")"
+  [ -n "$api" ] && [ -n "$client" ] || { echo "Couldn't find the public Firebase values." >&2; exit 1; }
+  plutil -create xml1 "$plist"
+  plutil -insert API_KEY -string "$api" "$plist"
+  plutil -insert CLIENT_ID -string "$client" "$plist"
+}
+
+# BUILD_NUMBER replaces the build number in iOS/project.yml.
+ios_archive() {
+  [ "$(uname)" = Darwin ] || { echo "iOS releases need a Mac." >&2; exit 1; }
+  firebase_config
+  cd "$ROOT/iOS"
+  xcodegen generate --quiet
+  if [ -f Package.resolved ]; then
+    local packages=SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+    mkdir -p "$packages" && cp Package.resolved "$packages/"
+  fi
+  local out="$ROOT/build/ios-release"
+  rm -rf "$out" && mkdir -p "$out"
+  # Signing here would make a new development certificate on every new machine, and Apple limits how many there can be.
+  xcodebuild archive \
+    -project SecureCardWallet.xcodeproj -scheme SecureCardWallet \
+    -configuration Release -destination 'generic/platform=iOS' \
+    -archivePath "$out/SecureCardWallet.xcarchive" \
+    ${BUILD_NUMBER:+CURRENT_PROJECT_VERSION="$BUILD_NUMBER"} \
+    CODE_SIGNING_ALLOWED=NO \
+    | tee "$out/archive.log" | grep -E '(error:|\*\* ARCHIVE)'
+  # A placeholder signature carries the app's permissions (iCloud, Sign in with Apple, NFC) to the real signing.
+  local app="$out/SecureCardWallet.xcarchive/Products/Applications/SecureCardWallet.app" framework
+  for framework in "$app"/Frameworks/*; do
+    [ -e "$framework" ] && codesign --force --sign - "$framework"
+  done
+  codesign --force --sign - --entitlements SecureCardWallet/SecureCardWallet.entitlements --generate-entitlement-der "$app"
+  codesign --verify --deep --strict "$app"
+  local key
+  for key in CFBundleShortVersionString CFBundleVersion DTSDKName MinimumOSVersion; do
+    echo "$key: $(plutil -extract "$key" raw "$app/Info.plist")"
+  done
+  tar -czf "$out/SecureCardWallet.xcarchive.tar.gz" -C "$out" SecureCardWallet.xcarchive
+}
+
+# Needs ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (the text of the .p8 file). The key must have the Admin role.
+ios_upload() {
+  [ "$(uname)" = Darwin ] || { echo "iOS releases need a Mac." >&2; exit 1; }
+  local name out="$ROOT/build/ios-release"
+  for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+    [ -n "${!name:-}" ] || { echo "$name is empty. Add it to the testflight environment (see MAINTENANCE.md)." >&2; exit 1; }
+  done
+  [ -d "$out/SecureCardWallet.xcarchive" ] || tar -xzf "$out/SecureCardWallet.xcarchive.tar.gz" -C "$out"
+
+  key_dir="$(mktemp -d)"   # not local: the trap runs after this function has ended
+  trap 'rm -rf "$key_dir"' EXIT
+  local key="$key_dir/AuthKey_$ASC_KEY_ID.p8"
+  (umask 077 && printf '%s\n' "$ASC_KEY_P8" > "$key")
+  unset ASC_KEY_P8
+
+  # Export only, so the signed app can be checked before anything is sent.
+  cp "$ROOT/iOS/ExportOptions.plist" "$out/ExportOptions.plist"
+  plutil -replace destination -string export "$out/ExportOptions.plist"
+  rm -rf "$out/export"
+  xcodebuild -exportArchive \
+    -archivePath "$out/SecureCardWallet.xcarchive" \
+    -exportOptionsPlist "$out/ExportOptions.plist" \
+    -exportPath "$out/export" \
+    -allowProvisioningUpdates \
+    -authenticationKeyPath "$key" \
+    -authenticationKeyID "$ASC_KEY_ID" \
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+  local ipa="$out/export/SecureCardWallet.ipa" permission
+  rm -rf "$out/check" && mkdir "$out/check"
+  unzip -q "$ipa" -d "$out/check"
+  codesign --verify --deep --strict "$out/check/Payload/SecureCardWallet.app"
+  codesign -d --entitlements - --xml "$out/check/Payload/SecureCardWallet.app" > "$out/check/signed.plist" 2>/dev/null
+  for permission in com.apple.developer.applesignin com.apple.developer.icloud-container-identifiers \
+                    com.apple.developer.ubiquity-container-identifiers com.apple.developer.icloud-services \
+                    com.apple.developer.nfc.readersession.formats; do
+    grep -q "<key>$permission</key>" "$out/check/signed.plist" || { echo "The signed app lost $permission. Nothing was uploaded." >&2; exit 1; }
+  done
+
+  API_PRIVATE_KEYS_DIR="$key_dir" xcrun altool --upload-app -f "$ipa" --platform ios \
+    --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID"
+  echo "Uploaded. It shows in TestFlight after Apple finishes processing (usually 5 to 30 minutes)."
+}
+
 case "${1:-}" in
-  android) android ;;
-  ios)     ios ;;
-  *) echo "Usage: $0 android|ios" >&2; exit 2 ;;
+  android)     android ;;
+  ios)         ios ;;
+  ios-archive) ios_archive ;;
+  ios-upload)  ios_upload ;;
+  *) echo "Usage: $0 android|ios|ios-archive|ios-upload" >&2; exit 2 ;;
 esac

@@ -32,23 +32,31 @@ ios_project() {
 }
 
 ios_simulator() {
-  # Newest simulator of that kind ("iPhone" or "iPad") on this machine, so a new Xcode needs no edit here.
+  # Newest simulator of that kind ("iPhone" or "iPad") that this Xcode can use, so a new Xcode needs no edit here.
+  # Skips systems made for a single model, such as iOS 27.1 for iPhone Duo, and systems newer than Xcode's SDK.
   xcrun simctl list devices available -j | python3 -c '
-import json, sys
+import json, re, sys
 d = json.load(sys.stdin)["devices"]
-ios = sorted((k for k in d if "iOS" in k), key=lambda k: [int(x) for x in k.split("iOS-")[-1].split("-")])
+version = lambda s: [int(x) for x in re.split("[.-]", s)][:2]
+found = {k: re.search(r"\.iOS-(\d+(?:-\d+)*)$", k) for k in d}
+found = {k: version(m.group(1)) for k, m in found.items() if m}
+general = lambda k: all(any(dev["name"].startswith(kind) for dev in d[k]) for kind in ("iPhone", "iPad"))
+ios = sorted((k for k in found if found[k] <= version(sys.argv[2]) and general(k)), key=found.get)
 for rt in reversed(ios):
     for dev in d[rt]:
         if dev["name"].startswith(sys.argv[1]):
+            print("Simulator:", dev["name"], rt.split(".")[-1], file=sys.stderr)
             print(dev["udid"]); sys.exit()
 sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Settings > Components.")
-' "$1"
+' "$1" "$(xcrun --sdk iphonesimulator --show-sdk-version)"
 }
 
 # What each failed UI test did, with the time of every step.
 failed_steps() {
   echo "==> Steps of the failed tests"
   awk '/^Test Case .* started/ { steps = "" } { steps = steps $0 "\n" } /^Test Case .* failed/ { printf "%s", steps }' "$1" | grep -E "^(Test Case| +t = )" | tail -150 || true
+  # The reason, when the tests couldn't start.
+  grep -A3 "^Testing failed:" "$1" || true
 }
 
 # ios_tests <iPhone|iPad> <unit|ui|layout|all>

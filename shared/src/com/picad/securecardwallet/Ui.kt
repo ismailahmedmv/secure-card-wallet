@@ -14,7 +14,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -35,17 +37,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -192,7 +197,7 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
             NavigationBar(containerColor = LocalPalette.current.bar, contentColor = ink) {
                 listOf(Triple("Cards", Icons.Rounded.CreditCard, 0), Triple("Passwords", Icons.Rounded.Key, 1),
                     Triple("Notes", Icons.AutoMirrored.Rounded.Notes, 2), Triple("Settings", Icons.Rounded.Settings, 3)).forEach { (label, icon, i) ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(label) },
+                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { TextThatFits(1.15f) { Text(label, maxLines = 1, softWrap = false) } },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = ink.copy(alpha = 0.1f),
                             unselectedIconColor = ink.copy(alpha = 0.6f), unselectedTextColor = ink.copy(alpha = 0.6f)))
                 }
@@ -266,6 +271,13 @@ fun CardsScreen(store: VaultStore, note: String?, onOpen: (VaultItem) -> Unit, o
     }
 }
 
+/** For places with a fixed size, such as the picture of a card and the tabs: text grows with the phone's setting, but only as far as it fits. */
+@Composable
+fun TextThatFits(most: Float, content: @Composable () -> Unit) {
+    val d = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(d.density, minOf(d.fontScale, most)), content = content)
+}
+
 @Composable
 fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = false, flipped: Boolean = false) {
     val rotation by animateFloatAsState(if (flipped) 180f else 0f, tween(500), label = "flip")
@@ -278,7 +290,7 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
             .shadow(LocalPlatform.current.cardShadow, shape).clip(shape).background(cardBrush(item.colorIndex))
             .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.Transparent, Color.White.copy(alpha = 0.06f))))
             .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.7f), Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.35f))), shape)
-    ) { CompositionLocalProvider(LocalContentColor provides Color.White) {
+    ) { TextThatFits(1.15f) { CompositionLocalProvider(LocalContentColor provides Color.White) {
         if (rotation <= 90f) {
             Column(Modifier.fillMaxSize().padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -295,8 +307,8 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
                 if (bank) Box(Modifier.size(44.dp, 32.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(Color(0xFFF5D37A), Color(0xFFBF9532)))))
                 else Icon(Icons.Rounded.QrCode2, null, Modifier.size(34.dp))
                 Spacer(Modifier.weight(1f))
-                Text(if (bank && !reveal) CardLogic.masked(item.number) else if (bank) CardLogic.formatted(item.number) else item.number,
-                    fontFamily = FontFamily.Monospace, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicText(if (bank && !reveal) CardLogic.masked(item.number) else if (bank) CardLogic.formatted(item.number) else item.number, maxLines = 1, softWrap = false,
+                    style = TextStyle(Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold), autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 19.sp))   // the last digits matter most
                 Row(Modifier.padding(top = 10.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(if (bank) "CARDHOLDER" else "MEMBER", fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f))
@@ -318,7 +330,7 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
                 if (item.pin.isNotEmpty()) Text("PIN  " + (if (reveal) item.pin else "••••"), fontFamily = FontFamily.Monospace, modifier = Modifier.padding(horizontal = 20.dp))
             }
         }
-    }
+    } }
 }}
 
 @Composable

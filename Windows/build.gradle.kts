@@ -34,7 +34,7 @@ dependencies {
 
 tasks.test {
     testLogging { events("passed", "skipped", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
-    maxHeapSize = "2g"
+    maxHeapSize = "2g"; maxParallelForks = 2
     systemProperty("java.awt.headless", "true")
     systemProperty("scw.pictures", layout.buildDirectory.dir("pictures").get().asFile.path)
 }

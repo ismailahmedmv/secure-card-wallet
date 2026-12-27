@@ -23,8 +23,11 @@ class SpeedTest {
         time("save one change", 1500) { app.vault.store.upsert(many[0].copy(title = "Changed")) }
         time("check a PIN", 1500) { app.vault.lock.verify("2580") }
         time("show the first screen", 8000) { setContent { app.Content() } }
-        val list = onAllNodes(hasScrollToNodeAction()).onFirst()
-        time("40 swipes through the cards", 20000) { repeat(40) { list.performTouchInput { swipeUp(durationMillis = 100) } } }
+        fun swipes(): Long { val start = System.nanoTime(); repeat(6) { onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeUp(durationMillis = 100) } }; return (System.nanoTime() - start) / 1_000_000 }
+        swipes(); val big = swipes()   // the first ones also start everything up
         time("search", 5000) { onNode(hasSetTextAction() and hasText("Search")).performTextReplacement("Item 1999"); waitForIdle() }
+        // This machine draws without a graphics chip, so the time itself says little. A big wallet mustn't scroll slower than a small one.
+        app.vault.store.deleteAll(); app.vault.store.applySync(many.take(60), emptySet()); onNode(hasSetTextAction()).performTextReplacement(""); waitForIdle()
+        val small = swipes(); println("SPEED 6 swipes: $big ms with 2,000 items, $small ms with 60"); assertTrue("scrolling gets slower with more cards: $small ms, then $big ms", big < small * 2 + 1000)
     }
 }

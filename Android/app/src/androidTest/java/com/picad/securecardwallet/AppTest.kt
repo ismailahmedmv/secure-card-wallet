@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.isInternal
@@ -89,22 +90,27 @@ class AppTest {
 
     /** Random taps in the real app. Screens of other apps (camera, photos, share) are closed at once. */
     @Test fun randomTaps() { seed(); app {
-        val random = Random(20261227); Intents.init(); Intents.intending(not(isInternal())).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+        val last = mutableListOf<String>(); val random = Random(20261227); Intents.init(); Intents.intending(not(isInternal())).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
         try { repeat(1200) { step ->
             try {
                 val roots = onAllNodes(isRoot()).fetchSemanticsNodes().size; val root = onAllNodes(isRoot())[random.nextInt(roots)]; val size = root.fetchSemanticsNode().size
+                last.add("$step"); if (last.size > 12) last.removeAt(0)
                 val spot = Offset(random.nextInt(size.width.coerceAtLeast(1)).toFloat(), random.nextInt(size.height.coerceAtLeast(1)).toFloat())
                 when (random.nextInt(10)) {
                     0 -> root.performTouchInput { swipe(spot, Offset(spot.x, random.nextInt(size.height).toFloat()), 120) }
                     1 -> onAllNodes(hasSetTextAction()).let { f -> val n = f.fetchSemanticsNodes().size; if (n > 0) f[random.nextInt(n)].performTextInput("Made up 1234") }
                     2 -> if (roots > 1 || activity!!.onBackPressedDispatcher.hasEnabledCallbacks()) back()
                     3, 4, 5 -> onAllNodes(hasClickAction()).let { b -> val n = b.fetchSemanticsNodes().size
-                        if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } }
+                        if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().let { node -> last[last.lastIndex] = "$step:" + (node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text) ?: node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)); node.config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } } }
                     else -> root.performTouchInput { click(spot) }
                 }
                 waitForIdle()
                 if (step % 15 == 0 && onAllNodesWithText("Enter PIN").fetchSemanticsNodes().isNotEmpty()) Hands(this).pin("2580")
             } catch (e: AssertionError) { /* the spot or button was gone already */ }
+            catch (e: IllegalStateException) {   // nothing of the app is on screen: Google's sign-in is in front of it, for example
+                repeat(5) { if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) { InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(1500) } }
+                if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) throw AssertionError("The app didn't come back after step $step: ${activity?.lifecycle?.currentState}, last taps: $last", e)
+            }
         } } finally { Intents.release() }
         assertTrue("something is on screen", onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty())
     } }

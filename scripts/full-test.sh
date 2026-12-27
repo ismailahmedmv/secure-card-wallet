@@ -28,7 +28,7 @@ desktop() { (cd "$ROOT/Windows" && ./gradlew --no-daemon --console=plain test "$
 # Runs tests on the emulator. "am instrument" reports a failure only in its text.
 on_phone() {
   adb shell am instrument -w -r -e class "$1" "$APP.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RESULTS/instrument.txt" \
-    | grep -E '^(INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE: -|OK|FAILURES|Tests run|Process crashed|INSTRUMENTATION_FAILED|There w|[0-9]+\) |java\.|kotlin\.|androidx\.|	at com\.picad)' | uniq | tail -150 || true
+    | grep -E '^(INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE: -|OK|FAILURES|Tests run|Process crashed|INSTRUMENTATION_FAILED|There w|ERROR |[0-9]+\) |java\.|kotlin\.|androidx\.|	at com\.picad)' | uniq | tail -150 || true
   grep -q '^OK (' "$RESULTS/instrument.txt"
 }
 build_android() { (cd "$ROOT/Android" && ./gradlew --no-daemon --console=plain -q assembleDebug assembleDebugAndroidTest); }
@@ -48,6 +48,7 @@ android() {
   on_phone "$APP.AppTest#everyScreenButtonAndSetting" || { failed=1; echo "FAILED: very large text"; }
   adb shell settings put system font_scale 1.0
   rm -rf "$RESULTS/android-pictures"; adb pull "/sdcard/Android/data/$APP/files/pictures" "$RESULTS/android-pictures" >/dev/null || true
+  cat "$RESULTS/android-pictures/accessibility.txt" 2>/dev/null || true
   # Android's own random taps, on the first screen and the lock screen. They also press the phone's buttons.
   adb logcat -c || true
   adb shell monkey -p $APP -s 20261227 --throttle 30 --pct-syskeys 0 --pct-appswitch 0 3000 | tail -3

@@ -3,7 +3,7 @@
 Every release that people outside the team can get, however small, goes through these steps. That means the stores, public or outside testers, and a Windows copy given to others. TestFlight and Play internal testing for the team don't need them.
 
 1. Every check on the pull requests has passed, including the [automatic scans](#automatic-scans-on-every-change).
-2. For a major release, the [checks below](#checks-for-a-major-release) have passed.
+2. The [full test](#the-full-test) has passed on every platform that is being released. For a major release, the [checks below](#checks-for-a-major-release) have passed too.
 3. The [independent security review](docs/SECURITY-REVIEW.md) of exactly this commit answered Pass or Pass with notes.
 4. The [reasons to stop](docs/AFTER-RELEASE.md) are written down for this release.
 5. The owner has said yes to this release.
@@ -29,6 +29,30 @@ This repository and its logs are public. Don't describe in a pull request, commi
 - **Leaked key:** run `scripts/check.sh secrets` on a computer to see where it is. Treat the key as stolen: cancel it and make a new one first, then remove it from the code. Deleting the line isn't enough, because the history keeps it. Add it to `.gitleaks.toml` only if it is public by design or already cancelled.
 - **Library hole:** update the library to the fixed version. If there's no fix, or the app doesn't use the part with the hole, add a line with a neutral reason to `scripts/library-scan-baseline.txt`. The next security review reads every new line there.
 - **The scan itself broke** (a download failed, or osv.dev didn't answer): run it again. Don't merge around it.
+
+## The full test
+
+Uses the whole app like a person would, on every platform it is on, before every release. It uses made-up cards, and a stand-in or a local emulator in place of the live service. Start it on GitHub: Actions, Tests, Run workflow, `full`. One part at a time: `full-screens` (Windows, and the screens it shares with Android), `full-android` or `full-apple`. On a computer: `scripts/full-test.sh` lists the parts.
+
+| Part | What it does |
+|---|---|
+| Every screen, button and setting | Adds, edits, shares and deletes cards, passwords and notes, changes every setting, locks and unlocks with right and wrong PINs, works without a network, signs out and in, erases, deletes the account |
+| Pictures in every style | Every screen in both themes, light and dark, with normal and very large text. Fails when words are cut off, broken, hidden or on top of each other, or when a screen reader can't name a button |
+| Two devices | Sync both ways, changes made offline, a wrong recovery code, backup and restore, and that nobody can read or change someone else's cards, with the server's real rules on Google's emulator |
+| Random taps | The same thousands of random taps every time. Nothing may crash |
+| Update | Fills the version people have now with cards and settings, installs the new one over it, and looks whether everything is still there |
+| Speed | A wallet of 2,000 items: opening, saving, scrolling and searching |
+| Android 8 and 16 | All of the above that needs a phone, on emulators, plus turning the phone, Google's accessibility checks and very large text |
+
+Then, for the same commit:
+
+- **Look at the pictures.** They are in the run's artifacts. Three reviewers who didn't write the change each report on their own subject: a critic for the whole app, one for animations, one for speed.
+- **Read the crash and hang reports** from testers (checks 7 and 8 below).
+- **Try it on a real phone.** Camera, NFC, fingerprint and face, and signing in with Google and Apple only work there. Ask the owner before installing anything on their own phone.
+- **Fix what was found, and run the failed parts again.** Report big problems right away.
+- **End with one list for the owner:** works, fixed, still broken, not tested and why.
+
+After a release, put the released commits in `OLD_ANDROID` and `OLD_IOS` at the top of `scripts/full-test.sh`, so that the next update test starts from what people have.
 
 ## Checks for a major release
 

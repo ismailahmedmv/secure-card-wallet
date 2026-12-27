@@ -22,6 +22,7 @@ These files are kept out of git and must be placed by hand:
 ## Build and test
 
 - Every test: `scripts/test.sh` (Android anywhere; iOS too when run on a Mac). Pass `android`, `ios`, `ios-unit`, `ios-ui`, `ipad` or `mac` to run one part.
+- The full test before a release, using the whole app like a person would: `scripts/full-test.sh` (see `RELEASE-CHECKS.md`).
 - Windows: see [Windows/README.md](Windows/README.md). A change in `shared/` needs both the Android and the Windows tests.
 - Release files: `scripts/release.sh android` (signed `.aab`) or `scripts/release.sh ios` (archive and upload to TestFlight with the App Store Connect API key).
 - Live Firebase tests (`LiveCloudTests`) only run with `TEST_RUNNER_SCW_LIVE=1`.

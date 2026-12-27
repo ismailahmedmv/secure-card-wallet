@@ -16,9 +16,11 @@ import android.os.PersistableBundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.text.format.DateUtils
+import android.view.WindowManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalView
@@ -72,6 +74,12 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     @Composable override fun logo(): Painter = painterResource(R.drawable.icon_preview_midnight)
     @Composable override fun BackHandler(onBack: () -> Unit) = androidx.activity.compose.BackHandler(onBack = onBack)
     @Composable override fun ScanControls(item: VaultItem, onChange: (VaultItem) -> Unit) = CameraAndNfcControls(item, onChange)
+    override val canKeepBright = true
+    @Composable override fun KeepBright() {
+        val window = (LocalView.current.context as? Activity)?.window ?: return
+        fun set(brightness: Float) { window.attributes = window.attributes.apply { screenBrightness = brightness } }
+        DisposableEffect(window) { set(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL); onDispose { set(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) } }
+    }
     @Composable override fun WindowChrome(palette: Palette) {
         val view = LocalView.current
         if (!view.isInEditMode) SideEffect {

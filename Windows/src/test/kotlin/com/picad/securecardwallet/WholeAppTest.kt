@@ -33,6 +33,7 @@ class TestApp(val cloud: FakeFirebase = FakeFirebase().use(), val phone: Boolean
         // The phone's sizes and extra settings, so the pictures also stand for Android.
         override val hasBiometrics = true
         override val canShareText = true
+        override val canKeepBright = true
         override val canReportCrashes = true
         override val maxContentWidth = androidx.compose.ui.unit.Dp.Unspecified
         override val pinKeySize = 76.dp

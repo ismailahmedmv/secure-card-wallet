@@ -51,6 +51,7 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000) {
     private fun waitFor(m: SemanticsMatcher) = ui.waitUntil("on screen: ${m.description}", patience) { exists(m) }
 
     fun see(text: String, part: Boolean = false) = waitFor(hasText(text, substring = part))
+    fun seeIcon(description: String) = waitFor(hasContentDescription(description))
     fun gone(text: String, part: Boolean = false) = ui.waitUntil("gone: $text", patience) { !exists(hasText(text, substring = part)) }
     fun sees(text: String, part: Boolean = false) = exists(hasText(text, substring = part))
 
@@ -126,7 +127,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         // a discount card
         tap("Discount cards"); see("No cards yet"); tapTag("addButton"); see("New Discount Card")
         type("Name", "Coffee Club"); type("Card / barcode number", "GYM-004512"); type("Member name", "Alex"); tapTag("saveButton")
-        tap("Coffee Club"); see("GYM-004512"); back(); see("My Cards")
+        tap("Coffee Club"); see("GYM-004512"); seeIcon("Barcode"); back(); see("My Cards")
 
         // a password
         tap("Passwords"); see("No passwords"); tapTag("addButton"); see("New Password")

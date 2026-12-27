@@ -59,6 +59,10 @@ interface Platform {
     @Composable fun ScanControls(item: VaultItem, onChange: (VaultItem) -> Unit) {}
     /** Lets a physical keyboard type the PIN. */
     @Composable fun PinKeys(onDigit: (Char) -> Unit, onDelete: () -> Unit) {}
+    /** True when [KeepBright] does something. */
+    val canKeepBright: Boolean get() = false
+    /** Full brightness while this is on the screen, because a scanner can't read a dim one. */
+    @Composable fun KeepBright() {}
     @Composable fun WindowChrome(palette: Palette) {}
 }
 

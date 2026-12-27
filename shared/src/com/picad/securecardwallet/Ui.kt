@@ -410,12 +410,7 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
                         GlassButton("Flip", Icons.Rounded.SwapHoriz) { flipped = !flipped }
                         GlassButton(if (reveal) "Hide" else "Reveal", if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) { reveal = !reveal }
                     }
-                    if (item.kind == ItemKind.DISCOUNT_CARD && item.number.isNotEmpty()) {
-                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(20.dp), contentAlignment = Alignment.Center) {
-                            BasicText(item.number, maxLines = 1, softWrap = false, style = TextStyle(Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 0.1.em),
-                                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 26.sp))   // on one line, for the person at the till
-                        }
-                    }
+                    if (item.kind == ItemKind.DISCOUNT_CARD && item.number.isNotBlank()) BarcodePanel(item.number)
                 } else {
                     GlassButton(if (reveal) "Hide" else "Reveal", if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) { reveal = !reveal }
                 }

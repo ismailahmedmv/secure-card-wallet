@@ -133,9 +133,14 @@ struct BarcodeView: View {
     var body: some View {
         if let img = Self.make(text) { Image(uiImage: img).interpolation(.none).resizable() } else { Text(text) }
     }
+    /// Card numbers are often typed in groups, but the barcode on the card has no spaces.
+    static func clean(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.allSatisfy { $0.isASCII && $0.isNumber || $0 == " " } ? t.replacingOccurrences(of: " ", with: "") : t
+    }
     static func make(_ s: String) -> UIImage? {
         let f = CIFilter.code128BarcodeGenerator()
-        f.message = Data(s.utf8); f.quietSpace = 4
+        f.message = Data(clean(s).utf8); f.quietSpace = 4
         guard let out = f.outputImage, let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
         return UIImage(cgImage: cg)
     }

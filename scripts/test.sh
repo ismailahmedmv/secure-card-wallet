@@ -71,6 +71,8 @@ ios_tests() {
   echo "==> $device tests: $suite"
   ios_project
   local udid; udid="$(ios_simulator "$device")"
+  # Start the simulator first, so its first start doesn't count against the tests.
+  xcrun simctl bootstatus "$udid" -b > /dev/null
   local results="${RESULTS_DIR:-$ROOT/build/test-results}"
   mkdir -p "$results"
   local bundle="$results/$device-$suite.xcresult"
@@ -82,6 +84,7 @@ ios_tests() {
     -destination "id=$udid" \
     ${only[@]+"${only[@]}"} \
     -resultBundlePath "$bundle" \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 420 -maximum-test-execution-time-allowance 600 \
     DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
     | tee "$results/xcodebuild-$device-$suite.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)' \
     || { failed_steps "$results/xcodebuild-$device-$suite.log"; return 1; }

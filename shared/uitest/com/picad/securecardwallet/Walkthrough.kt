@@ -64,11 +64,7 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000) {
     fun tapIcon(description: String) = press(hasContentDescription(description) and hasClickAction() or
         (hasClickAction() and hasAnyDescendant(hasContentDescription(description))))
     fun tapTag(tag: String) = press(hasTestTag(tag))
-    fun flip(switchBeside: String) {   // the row and its switch are separate for a screen reader
-        see(switchBeside)
-        ui.onAllNodes(hasText(switchBeside)).onLast().let { runCatching { it.performScrollTo() } }
-        ui.onNode(isToggleable() and hasAnySibling(hasText(switchBeside))).performClick(); ui.waitForIdle()
-    }
+    fun flip(switch: String) = press(isToggleable() and hasContentDescription(switch))
     fun type(field: String, value: String) {
         val m = hasSetTextAction() and hasText(field); waitFor(m)
         val node = ui.onAllNodes(m).onLast(); runCatching { node.performScrollTo() }

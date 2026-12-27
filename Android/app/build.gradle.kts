@@ -84,7 +84,7 @@ dependencies {
     // Crash reporting only (no replay, NDK or performance modules)
     implementation("io.sentry:sentry-android-core:8.68.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
     // The whole app on an emulator (scripts/full-test.sh android)
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.06.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

@@ -8,6 +8,7 @@
 #   scripts/test.sh ios-ui     iPhone UI tests only
 #   scripts/test.sh ipad       iPad unit + layout tests (also ipad-unit, ipad-layout)
 #   scripts/test.sh simulator iPhone   print the id of the simulator the tests use
+#   scripts/test.sh settle <id>        start that simulator and wait until it is ready
 #   scripts/test.sh mac        compile the app for Apple silicon Macs ("Designed for iPad")
 #
 # Needs: JDK 17 for Android; Xcode + XcodeGen (brew install xcodegen) for iOS.
@@ -135,6 +136,7 @@ case "$what" in
   ipad-layout) ios_tests iPad layout ;;
   mac)         mac_build ;;
   simulator)   ios_simulator "${2:-iPhone}"; exit ;;
+  settle)      settle "$2"; exit ;;
   all)         android; ios_tests iPhone all; ios_tests iPad unit; ios_tests iPad layout; mac_build ;;
   *) echo "Usage: $0 [all|android|ios|ios-unit|ios-ui|ipad|ipad-unit|ipad-layout|mac]" >&2; exit 2 ;;
 esac

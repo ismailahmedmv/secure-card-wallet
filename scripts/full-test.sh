@@ -107,10 +107,11 @@ on_apple() {
   local log="$RESULTS/apple-${1//\//-}.log"
   (cd "$project/iOS" && xcodegen generate --quiet
     if [ -f Package.resolved ]; then mkdir -p SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm; cp Package.resolved SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/; fi
-    xcodebuild test -project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$("$ROOT/scripts/test.sh" simulator "$device")" "${only[@]}" \
-      -derivedDataPath "$RESULTS/derived-$(basename "$project")" -parallel-testing-enabled NO \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 1500 -maximum-test-execution-time-allowance 1500 \
-      DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-) > "$log" 2>&1 || { grep -E "error:|Test Case.*(passed|failed|skipped)|^AUDIT|Testing failed" "$log" | sort -u | head -200; tail -30 "$log"; return 1; }
+    simulator="$("$ROOT/scripts/test.sh" simulator "$device")"
+    build=(-project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$simulator" -derivedDataPath "$RESULTS/derived-$(basename "$project")" DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
+    xcodebuild build-for-testing "${build[@]}" && "$ROOT/scripts/test.sh" settle "$simulator" &&
+    xcodebuild test-without-building "${build[@]}" "${only[@]}" -parallel-testing-enabled NO \
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 3000 -maximum-test-execution-time-allowance 3000) > "$log" 2>&1 || { grep -E "error:|Test Case.*(passed|failed|skipped)|^AUDIT|Testing failed" "$log" | sort -u | head -200; tail -30 "$log"; return 1; }
   grep -E "Test Case.*(passed|failed|skipped)|^AUDIT" "$log" | sort -u
   ! grep -q "Test Case.*skipped" "$log"
 }

@@ -30,7 +30,7 @@ on:
         default: ''
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}-${{ github.event.inputs.test }}
   cancel-in-progress: true
 
 permissions:

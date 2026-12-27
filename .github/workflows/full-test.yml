@@ -142,8 +142,8 @@ jobs:
   apple:
     name: ${{ matrix.name }}
     if: ${{ !github.event.repository.private && (contains(fromJSON('["full", "full-apple"]'), inputs.part) || (inputs.part == 'full-one-test' && startsWith(inputs.test, 'apple:'))) }}
-    runs-on: macos-26   # the simulator tests in ci.yml say why not xcode-27
-    timeout-minutes: 75
+    runs-on: macos-26-intel   # ci.yml says why
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -163,8 +163,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      # The project's own download, pinned to one version and checked. Homebrew takes 8 minutes to build it on Intel Macs.
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Test
         env:
           PART: ${{ matrix.part }}
@@ -191,8 +196,8 @@ jobs:
     name: ${{ matrix.name }}
     needs: apple   # phones first
     if: ${{ !cancelled() && !github.event.repository.private && contains(fromJSON('["full", "full-apple"]'), inputs.part) }}
-    runs-on: macos-26
-    timeout-minutes: 75
+    runs-on: macos-26-intel
+    timeout-minutes: 150
     strategy:
       matrix:
         include:

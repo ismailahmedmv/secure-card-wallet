@@ -4,6 +4,7 @@
   release-steps.py plan   what to build and upload for VERSION, leaving out what testers already have
   release-steps.py mark   tags what reached testers and which full tests passed (never moves a tag)
   release-steps.py check  is everything done that has to be done before the stores? If so, tags it as ready
+  release-steps.py send   which builds the owner's yes would release, for the store step
   release-steps.py live   tags a ready version as released, once people can get it
   release-steps.py test   tests the rules above, without a network
 
@@ -222,7 +223,41 @@ def run_check():
         sys.exit("Not ready. Nothing was tagged.")
     for name, sha in ready:
         add_tag(tags, name, sha)
-    say("\nStill to do: write down the reasons to stop (docs/AFTER-RELEASE.md), and get the owner's yes for this release.")
+    say("\nNext: write down the reasons to stop (docs/AFTER-RELEASE.md), then run Stores again with \"Release to everyone\". It waits for the owner's yes.")
+
+
+def to_send(tags, platforms, version, practice):
+    """The builds for the store step: ready ones, or for a practice run the ones that testers have."""
+    builds = {}
+    for platform in chosen(platforms):
+        if platform == "windows":   # there is no store for it yet
+            continue
+        live = last_live(tags, platform)
+        if live and numbers(version) <= numbers(live):
+            sys.exit(f"{platform} {live} is already released. Nothing was started.")
+        build = newest_build(tags, "test" if practice else "ready", platform, version)
+        if not build:
+            sys.exit(f"{platform} {version} " + ("isn't with our testers yet." if practice else "hasn't passed the check before the stores.")
+                     + " Nothing was started.")
+        builds[platform] = build
+    if not builds:
+        sys.exit("Windows has no store step. Nothing was started.")
+    return builds
+
+
+def run_send():
+    env, practice, news = os.environ, os.environ["PRACTICE"] != "false", os.environ["WHATS_NEW"].strip()
+    version = env["VERSION"]
+    numbers(version)
+    if not 1 <= len(news) <= 500:
+        sys.exit("Fill in what's new, in at most 500 characters. People read it in the stores.")
+    builds = to_send(read_tags(), env["PLATFORMS"], version, practice)
+    say(f"## {'Practice: ' if practice else ''}Secure Card Wallet {version} for everyone\n")
+    for platform, (number, sha) in builds.items():
+        say(f"- {'Google Play' if platform == 'android' else 'App Store'}: build {number}, commit `{sha[:12]}`")
+    say("\nA yes to this run changes nothing in the stores.\n" if practice else
+        "\n**A yes to this run releases these builds to the public.** Without it, nothing happens.\n")
+    output(android=builds.get("android", ("",))[0], apple=builds.get("apple", ("",))[0])
 
 
 def run_live():
@@ -283,11 +318,19 @@ def test():
     assert missing(good, "apple", "1.2.0", yes, "Pass", "b" * 12)[2]
     # A newer build of the same version needs its own tests and review.
     assert missing({**good, "test-android-1.2.0-501": a}, "android", "1.2.0", yes, "Pass", "b" * 12)[2]
+
+    # The store step takes only ready builds. A practice run takes what testers have.
+    assert to_send(good, "android", "1.2.0", True) == {"android": (500, b)}
+    assert refused(to_send, good, "android", "1.2.0", False)
+    ready = {**good, "ready-android-1.2.0-500": b}
+    assert to_send(ready, "android", "1.2.0", False) == {"android": (500, b)}
+    assert refused(to_send, ready, "all", "1.2.0", False) and refused(to_send, ready, "windows", "1.2.0", False)
+    assert refused(to_send, {**ready, "android-1.2.0": b}, "android", "1.2.0", False)
     print("The release rules work.")
 
 
 if __name__ == "__main__":
-    commands = {"plan": run_plan, "mark": run_mark, "check": run_check, "live": run_live, "test": test,
+    commands = {"plan": run_plan, "mark": run_mark, "check": run_check, "send": run_send, "live": run_live, "test": test,
                 "build-number": lambda: print(build_number())}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)

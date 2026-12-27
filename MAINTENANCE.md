@@ -32,7 +32,7 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 5. **Test.** On GitHub, open Actions, choose Tests, then Run workflow. `scripts/test.sh` runs the same tests on a computer.
    For Windows, run the Windows package workflow, which tests first.
 6. **Build and upload.** Run the Release workflow with that version. It includes step 5, and the two upload workflows below.
-7. **Release.** Internal testing first, then production, in Play Console and App Store Connect. In Play Console, promote the build that was tested, so its number stays the highest. Follow the steps in [RELEASE-CHECKS.md](RELEASE-CHECKS.md), which include a security review before and two checks after.
+7. **Release** with the Stores workflow. Follow the steps in [RELEASE-CHECKS.md](RELEASE-CHECKS.md), which include a security review before and two checks after.
 
 ## iPhone and iPad builds for TestFlight
 
@@ -94,6 +94,42 @@ Don't add them as repository secrets: workflows on any branch could then read th
 
 Before storing the upload key, check in Play Console (the Play app signing page) that the app signing key certificate and the upload key certificate have different fingerprints. If they are the same, don't put the key on GitHub: it would be the app's real signing key. If they differ, a leaked upload key can't change the app by itself, because uploading also needs access to the Play account, and the account owner can have Google replace it (same page, "Request upload key reset"). Keep a backup of the key either way.
 
+## The store step
+
+"Release to everyone" in the Stores workflow (`.github/workflows/stores.yml`) uses rights that exist only in the GitHub environment `store-release`. GitHub opens it only to `main`, and only after the owner approves the run. The test uploads keep their smaller rights.
+
+Set-up, once, by the owner:
+
+1. **GitHub**, Settings, Environments, New environment, `store-release`, before anything else:
+   - Required reviewers: the owner. "Prevent self-review": off, because runs are started from the owner's account.
+   - "Allow administrators to bypass": off.
+   - Deployment branches and tags: Selected branches and tags, `main` only.
+2. **Google Cloud**, in Cloud Shell, in the same project as the test uploads. It's free. If Google asks for a card, stop. It makes a second account that only an approved run can use, and changes nothing else:
+
+   ```bash
+   (
+   PROJECT=your-project-id
+   set -eu
+   POOL="projects/$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')/locations/global/workloadIdentityPools/secure-card-wallet"
+   ACCOUNT="scw-store-release@$PROJECT.iam.gserviceaccount.com"
+   gcloud iam service-accounts create scw-store-release --project="$PROJECT" --display-name="Secure Card Wallet store release"
+   gcloud iam workload-identity-pools providers create-oidc github-store --project="$PROJECT" \
+     --location=global --workload-identity-pool=secure-card-wallet \
+     --issuer-uri=https://token.actions.githubusercontent.com \
+     --attribute-mapping='google.subject=assertion.sub,attribute.environment=assertion.environment' \
+     --attribute-condition="assertion.repository_id=='1485505560' && assertion.ref=='refs/heads/main' && assertion.environment=='store-release'"
+   gcloud iam service-accounts add-iam-policy-binding "$ACCOUNT" --project="$PROJECT" --condition=None \
+     --role=roles/iam.workloadIdentityUser --member="principalSet://iam.googleapis.com/$POOL/attribute.environment/store-release" > /dev/null
+   echo "PLAY_SERVICE_ACCOUNT:   $ACCOUNT"
+   echo "PLAY_IDENTITY_PROVIDER: $POOL/providers/github-store"
+   )
+   ```
+3. **Play Console**, Users and permissions, Invite new users: that account's address, for this app only, with "View app information" and "Release to production".
+4. **GitHub**, the secrets of `store-release`: the two values from step 2, and `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8` as in `testflight`. Not as repository secrets.
+5. Run Stores, "Practice the release", and approve it. It tries every right and changes nothing.
+
+What this protects against: a leaked test key or a changed branch can't release. What it doesn't: somebody who can act as the owner on GitHub can also approve.
+
 ## Keeping iOS package versions exact
 
 Google Sign-In is pinned, but the small packages it pulls in still follow version ranges. The first time `scripts/test.sh ios` runs on a Mac without an `iOS/Package.resolved`, it saves one. Commit that file to lock those versions too. After that, the script copies it into the generated project before each build. When you bump Google Sign-In, delete the file, run the tests and commit the new one.
@@ -105,4 +141,4 @@ Google Sign-In is pinned, but the small packages it pulls in still follow versio
 
 ## What needs whom
 
-Tests and TestFlight builds run on GitHub Actions, and TestFlight and Google Play testing builds upload by themselves when the tests pass. Store submissions, new terms and paid account renewals need the account owner.
+Tests and TestFlight builds run on GitHub Actions, and TestFlight and Google Play testing builds upload by themselves when the tests pass. A store release needs one yes from the account owner. New store terms, legal forms and paid account renewals need the owner too.

@@ -46,19 +46,27 @@ class OtherDevice {
 }
 
 /** Uses the app the way a person does: looks for words on the screen, taps and types. */
-class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000) {
+class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000, private val onPhone: Boolean = false) {
+    private var typed = false
     private fun exists(m: SemanticsMatcher) = ui.onAllNodes(m).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-    private fun waitFor(m: SemanticsMatcher) = ui.waitUntil("on screen: ${m.description}", patience) { exists(m) }
+    private fun waitFor(m: SemanticsMatcher) = until("on screen: ${m.description}") { exists(m) }
 
     fun see(text: String, part: Boolean = false) = waitFor(hasText(text, substring = part))
-    fun gone(text: String, part: Boolean = false) = ui.waitUntil("gone: $text", patience) { !exists(hasText(text, substring = part)) }
+    fun gone(text: String, part: Boolean = false) = until("gone: $text") { !exists(hasText(text, substring = part)) }
     fun sees(text: String, part: Boolean = false) = exists(hasText(text, substring = part))
 
     private fun press(m: SemanticsMatcher) {
         waitFor(m)
         val node = ui.onAllNodes(m).onLast()   // a dialog comes after the screen behind it
         runCatching { node.performScrollTo() }
+        if (onPhone) settle(node)
         node.performClick(); ui.waitForIdle()
+    }
+    /** After typing, the phone's keyboard slides in and moves the buttons. A person taps where the button has stopped. */
+    private fun settle(node: SemanticsNodeInteraction) {
+        if (typed) { Thread.sleep(800); typed = false }
+        fun place() = runCatching { node.performScrollTo() }.let { ui.waitForIdle(); node.fetchSemanticsNode().boundsInWindow }
+        var was = place(); repeat(20) { Thread.sleep(100); val now = place(); if (now == was) return; was = now }
     }
     fun tap(text: String) = press(hasText(text) and hasClickAction() and !hasSetTextAction())
     fun tapIcon(description: String) = press(hasContentDescription(description) and hasClickAction() or
@@ -70,14 +78,18 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000) {
     fun type(field: String, value: String) {
         val m = hasSetTextAction() and hasText(field); waitFor(m)
         val node = ui.onAllNodes(m).onLast(); runCatching { node.performScrollTo() }
-        node.performTextReplacement(value); ui.waitForIdle()
+        node.performTextReplacement(value); ui.waitForIdle(); typed = true
     }
-    fun typeTag(tag: String, value: String) { waitFor(hasTestTag(tag)); ui.onNodeWithTag(tag).performTextReplacement(value); ui.waitForIdle() }
+    fun typeTag(tag: String, value: String) { waitFor(hasTestTag(tag)); ui.onNodeWithTag(tag).performTextReplacement(value); ui.waitForIdle(); typed = true }
     fun pin(digits: String) = digits.forEach { ui.onNodeWithTag("key.$it").performClick(); ui.waitForIdle() }
     fun enabled(text: String) = ui.onAllNodes(hasText(text) and hasClickAction()).onLast().let { runCatching { it.assertIsEnabled() }.isSuccess }
     fun textOf(tag: String): String { waitFor(hasTestTag(tag)); return ui.onNodeWithTag(tag).fetchSemanticsNode().config
         .getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text } }
-    fun until(what: String, condition: () -> Boolean) = ui.waitUntil(what, patience, condition)
+    fun until(what: String, condition: () -> Boolean) = try { ui.waitUntil(what, patience, condition) } catch (e: ComposeTimeoutException) {
+        val seen = ui.onAllNodes(SemanticsMatcher("anything") { true }).fetchSemanticsNodes(atLeastOneRootRequired = false).mapNotNull { n ->
+            (n.config.getOrNull(SemanticsProperties.EditableText)?.text ?: n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text })?.let { if (SemanticsProperties.Disabled in n.config) "$it (off)" else it } }
+        throw AssertionError("Waited in vain for $what. The screen says: $seen. Last requests: ${TestCloud.recent.toList()}", e)
+    }
 }
 
 /** Every screen, button and setting, in the order a new person meets them. Runs in the Windows window and in the Android app. */

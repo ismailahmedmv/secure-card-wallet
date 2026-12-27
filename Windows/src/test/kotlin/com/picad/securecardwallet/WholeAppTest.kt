@@ -33,6 +33,7 @@ class TestApp(val cloud: FakeFirebase = FakeFirebase().use(), val phone: Boolean
     val platform: Platform = if (!phone) windows else object : Platform by windows {
         // The phone's sizes and extra settings, so the pictures also stand for Android.
         override val hasBiometrics = true
+        override val biometricsReady = true
         override val canShareText = true
         override val sideMenu = false
         override val canKeepBright = true

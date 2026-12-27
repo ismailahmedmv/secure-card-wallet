@@ -32,10 +32,13 @@ dependencies {
     testRuntimeOnly(compose.desktop.currentOs)
 }
 
+// The whole app, its pictures, speed and updates are for scripts/full-test.sh, which asks for them with -PfullTest.
+val fullTest = providers.gradleProperty("fullTest").isPresent
 tasks.test {
+    if (!fullTest) exclude(listOf("WholeApp", "Picture", "Speed", "TwoDevices", "AfterUpdate").map { "**/${it}Test*" })
     testLogging { events("passed", "skipped", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     maxHeapSize = "2g"; maxParallelForks = 2
-    systemProperty("java.awt.headless", "true")
+    if (fullTest) systemProperty("java.awt.headless", "true")   // the other tests need the real clipboard
     systemProperty("scw.pictures", layout.buildDirectory.dir("pictures").get().asFile.path)
 }
 

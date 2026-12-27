@@ -88,17 +88,21 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
         CompositionLocalProvider(LocalContentColor provides palette.ink) {
             val platform = LocalPlatform.current
             LaunchedEffect(store.items, store.reminders.on) { if (platform.canRemind) platform.remindOn(if (store.reminders.on) ExpiryReminders.dates(store.items) else emptyList()) }
+            // Used in two places below, and each starts over: when the app locks, an open "Change PIN" can't be finished without the PIN.
+            @Composable fun Locked() {
+                val leave = rememberSignOut(store, lock, account, backup, google, sync)
+                LockScreen(lock, onBiometric, changing = lock.unlocked, forgot = leave)
+                SignOutDialogs(leave, "Forgot your PIN?", "To choose a new PIN, sign out and sign in again. You need your recovery code to get back in. Without it, your items can't be recovered.\n\n" +
+                    "Signing out removes everything from this device. We try to back it up first and ask again if that doesn't work. Anything that hasn't synced or been backed up is lost.")
+            }
             when {
                 !account.signedIn -> WelcomeScreen(account, google, backup)
                 !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync, shares)
-                // The key starts the screen over when the app locks, so that an open "Change PIN" can't be finished without the PIN.
-                !lock.unlocked || lock.changingPin -> key(lock.unlocked) {
-                    val leave = rememberSignOut(store, lock, account, backup, google, sync)
-                    LockScreen(lock, onBiometric, changing = lock.unlocked, forgot = leave)
-                    SignOutDialogs(leave, "Forgot your PIN?", "To choose a new PIN, sign out and sign in again. You need your recovery code to get back in. Without it, your items can't be recovered.\n\n" +
-                        "Signing out removes everything from this device. We try to back it up first and ask again if that doesn't work. Anything that hasn't synced or been backed up is lost.")
-                }
-                else -> { MainScreen(store, lock, account, backup, google, sync, shares)
+                !lock.unlocked -> Locked()
+                else -> {
+                    val place = rememberSaveableStateHolder()   // back to Settings after the PIN, not to the cards
+                    if (lock.changingPin) Locked()
+                    else place.SaveableStateProvider("main") { MainScreen(store, lock, account, backup, google, sync, shares) }
                     var notice by remember { mutableStateOf(store.unreadable) }
                     if (notice) AlertDialog(onDismissRequest = { notice = false }, title = { Text("Saved items couldn't be opened") },
                         text = { DialogText("The app couldn't read the items saved on this device, so it's getting them back from sync. Changes that hadn't synced may be missing. The old file is kept until you sign out or erase your data.") },

@@ -25,7 +25,7 @@ OLD_WINDOWS="${OLD_WINDOWS:-e8c0755ea2928dec68a80af5357406a9860129e2}"   # the n
 RESULTS="$ROOT/build/full-test"
 mkdir -p "$RESULTS"
 
-desktop() { (cd "$ROOT/Windows" && ./gradlew --no-daemon --console=plain test "$@"); }
+desktop() { (cd "$ROOT/Windows" && ./gradlew --no-daemon --console=plain test -PfullTest "$@"); }
 
 # Runs tests on the emulator. "am instrument" reports a failure only in its text.
 on_phone() {
@@ -88,7 +88,7 @@ windows_update() {
 server() {
   local tools=firebase-tools@15.40.0   # the newest that runs on Java 21
   (cd "$ROOT/firebase" && npx --yes $tools emulators:exec --only firestore,auth --project demo-scw \
-    "python3 rules_test.py && cd ../Windows && ./gradlew --no-daemon --console=plain test --tests '*TwoDevicesTest'")
+    "python3 rules_test.py && cd ../Windows && ./gradlew --no-daemon --console=plain test -PfullTest --tests '*TwoDevicesTest'")
 }
 
 # on_apple <iPhone|iPad> <folder with the project> <tests>...   Settings for the tests start with TEST_RUNNER_.

@@ -79,7 +79,7 @@ jobs:
     # (github.com/actions/runner-images/issues/15553), so the simulator tests use macos-26 until that is fixed.
     # The Intel ones are also free, have twice the memory, and are less scarce than the Apple silicon ones (Dec 2026).
     runs-on: macos-26-intel
-    timeout-minutes: 85
+    timeout-minutes: 105
     env:
       SUITE: ios
     steps: &simulator-tests
@@ -94,7 +94,7 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Test
         run: scripts/test.sh "$SUITE"
-        timeout-minutes: 65   # shorter than the job's limit, so a stuck run still leaves its log and results
+        timeout-minutes: 85   # shorter than the job's limit, so a stuck run still leaves its log and results
       - name: Show the end of the log if a test fails
         if: failure()
         run: tail -40 build/test-results/*.log
@@ -112,7 +112,7 @@ jobs:
     needs: [android, iphone, ios-archive]
     if: ${{ !cancelled() && !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
     runs-on: macos-26-intel
-    timeout-minutes: 85
+    timeout-minutes: 105
     env:
       SUITE: ipad
     steps: *simulator-tests

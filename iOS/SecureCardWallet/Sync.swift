@@ -66,8 +66,8 @@ struct FirestoreREST {
     let token: String
     static let base = "https://firestore.googleapis.com/v1/projects/card-wallet-c992e/databases/(default)/documents"
 
-    enum FSError: LocalizedError { case http(Int, String)
-        var errorDescription: String? { if case let .http(c, m) = self { return c == 403 ? "Sync isn't allowed for this account." : "Sync failed (\(c)). \(m)" }; return nil }
+    enum FSError: LocalizedError { case http(Int, String), damaged
+        var errorDescription: String? { if case .damaged = self { return "The synced wallet is damaged." }; if case let .http(c, m) = self { return c == 403 ? "Sync isn't allowed for this account." : "Sync failed (\(c)). \(m)" }; return nil }
     }
 
     private func call(_ method: String, _ url: String, _ body: [String: Any]? = nil) async throws -> [String: Any]? {
@@ -122,6 +122,12 @@ struct SyncPlan: Equatable {
 }
 
 enum SyncPlanner {
+    /// Items that were changed, added or deleted here while a sync was running. What the server had doesn't replace them. The next sync compares them again.
+    static func changedMeanwhile(before: [VaultItem], now: [VaultItem]) -> Set<String> {
+        let old = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), new = Dictionary(now.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return Set(Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }.map { $0.uuidString.lowercased() })
+    }
+
     /// `decrypt` returns nil for records that can't be opened (skipped, never overwritten).
     /// `restored` ids were brought back by a restore: they are uploaded again as newer than an earlier delete.
     static func plan(local: [PortableItem], tombstones: [String: Int64], remote: [String: RemoteRecord], restored: Set<String> = [],
@@ -227,10 +233,13 @@ extension Pausable {
     func leave() { joined = nil }
 
     struct Meta { var salt: Data; var check: String }
+    /// The server refuses an item whose sealed text is this long (firestore.rules). About 44,000 letters.
+    private static let maxBox = 60_000
 
     static func meta(uid: String, fs: FirestoreREST) async throws -> Meta? {
-        guard let f = try await fs.get("vaults/\(uid)"), let s = FirestoreREST.str(f, "salt"), let salt = Data(base64Encoded: s),
-              let check = FirestoreREST.str(f, "check") else { return nil }
+        guard let f = try await fs.get("vaults/\(uid)") else { return nil }
+        // Damaged isn't the same as missing: a new wallet here would lock every other device out of the old one.
+        guard let s = FirestoreREST.str(f, "salt"), let salt = Data(base64Encoded: s), let check = FirestoreREST.str(f, "check") else { throw FirestoreREST.FSError.damaged }
         return Meta(salt: salt, check: check)
     }
     static func verify(code: String, meta: Meta) -> Bool {
@@ -296,8 +305,10 @@ extension Pausable {
             let before = store.items, restored = store.restored
             let decrypt = { (r: RemoteRecord) -> PortableItem? in (try? SyncCrypto.open(r.box, key)).flatMap { try? JSONDecoder().decode(PortableItem.self, from: $0) } }
             let plan = SyncPlanner.plan(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, restored: restored, decrypt: decrypt)
+            var tooLong: [PortableItem] = []
             for item in plan.push {
                 let box = try SyncCrypto.seal(try JSONEncoder().encode(item), key)
+                guard box.count < Self.maxBox else { tooLong.append(item); continue }   // the others still sync
                 try await fs.set("vaults/\(uid)/items/\(item.id)", ["box": FirestoreREST.str(box), "updated": FirestoreREST.int(item.updated), "deleted": FirestoreREST.bool(false)])
             }
             for (id, t) in plan.pushDeletes {
@@ -306,13 +317,17 @@ extension Pausable {
             guard account.session?.uid == uid else { return false }   // signed out meanwhile: the items stay off this device
             let untouched = store.items == before
             store.clearTombstones(Array(plan.pushDeletes.keys))
-            store.clearRestored(restored, uploaded: plan.push)
-            if !plan.applyLocal.isEmpty || !plan.removeLocal.isEmpty {
-                store.applySync(upserts: plan.applyLocal.compactMap(\.vaultItem), removing: Set(plan.removeLocal))
-            }
+            store.clearRestored(restored, uploaded: plan.push.filter { !tooLong.contains($0) })
+            let changed = SyncPlanner.changedMeanwhile(before: before, now: store.items)
+            let apply = plan.applyLocal.compactMap(\.vaultItem).filter { !changed.contains($0.id.uuidString.lowercased()) }, remove = Set(plan.removeLocal).subtracting(changed)
+            if !apply.isEmpty || !remove.isEmpty { store.applySync(upserts: apply, removing: remove) }
             if untouched { settled = store.items }
             lastSync = Date(); joined = nil
-            let changes = plan.applyLocal.count + plan.removeLocal.count
+            if let item = tooLong.first {
+                status = "\"\(item.title)\" is too long to sync, so it is only on this device. Make it shorter to sync it."
+                return false
+            }
+            let changes = apply.count + remove.count
             status = changes > 0 ? "Synced — \(changes) change\(changes == 1 ? "" : "s") from your other devices." : nil
             return SyncPlanner.isComplete(local: store.items.map(PortableItem.init), tombstones: store.tombstones, remote: remote, uploaded: plan, decrypt: decrypt)
         } catch {
@@ -328,9 +343,11 @@ extension Pausable {
     }
 
     /// Wipes the synced copy (used by "Start fresh"), as far as that works right now.
-    @MainActor func deleteRemote(account: AccountStore) async {
-        guard !offForTests, let uid = account.session?.uid, let token = try? await account.freshToken() else { return }
-        try? await deleteRemote(uid: uid, token: token)
+    /// Returns false when something is left. A new recovery code can't open what is left.
+    @discardableResult @MainActor func deleteRemote(account: AccountStore) async -> Bool {
+        guard !offForTests else { return true }
+        guard let uid = account.session?.uid, let token = try? await account.freshToken() else { return false }
+        do { try await deleteRemote(uid: uid, token: token); return true } catch { return false }
     }
     /// Same, for deleting the account: throws when something couldn't be deleted.
     func deleteRemote(uid: String, token: String) async throws {
@@ -453,7 +470,13 @@ struct RestoreFromSyncView: View {
             .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .confirmationDialog("Start with an empty wallet? Items synced from your other devices can't be recovered without the code.", isPresented: $confirmFresh, titleVisibility: .visible) {
-            Button("Start fresh", role: .destructive) { Task { await shares.removeKeys(account: account); await sync.deleteRemote(account: account); startFresh() } }
+            Button("Start fresh", role: .destructive) {
+                error = nil
+                Task {
+                    await shares.removeKeys(account: account)
+                    if await sync.deleteRemote(account: account) { startFresh() } else { error = "Couldn't start fresh. Check your internet connection and try again." }
+                }
+            }
         }
     }
 }

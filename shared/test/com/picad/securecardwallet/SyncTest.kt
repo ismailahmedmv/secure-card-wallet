@@ -23,6 +23,11 @@ class SyncTest {
         assertEquals(listOf("b", "d"), plan.applyLocal.map { it.id }); assertEquals("remote", plan.applyLocal[0].title)
         assertEquals(listOf("a", "c"), plan.push.map { it.id })
     }
+    @Test fun whatChangedHereMeanwhileStays() {
+        fun v(id: String, title: String) = VaultItem(id = id, kind = ItemKind.NOTE, title = title)
+        val before = listOf(v("same", "a"), v("edited", "a"), v("deleted", "a"))
+        assertEquals(setOf("edited", "deleted", "added"), SyncPlanner.changedMeanwhile(before, listOf(v("same", "a"), v("edited", "b"), v("added", "a"))))
+    }
     @Test fun deletions() {
         val plan = SyncPlanner.plan(listOf(p("a", 1), p("b", 9)), mapOf("t" to 5L, "u" to 5L, "n" to 7L),
             mapOf("a" to rec(null, 2, true), "b" to rec(null, 3, true), "t" to rec(p("t", 3), 3), "u" to rec(p("u", 8), 8)), dec)

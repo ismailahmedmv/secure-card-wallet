@@ -31,6 +31,8 @@ class IconChoice(val id: String, val name: String, val preview: @Composable () -
 /** What the shared screens need from the device they run on. */
 interface Platform {
     val hasBiometrics: Boolean get() = false
+    /** A fingerprint or face is set up, so asking for it works right now. */
+    val biometricsReady: Boolean get() = hasBiometrics
     val canShareText: Boolean get() = false
     val maxContentWidth: Dp get() = Dp.Unspecified
     val pinKeySize: Dp get() = 76.dp

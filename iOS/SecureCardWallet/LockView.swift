@@ -26,6 +26,7 @@ struct LockView: View {
                     Circle().fill(i < entry.count ? Color.primary : Color.primary.opacity(0.2)).frame(width: 14, height: 14)
                 }
             }
+            .accessibilityElement(children: .ignore).accessibilityLabel("\(entry.count) of 4 digits entered")
             Spacer()
             GlassEffectContainer(spacing: 20) {
                 VStack(spacing: 18) {
@@ -50,6 +51,14 @@ struct LockView: View {
         .frame(maxWidth: .infinity)
         .background(AppBackground())
         .onAppear { settingUp = !lock.hasPIN }
+        .task(id: lock.failedAttempts) {   // counts the wait down, also when the app was closed meanwhile
+            guard lock.hasPIN, lock.secondsLeft() > 0 else { return }
+            while lock.secondsLeft() > 0 {
+                message = Self.waitMessage(lock.secondsLeft())
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            message = ""
+        }
         // The app locks when it goes to the background, where Face ID can't ask. So it asks once each time the app is in front again.
         .onChange(of: phase, initial: true) {
             if phase == .background { asked = false }

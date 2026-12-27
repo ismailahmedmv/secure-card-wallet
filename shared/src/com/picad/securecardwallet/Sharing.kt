@@ -187,6 +187,7 @@ class ShareCenter(private val offForTests: Boolean = false, private val onlyUnex
                 val uid = Firestore.str(d, "uid") ?: throw SyncException("No Secure Card Wallet user with that email.")
                 if (uid == me.uid) throw SyncException("That's your own account.")
                 val sealed = ShareCrypto.seal(SharePayload.encode(SharePayload.of(item)).toByteArray(), Base64.getDecoder().decode(Firestore.str(d, "pub")))
+                if (sealed.box.length >= 40_000) throw SyncException("This item is too long to share.")   // the server's limit
                 val now = System.currentTimeMillis(); val b = Base64.getEncoder()
                 Firestore.create(t, "shares", JSONObject().put("from", Firestore.str(me.uid)).put("fromEmail", Firestore.str(me.email)).put("to", Firestore.str(uid))
                     .put("toEmail", Firestore.str(target)).put("mode", Firestore.str(if (once) "once" else "keep")).put("kind", Firestore.str(PortableItem.of(item).kind))
@@ -301,7 +302,7 @@ fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore,
             OutlinedTextField(email, { email = it }, label = { Text("Their email") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("shareEmail"),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
             Choice(listOf("One-time view", "Permanent copy"), if (once) 0 else 1) { once = it == 0 }
-            Text(if (once) "They can view it once — no copying or saving. It disappears when they close it, or after 24 hours."
+            Text(if (once) "They can open it once and can't save it to their wallet. It disappears when they close it, or after 24 hours."
                  else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
             Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
             if (shares.needsConfirmation) ConfirmEmailNote(shares, account)
@@ -362,20 +363,19 @@ fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, st
     var payload by remember { mutableStateOf<SharePayload?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reveal by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(s.id) {
-        try { payload = shares.open(s, account) } catch (e: CancellationException) { throw e }
+        try { payload = shares.open(s, account); if (s.once && payload?.toVaultItem() != null) scope.launch(start = CoroutineStart.UNDISPATCHED) { shares.remove(s, account) } } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = (e as? SyncException)?.message ?: "Couldn't reach the server. Try again." }
     }
     val item = remember(payload) { payload?.toVaultItem() }
     // Start right away: this dialog, and its scope, are gone as soon as onClose() takes effect.
     fun remove() { scope.launch(start = CoroutineStart.UNDISPATCHED) { shares.remove(s, account) } }
-    fun close() { if (s.once && item != null) remove(); onClose() }   // a one-time share that never opened stays, to try again
-    AlertDialog(onDismissRequest = { close() }, title = { Text(if (s.once) "One-time view" else "Shared with you") }, text = {
+    AlertDialog(onDismissRequest = onClose, title = { Text(if (s.once) "One-time view" else "Shared with you") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
                 item != null -> {
                     if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) CardFace(item, reveal = reveal)
                     Text(item.title, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 1.3.em)
-                    TextButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null); Spacer(Modifier.width(6.dp)); Text(if (reveal) "Hide" else "Reveal") }
+                    if (item.kind != ItemKind.DISCOUNT_CARD) TextButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null); Spacer(Modifier.width(6.dp)); Text(if (reveal) "Hide" else "Reveal") }
                     listOf(Triple("Card number", if (item.kind == ItemKind.BANK_CARD) CardLogic.formatted(item.number) else item.number, item.kind == ItemKind.BANK_CARD),
                         Triple("Cardholder", item.holder, false), Triple("Expiry", item.expiry, false), Triple("CVV/CVC", item.cvv, true), Triple("PIN", item.pin, true),
                         Triple("Login", item.login, false), Triple("Password", item.secret, true), Triple("Website", item.website, false),
@@ -391,6 +391,6 @@ fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, st
         }
     }, confirmButton = {
         if (item != null && !s.once) TextButton(modifier = Modifier.testTag("saveShare"), onClick = { store.upsert(item); remove(); onClose() }) { Text("Save to my wallet") }
-        else TextButton(onClick = { close() }) { Text("Close") }
+        else TextButton(onClick = onClose) { Text("Close") }
     }, dismissButton = { if (item != null && !s.once) TextButton(onClick = onClose) { Text("Later") } })
 }

@@ -246,7 +246,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
                 // The person's own Drive. If Google refuses, that mustn't keep them from deleting the account.
                 if (backup.driveOn) runCatching { backup.drive.delete(a.uid) } },
             deleteAuth = account::deleteAuthAccount,
-            wipeLocal = { store.eraseAll(); lock.resetPin(); google.signOut(); backup.setDrive(false) }) } }
+            wipeLocal = { store.eraseAll(); lock.resetPin(); lock.lock(); google.signOut(); backup.setDrive(false) }) } }
         when (outcome) {
             is AccountDeletion.Outcome.NeedsReauth -> reauth = true
             is AccountDeletion.Outcome.Failed -> deleteError = outcome.message
@@ -258,7 +258,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     val themeSettings = LocalThemeSettings.current
     val s = account.session
     var confirmSignOut by remember { mutableStateOf(false) }; var leaving by remember { mutableStateOf(false) }; var unsaved by remember { mutableStateOf(false) }
-    fun signOut() { store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
+    fun signOut() { store.eraseAll(); lock.resetPin(); lock.lock(); google.signOut(); account.signOut(); backup.setDrive(false) }
     fun backUpAndSignOut() { if (leaving) return; leaving = true; scope.launch {
         while (sync.busy) delay(100)
         val synced = sync.syncNow(store, account); val backedUp = backup.driveOn && backup.autoBackup(store, account, sync)
@@ -307,7 +307,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         confirmButton = { TextButton(onClick = { unsaved = false; signOut() }) { Text("Sign out anyway", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { unsaved = false }) { Text("Stay signed in") } })
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete your account?") },
-        text = { DialogText("This deletes your account, your Google Drive backup and everything on this device. It can't be undone.") },
+        text = { DialogText("This deletes your account, its synced items, your Google Drive backup and everything on this device. It can't be undone.") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; deleteAccount() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
     if (reauth) ReauthDialog(account, google, onDismiss = { reauth = false }) { reauth = false; deleteAccount() }

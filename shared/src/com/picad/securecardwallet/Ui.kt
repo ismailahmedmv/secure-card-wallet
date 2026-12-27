@@ -2,6 +2,9 @@
 
 package com.picad.securecardwallet
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -132,6 +135,13 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean = f
         if (entry.length < 4) { entry += d; if (entry.length == 4) submit() }
     }
 
+    val platform = LocalPlatform.current; val fingerprint = remember { platform.biometricsReady }
+    LaunchedEffect(lock.failed, setup) {   // counts the wait down, also when the app was closed meanwhile
+        if (setup || lock.secondsLeft() == 0) return@LaunchedEffect
+        while (lock.secondsLeft() > 0) { msg = PinLimiter.message(lock.secondsLeft()); kotlinx.coroutines.delay(1000) }
+        msg = ""
+    }
+
     if (changing) LocalPlatform.current.BackHandler { lock.changingPin = false }
     LocalPlatform.current.PinKeys(onDigit = { tap(it.toString()) }, onDelete = { entry = entry.dropLast(1) })
     AppBackground {
@@ -144,9 +154,9 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean = f
             }
             Text(title, fontSize = 24.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
-            Text(msg.ifEmpty { hint }, color = White.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 1.4.em, textAlign = TextAlign.Center)
+            Text(msg.ifEmpty { hint }, if (msg.isEmpty() && hint.isBlank()) Modifier.clearAndSetSemantics { } else Modifier, color = White.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 1.4.em, textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(Modifier.semantics { contentDescription = "${entry.length} of 4 digits entered" }, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 repeat(4) { i -> Box(Modifier.size(14.dp).clip(CircleShape).background(if (i < entry.length) White else White.copy(alpha = 0.2f))) }
             }
             Spacer(Modifier.weight(1f))
@@ -155,7 +165,7 @@ fun LockScreen(lock: LockManager, onBiometric: () -> Unit, changing: Boolean = f
                 Spacer(Modifier.height(18.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                if (!setup && !changing && lock.biometricEnabled && LocalPlatform.current.hasBiometrics) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(LocalPlatform.current.pinKeySize))
+                if (!setup && !changing && lock.biometricEnabled && fingerprint) KeyIcon(Icons.Rounded.Fingerprint, "Biometric unlock", onBiometric) else Spacer(Modifier.size(LocalPlatform.current.pinKeySize))
                 Key("0") { tap("0") }
                 KeyIcon(Icons.AutoMirrored.Rounded.Backspace, "Delete") { entry = entry.dropLast(1) }
             }
@@ -229,12 +239,12 @@ private fun Header(title: String, action: @Composable () -> Unit = {}) {
 
 @Composable
 private fun AddButton(onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).glass(CircleShape).clickable(onClick = onClick).testTag("addButton"), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Add") }
+    Box(Modifier.size(44.dp).glass(CircleShape).clickable(role = Role.Button, onClick = onClick).testTag("addButton"), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Add") }
 }
 
 @Composable
 private fun SearchField(q: String, onChange: (String) -> Unit) {
-    OutlinedTextField(q, onChange, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), placeholder = { Text("Search") },
+    OutlinedTextField(q, onChange, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("searchField"), placeholder = { Text("Search") },
         leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
 }
 
@@ -366,7 +376,7 @@ fun CardFace(item: VaultItem, modifier: Modifier = Modifier, reveal: Boolean = f
 
 @Composable
 private fun GlassButton(text: String, icon: ImageVector, tint: Color = White, onClick: () -> Unit) {
-    Row(Modifier.glass(CircleShape).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.glass(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(text, color = tint, fontWeight = FontWeight.Medium)
     }
 }
@@ -397,7 +407,8 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
                     }
                     if (item.kind == ItemKind.DISCOUNT_CARD && item.number.isNotEmpty()) {
                         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(20.dp), contentAlignment = Alignment.Center) {
-                            Text(item.number, color = Color.Black, fontFamily = FontFamily.Monospace, fontSize = 26.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                            BasicText(item.number, maxLines = 1, softWrap = false, style = TextStyle(Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 0.1.em),
+                                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 26.sp))   // on one line, for the person at the till
                         }
                     }
                 } else {
@@ -438,6 +449,19 @@ private fun F(label: String, value: String, keyboard: KeyboardType = KeyboardTyp
               modifier: Modifier = Modifier.fillMaxWidth(), onChange: (String) -> Unit) {
     OutlinedTextField(value, onChange, modifier, label = { Text(label) }, singleLine = singleLine, minLines = if (singleLine) 1 else 3,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(14.dp))
+}
+
+/** Digits that get spaces or a slash while they are typed. The cursor stays behind the digit it was behind, so the next one lands in the right place. */
+@Composable
+private fun DigitsField(label: String, value: String, format: (String) -> String, onChange: (String) -> Unit) {
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    if (field.text != value) field = TextFieldValue(value, TextRange(value.length))   // a scan filled it in
+    OutlinedTextField(field, { typed ->
+        val text = format(typed.text); val before = CardLogic.digits(typed.text.take(typed.selection.start)).length
+        var at = 0; var passed = 0
+        while (at < text.length && passed < before) { if (text[at].isDigit()) passed++; at++ }
+        field = TextFieldValue(text, TextRange(at)); onChange(text)
+    }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp))
 }
 
 /** A switch that a screen reader can name. */
@@ -487,9 +511,9 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
                 F(if (item.kind == ItemKind.PASSWORD) "Service name" else "Name", item.title, modifier = Modifier.fillMaxWidth().testTag("field.title")) { item = item.copy(title = it) }
                 when (item.kind) {
                     ItemKind.BANK_CARD -> {
-                        F("Card number", item.number, KeyboardType.Number) { item = item.copy(number = CardLogic.formatted(CardLogic.digits(it).take(19))) }
+                        DigitsField("Card number", item.number, { CardLogic.formatted(CardLogic.digits(it).take(19)) }) { item = item.copy(number = it) }
                         F("Cardholder", item.holder) { item = item.copy(holder = it) }
-                        F("Expiry (MM/YY)", item.expiry, KeyboardType.Number) { item = item.copy(expiry = CardLogic.formatExpiry(it)) }
+                        DigitsField("Expiry (MM/YY)", item.expiry, CardLogic::formatExpiry) { item = item.copy(expiry = it) }
                         F("CVV/CVC", item.cvv, KeyboardType.NumberPassword) { item = item.copy(cvv = CardLogic.digits(it).take(4)) }
                         F("PIN", item.pin, KeyboardType.NumberPassword) { item = item.copy(pin = CardLogic.digits(it).take(8)) }
                     }

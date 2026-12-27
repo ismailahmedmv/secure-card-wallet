@@ -25,7 +25,7 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 
 ## The yearly update, step by step
 
-1. **Update tools.** In `ci.yml` and `testflight.yml`, change `xcode-27` to the newest Xcode machine that GitHub offers. In `Android/`, update the Gradle wrapper (`./gradlew wrapper --gradle-version <latest>`) and the plugin versions in `Android/build.gradle.kts` to the newest stable releases that support the new target SDK.
+1. **Update tools.** In `ci.yml` and `testflight.yml`, change `xcode-27` to the newest Xcode machine that GitHub offers, and `macos-26` too once simulators work there (see the note in `ci.yml`). In `Android/`, update the Gradle wrapper (`./gradlew wrapper --gradle-version <latest>`) and the plugin versions in `Android/build.gradle.kts` to the newest stable releases that support the new target SDK.
 2. **Update libraries, on purpose.** Bump each version in `Android/app/build.gradle.kts` and `Windows/build.gradle.kts` to its newest stable release (both compile `shared/`, so keep Kotlin and Compose in step), and Google Sign-In's `exactVersion` in `iOS/project.yml`. Skip any that need code changes unless the old one stops working.
 3. **Raise the targets.** Android: `compileSdk` and `targetSdk`. Read Google's "behavior changes" page for that Android version first.
 4. **Pick the new version**, for example 1.2.0. The Release workflow puts it in every app and numbers the builds itself. The version in the project files is only what test builds show.

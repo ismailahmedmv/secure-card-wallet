@@ -157,7 +157,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         // the PIN
         tap("Change PIN"); see("Enter your current PIN"); tap("Cancel"); see("Change PIN")
         tap("Change PIN"); pin("0000"); see("Incorrect PIN"); pin("2580"); see("Choose a new PIN"); pin("1357"); see("Confirm PIN"); pin("1357")
-        see("My Cards"); tap("Settings"); tap("Lock now"); see("Enter PIN"); pin("2580"); see("Incorrect PIN"); pin("1357"); see("My Cards")
+        see("Change PIN"); tap("Lock now"); see("Enter PIN"); pin("2580"); see("Incorrect PIN"); pin("1357"); see("My Cards")
     }
 
     fun syncBetweenTwoDevices() = with(h) {

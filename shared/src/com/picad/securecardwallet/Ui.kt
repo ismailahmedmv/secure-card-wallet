@@ -82,8 +82,10 @@ fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup
                 !account.signedIn -> WelcomeScreen(account, google, backup)
                 !account.recoveryReady -> RecoveryFlowScreen(account, backup, store, sync, shares)
                 !lock.unlocked -> LockScreen(lock, onBiometric)
-                lock.changingPin -> LockScreen(lock, onBiometric, changing = true)
-                else -> { MainScreen(store, lock, account, backup, google, sync, shares)
+                else -> {
+                    val place = rememberSaveableStateHolder()   // back to Settings after the PIN, not to the cards
+                    if (lock.changingPin) LockScreen(lock, onBiometric, changing = true)
+                    else place.SaveableStateProvider("main") { MainScreen(store, lock, account, backup, google, sync, shares) }
                     var notice by remember { mutableStateOf(store.unreadable) }
                     if (notice) AlertDialog(onDismissRequest = { notice = false }, title = { Text("Saved items couldn't be opened") },
                         text = { DialogText("The app couldn't read the items saved on this device, so it's getting them back from sync. Changes that hadn't synced may be missing. The old file is kept until you sign out or erase your data.") },

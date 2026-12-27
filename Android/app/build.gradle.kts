@@ -17,7 +17,8 @@ android {
         applicationId = "com.picad.securecardwallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
+        // The Google Play testing workflow numbers its own builds. 3 is the release of December 2026.
+        versionCode = providers.environmentVariable("BUILD_NUMBER").orNull?.toInt() ?: 3
         versionName = "1.1.0"
         // Sentry DSN for crash reports (send-only, safe to commit). Empty = reporting off.
         buildConfigField("String", "SENTRY_DSN", "\"https://0e25efb749c6c089f066fd34ba7e510e@o4512606591647744.ingest.us.sentry.io/4512606595252224\"")
@@ -37,7 +38,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            // Without the key the bundle is left unsigned. The Google Play testing workflow signs it later.
+            signingConfig = if (ks.isEmpty) null else signingConfigs.getByName("release")
         }
         // Side-by-side test install (doesn't touch the Play Store app or its data)
         create("qa") {

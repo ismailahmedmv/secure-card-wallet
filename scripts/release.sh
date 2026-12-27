@@ -8,6 +8,10 @@
 #   scripts/release.sh ios-archive   Release archive for iPhone and iPad, without any Apple key.
 #   scripts/release.sh ios-upload    Sign that archive with Apple's cloud certificate, check it and upload it.
 #
+# The Google Play testing workflow does the same in two steps, then uploads with scripts/play-upload.py:
+#   scripts/release.sh android-bundle   Debug app and release bundle, without the upload key.
+#   scripts/release.sh android-sign     Sign that bundle with the upload key.
+#
 # Bump the version first (see MAINTENANCE.md). Nothing here submits for review or
 # releases to users: that stays a manual step in Play Console / App Store Connect.
 #
@@ -25,6 +29,35 @@ android() {
   (cd "$ROOT/Android" && ./gradlew --no-daemon clean testDebugUnitTest bundleRelease)
   ls -l "$ROOT"/Android/app/build/outputs/bundle/release/*.aab
   echo "Upload this .aab to Play (internal testing first)."
+}
+
+# BUILD_NUMBER replaces the versionCode in Android/app/build.gradle.kts.
+android_bundle() {
+  [ ! -f "$ROOT/Android/keystore.properties" ] || { echo "This makes an unsigned bundle. Use 'android' where the upload key is." >&2; exit 1; }
+  (cd "$ROOT/Android" && ./gradlew --no-daemon assembleDebug bundleRelease)
+  local out="$ROOT/build/android-release"
+  rm -rf "$out" && mkdir -p "$out"
+  cp "$ROOT/Android/app/build/outputs/bundle/release/app-release.aab" "$out/"
+  ls -l "$out/app-release.aab"
+}
+
+# Needs ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.
+android_sign() {
+  local name bundle="$ROOT/build/android-release/app-release.aab"
+  for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+    [ -n "${!name:-}" ] || { echo "$name is empty. Add it to the play-testing environment (see MAINTENANCE.md)." >&2; exit 1; }
+  done
+  key_dir="$(mktemp -d)"   # not local: the trap runs after this function has ended
+  trap 'rm -rf "$key_dir"' EXIT
+  (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key_dir/upload.jks")
+  unset ANDROID_KEYSTORE_BASE64
+  # The passwords are read from the environment, so they don't show in the list of running programs.
+  jarsigner -keystore "$key_dir/upload.jks" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD \
+    "$bundle" "$ANDROID_KEY_ALIAS" > /dev/null \
+    || { echo "Couldn't sign. Check the key file, its password, the alias and the key password." >&2; exit 1; }
+  # jarsigner -verify also passes unsigned files, so look for its answer.
+  jarsigner -verify "$bundle" | grep '^jar verified' > /dev/null || { echo "The bundle isn't signed properly." >&2; exit 1; }
+  echo "Signed."
 }
 
 ios() {
@@ -152,8 +185,10 @@ ios_upload() {
 
 case "${1:-}" in
   android)     android ;;
+  android-bundle) android_bundle ;;
+  android-sign) android_sign ;;
   ios)         ios ;;
   ios-archive) ios_archive ;;
   ios-upload)  ios_upload ;;
-  *) echo "Usage: $0 android|ios|ios-archive|ios-upload" >&2; exit 2 ;;
+  *) echo "Usage: $0 android|android-bundle|android-sign|ios|ios-archive|ios-upload" >&2; exit 2 ;;
 esac

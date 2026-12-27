@@ -24,7 +24,7 @@ dependencies {
     implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
-    implementation("org.json:json:20240303")   // built into Android; a normal library here
+    implementation("org.json:json:20261213")   // built into Android; a normal library here
     implementation("net.java.dev.jna:jna-platform:5.17.0")
     testImplementation("junit:junit:4.13.2")
 }

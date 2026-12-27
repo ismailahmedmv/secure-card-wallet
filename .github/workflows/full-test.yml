@@ -52,7 +52,7 @@ jobs:
 
   one-test:
     name: One test again
-    if: ${{ !github.event.repository.private && inputs.part == 'full-one-test' }}
+    if: ${{ !github.event.repository.private && inputs.part == 'full-one-test' && !startsWith(inputs.test, 'android:') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -92,7 +92,7 @@ jobs:
 
   android:
     name: Android ${{ matrix.api }} emulator
-    if: ${{ !github.event.repository.private && contains(fromJSON('["full", "full-android"]'), inputs.part) }}
+    if: ${{ !github.event.repository.private && (contains(fromJSON('["full", "full-android"]'), inputs.part) || (inputs.part == 'full-one-test' && startsWith(inputs.test, 'android:'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -117,6 +117,8 @@ jobs:
         run: scripts/full-test.sh android-build
       - name: Test on the emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ONLY: ${{ inputs.test }}   # empty: all of it
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
@@ -124,7 +126,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: false
-          script: scripts/full-test.sh android; a=$?; scripts/full-test.sh android-update; b=$?; exit $((a + b))
+          script: scripts/full-test.sh android; a=$?; [ -n "$ONLY" ] || scripts/full-test.sh android-update; b=$?; exit $((a + b))
       - name: Show the pictures in the log
         if: ${{ !cancelled() }}
         run: pip install --quiet --break-system-packages pillow && scripts/full-test.sh show build/full-test/android-pictures

@@ -35,6 +35,7 @@ on_phone() {
   grep -q '^OK (' "$RESULTS/instrument.txt" && return 0
   # A test whose app stopped has no stack of its own. Say what Android knows about it.
   grep -E '^INSTRUMENTATION_(RESULT|CODE|FAILED|ABORTED)' "$RESULTS/instrument.txt" | head -5 || true
+  adb logcat -d -s RandomTaps:E | tail -60 || true
   adb logcat -d -b crash | tail -40 || true
   adb logcat -d -b events | grep -E 'am_(crash|anr|kill|proc_died|low_memory)|wm_(finish|destroy|new_intent|relaunch)[a-z_]*' | grep -E "$APP|low_memory" | tail -25 || true
   return 1
@@ -48,9 +49,11 @@ android() {
   adb uninstall $APP >/dev/null 2>&1 || true
   adb install -r "$(new_apk)" >/dev/null; adb install -r "$(new_tests)" >/dev/null
   # Each in its own process, so that one failure can't spoil the next.
-  for t in everyScreenButtonAndSetting wrongPinsHaveToWait turningThePhoneKeepsYourWork screensPassTheAccessibilityChecks randomTaps; do
+  local only="${ONLY:-}"; only="${only#android:}"
+  for t in ${only:-everyScreenButtonAndSetting wrongPinsHaveToWait turningThePhoneKeepsYourWork screensPassTheAccessibilityChecks randomTaps}; do
     echo "==> $t"; on_phone "$APP.AppTest#$t" || { failed=1; echo "FAILED: $t"; }
   done
+  [ -z "$only" ] || return $failed
   echo "==> very large text"
   adb shell settings put system font_scale 2.0
   on_phone "$APP.AppTest#everyScreenButtonAndSetting" || { failed=1; echo "FAILED: very large text"; }

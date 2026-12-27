@@ -1,0 +1,50 @@
+# Tests the Android app, then signs it and uploads it to Google Play's internal testing track. Started by hand only, from
+# main. It can't release to everyone: scripts/play-upload.py names only the internal track, and the Google account it uses
+# may only release to testing tracks. No Google key is stored: Google trusts this repository's "play-testing" environment,
+# which GitHub opens only to runs from main. Set-up: MAINTENANCE.md. Skipped while the repository is private.
+name: Google Play testing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/ci.yml
+    with:
+      platform: android
+
+  # Keep this job small. It has the upload key, so it builds and installs nothing and its actions are pinned to exact commits.
+  upload:
+    name: Sign and upload to internal testing
+    needs: test
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    environment: play-testing
+    permissions:
+      contents: read
+      id-token: write   # lets this job prove to Google which repository and environment it runs in
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: android-bundle
+          path: build/android-release
+      - name: Sign
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: scripts/release.sh android-sign
+      - name: Upload to internal testing
+        env:
+          PLAY_IDENTITY_PROVIDER: ${{ secrets.PLAY_IDENTITY_PROVIDER }}
+          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+        run: python3 -I scripts/play-upload.py build/android-release/app-release.aab

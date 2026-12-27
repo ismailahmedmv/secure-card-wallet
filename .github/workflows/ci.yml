@@ -12,7 +12,7 @@ on:
         options: [all, android, ios, windows]
         default: all
 
-  # From the TestFlight workflow, which tests and archives the app before it signs and uploads it.
+  # From the TestFlight and Google Play testing workflows, which test and build the app before they sign and upload it.
   workflow_call:
     inputs:
       platform:
@@ -41,10 +41,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test
         run: scripts/test.sh android
-      # The release code is shrunk, which can break it in ways the tests don't see. Signing needs a key that isn't here.
-      - name: Build the debug app and shrink the release code
-        working-directory: Android
-        run: ./gradlew --no-daemon assembleDebug minifyReleaseWithR8
+      # The release code is shrunk, which can break it in ways the tests don't see. The bundle isn't signed yet: the
+      # Google Play testing workflow signs this file. The number counts up by itself, and 100 keeps it above the builds
+      # that were numbered by hand.
+      - name: Build the debug app and the release bundle
+        run: BUILD_NUMBER=$((100 + GITHUB_RUN_NUMBER)) scripts/release.sh android-bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-bundle
+          path: build/android-release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Save the report if a test fails
         if: failure()
         uses: actions/upload-artifact@v4

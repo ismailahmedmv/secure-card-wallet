@@ -16,7 +16,7 @@ Secure Card Wallet is built to need about one short session a year. This page sa
 | When | What | Why |
 |---|---|---|
 | Before the membership date | Renew the Apple Developer Program (USD 99/year) | If it lapses, the iOS and Mac app leave the App Store. |
-| Each spring (Apple's deadline was 28 April in 2026) | Update Xcode on the release computer, move the Tests workflow to the newest macOS machine and run it, bump the build number, run `scripts/release.sh ios` | Apple only accepts uploads built with the latest SDK. |
+| Each spring (Apple's deadline was 28 April in 2026) | Move `runs-on` in `ci.yml` and `testflight.yml` to GitHub's newest Xcode machine, then run the TestFlight workflow | Apple only accepts uploads built with the latest SDK. |
 | Before 31 August | Raise `compileSdk`/`targetSdk` by one in `Android/app/build.gradle.kts`, update Android tooling, run `scripts/release.sh android` | Play hides apps that target an old Android version from new users. (API 36 was due in 2026; expect 37 in 2027.) |
 | Any time a store emails | Answer policy, Data safety or App Privacy questions | Unanswered notices can get the app pulled. |
 | Once a year | Sign in to Play Console, App Store Connect and Firebase console | Google can close Play accounts that look abandoned. Check that nothing is waiting. |
@@ -25,14 +25,31 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 
 ## The yearly update, step by step
 
-1. **Update tools.** Install the newest stable Xcode on the Mac. In `Android/`, update the Gradle wrapper (`./gradlew wrapper --gradle-version <latest>`) and the plugin versions in `Android/build.gradle.kts` to the newest stable releases that support the new target SDK.
+1. **Update tools.** In `ci.yml` and `testflight.yml`, change `xcode-27` to the newest Xcode machine that GitHub offers. In `Android/`, update the Gradle wrapper (`./gradlew wrapper --gradle-version <latest>`) and the plugin versions in `Android/build.gradle.kts` to the newest stable releases that support the new target SDK.
 2. **Update libraries, on purpose.** Bump each version in `Android/app/build.gradle.kts` and `Windows/build.gradle.kts` to its newest stable release (both compile `shared/`, so keep Kotlin and Compose in step), and Google Sign-In's `exactVersion` in `iOS/project.yml`. Skip any that need code changes unless the old one stops working.
 3. **Raise the targets.** Android: `compileSdk` and `targetSdk`. Read Google's "behavior changes" page for that Android version first.
-4. **Bump versions.** Android: `versionCode` +1 and `versionName`. iOS: `CURRENT_PROJECT_VERSION` +1 (and `MARKETING_VERSION` if it's a new release).
+4. **Bump versions.** Android: `versionCode` +1 and `versionName`. iOS: `MARKETING_VERSION` if it's a new release (the TestFlight workflow numbers its builds itself).
 5. **Test.** On GitHub, open Actions, choose Tests, then Run workflow. `scripts/test.sh` runs the same tests on a computer.
    For Windows, run the Windows package workflow, which tests first.
-6. **Build and upload.** `scripts/release.sh android` makes the signed `.aab`. `scripts/release.sh ios` archives and uploads to TestFlight with the App Store Connect API key.
+6. **Build and upload.** `scripts/release.sh android` makes the signed `.aab`. For iPhone, iPad and Mac, run the TestFlight workflow (below).
 7. **Release.** Internal testing first, then production, in Play Console and App Store Connect.
+
+## iPhone and iPad builds for TestFlight
+
+The TestFlight workflow (`.github/workflows/testflight.yml`) tests the app, waits for the owner's approval, then signs it with Apple's cloud certificate and uploads it. The build goes to TestFlight only. It is not sent for review or released.
+
+To run it: Actions, TestFlight, Run workflow (branch `main`). When the tests pass, GitHub asks for approval: Review deployments, tick `testflight`, Approve and deploy. Builds are numbered 100 plus the run number.
+
+Set-up, once, in the repository's Settings, Environments, New environment, named `testflight`:
+
+- Required reviewers: the owner. Leave "Prevent self-review" off, or the owner can't approve their own runs.
+- "Allow administrators to bypass configured protection rules": off.
+- Deployment branches and tags: Selected branches and tags, `main` only.
+- Environment secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8` (the whole text of the `.p8` file).
+
+Don't add them as repository secrets: any workflow in the repository could then read them without approval.
+
+The key is an App Store Connect **team** key with the **Admin** role, which cloud signing needs. A team key works for every app in the account and can't be limited to one, so use a key made only for GitHub, and revoke it in App Store Connect if it could have been seen. The key doesn't expire, and Apple renews the cloud certificate.
 
 ## Keeping iOS package versions exact
 
@@ -45,4 +62,4 @@ Google Sign-In is pinned, but the small packages it pulls in still follow versio
 
 ## What needs whom
 
-Tests run on GitHub Actions. Signed release builds still use `scripts/release.sh` on a computer that has the signing files, until a release workflow is added. Store submissions, new terms and paid account renewals need the account owner.
+Tests and TestFlight builds run on GitHub Actions, and the account owner approves each TestFlight upload. Signed Android builds still use `scripts/release.sh` on a computer that has the signing files. Store submissions, new terms and paid account renewals need the account owner.

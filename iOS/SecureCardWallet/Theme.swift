@@ -52,12 +52,13 @@ struct CardFace: View {
         .aspectRatio(1.586, contentMode: .fit)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)   // a card keeps its shape, so its text can't keep growing. The same details are below it at full size.
         .accessibilityElement(children: .combine)
+        .contentShape([.interaction, .accessibility], shape)   // without it, the circle that is cut off below still takes taps meant for what is above the card
     }
 
     private var base: some View {
         shape.fill(Theme.gradient(item.colorIndex))
             .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.30), .clear, .white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(Circle().fill(.white.opacity(0.10)).frame(width: 280).offset(x: 150, y: -100))
+            .overlay(Circle().fill(.white.opacity(0.10)).frame(width: 280).offset(x: 150, y: -100).allowsHitTesting(false).accessibilityHidden(true))
             .clipShape(shape)
             .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.05), .white.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .shadow(color: .black.opacity(0.35), radius: 16, y: 10)
@@ -154,7 +155,7 @@ struct StrengthBar: View {
         let color: Color = [.red, .red, .orange, .yellow, .green][s]
         HStack(spacing: 6) {
             ForEach(0..<4, id: \.self) { i in Capsule().fill(i < s ? color : Color.primary.opacity(0.15)).frame(height: 6) }
-            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).fixedSize().frame(minWidth: 80, alignment: .trailing)
+            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).frame(minWidth: 80, alignment: .trailing).fixedSize()
         }
     }
 }

@@ -48,7 +48,9 @@ struct SecureCardWalletApp: App {
                 .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
         }
         .onChange(of: phase) { _, p in
-            if p == .background && !LaunchArgs.all.contains("-skipLock") { lock.lock() }
+            guard p == .background, !LaunchArgs.all.contains("-skipLock") else { return }
+            var atOnce = Transaction(); atOnce.disablesAnimations = true   // an open card must not still be fading out when someone comes back
+            withTransaction(atOnce) { lock.lock() }
         }
     }
 }

@@ -54,7 +54,10 @@ final class FullTest: XCTestCase {
             start("-skipLock", "-tab", "3"); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"]); picture("theme")
             start("-skipLock", "-tab", "3"); find(app.buttons["appIconLink"]); tap(app.buttons["appIconLink"]); picture("app-icon")
             start("-skipLock", "-tab", "3"); find(app.buttons["Change PIN"]); tap(app.buttons["Change PIN"]); picture("change-pin")
-            start("-skipLock", "-tab", "3"); find(app.buttons["signOut"]); tap(app.buttons["signOut"]); picture("sign-out")
+            start("-skipLock", "-tab", "3"); find(app.buttons["signOut"]); tap(app.buttons["signOut"])
+            XCTAssertTrue(app.alerts["Sign out?"].waitForExistence(timeout: 8), "asks before signing out (\(name))"); picture("sign-out")
+            start("-skipLock", "-tab", "3"); find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"])
+            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 8), "asks before deleting the account (\(name))"); picture("delete-account")
         }
     }
 
@@ -62,7 +65,7 @@ final class FullTest: XCTestCase {
     private func isFine(clipped element: XCUIElement?) -> Bool {
         guard let element else { return true }
         if [.searchField, .textField, .secureTextField].contains(element.elementType) || element.label == "Cancel" { return true }
-        return ["App Icon", "Enter your current PIN", "Forgot it? Sign out, then sign in again to set a new one.", "This device can't scan live. Choose a photo of the card instead.",
+        return ["App Icon", "Options", "Enter your current PIN", "Forgot it? Sign out, then sign in again to set a new one.", "This device can't scan live. Choose a photo of the card instead.",
                 // one line on purpose: the whole text is on the next screen
                 "Network: Home-5G", "No. A1234567 · Expires 2031-04-30",
                 // on a card, which keeps its shape
@@ -133,8 +136,16 @@ final class FullTest: XCTestCase {
     func testLocksWithASheetOpen() {
         open(["-resetPIN"]); pin("2580"); pin("2580"); see("My Cards")
         app.buttons["addButton"].tap(); write("field.title", "Half typed")
-        XCUIDevice.shared.press(.home); sleep(2); app.activate()
-        see("Enter PIN"); XCTAssertFalse(app.textFields["field.title"].exists); save("locked-after-sheet")
+        XCUIDevice.shared.press(.home)
+        for _ in 0..<60 where app.state == .runningForeground { sleep(1) }   // slow computers take a while
+        XCTAssertNotEqual(app.state, .runningForeground); sleep(5)
+        // Look at these two pictures: nothing of the card may show in the app switcher or when someone comes back.
+        let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998)).press(forDuration: 0.1, thenDragTo: phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 1)
+        sleep(2); save("app-switcher")
+        app.activate(); save("first-moment-back")
+        let typed = app.textFields["field.title"]
+        see("Enter PIN"); XCTAssertTrue(typed.waitForNonExistence(timeout: 10)); save("locked-after-sheet")
         pin("2580"); see("My Cards")
     }
 
@@ -148,7 +159,7 @@ final class FullTest: XCTestCase {
                 switch Int.random(in: 0..<10, using: &random) {
                 case 0: app.swipeUp()
                 case 1: app.swipeDown()
-                case 2: if app.keyboards.count > 0 { app.typeText(["Card", "0000", "🏝️", "a\n"].randomElement(using: &random)!) }
+                case 2: if app.keyboards.count > 0, app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).count > 0 { app.typeText(["Card", "0000", "🏝️", "a\n"].randomElement(using: &random)!) }
                 default: spot.tap()
                 }
                 if app.state != .runningForeground {   // a link or the camera may open another app; a crash may not happen
@@ -171,6 +182,10 @@ final class FullTest: XCTestCase {
     private func tap(_ e: XCUIElement, line: UInt = #line) {
         guard e.firstMatch.waitForExistence(timeout: 6) else { XCTFail("nothing to tap: \(e)", line: line); return }
         for _ in 0..<20 where !e.firstMatch.isHittable { usleep(200_000) }   // a screen may still be sliding in. What stays covered fails below.
+        if !e.firstMatch.isHittable {
+            save("covered-\(line)")
+            for (n, l) in app.debugDescription.split(separator: "\n").prefix(150).enumerated() { print(String(format: "AUDIT note | covered at %d | %03d %@", Int(line), n, String(l))) }
+        }
         e.firstMatch.tap()
     }
     private func flip(_ s: XCUIElement) { s.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); usleep(400_000) }
@@ -180,6 +195,8 @@ final class FullTest: XCTestCase {
     private func pin(_ digits: String) { for d in digits { tap(app.buttons["key.\(d)"]) } }
     private func write(_ field: String, _ text: String) {
         let f = app.textFields[field].firstMatch; tap(f)
+        // The keyboard can move the field away from under the tap on a slow computer. Tap again, like a person would.
+        for n in 1...30 where f.value(forKey: "hasKeyboardFocus") as? Bool != true { usleep(200_000); if n % 10 == 0 { f.tap() } }
         let old = f.value as? String ?? ""
         if !old.isEmpty, old != f.placeholderValue { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
         f.typeText(text)

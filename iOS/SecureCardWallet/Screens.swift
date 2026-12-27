@@ -529,7 +529,7 @@ struct GeneratorView: View {
                     StrengthBar(password: password)
                 }
                 Section("Options") {
-                    HStack { Text("Length \(Int(length))").monospacedDigit().frame(width: 100, alignment: .leading); Slider(value: $length, in: 8...40, step: 1) }
+                    HStack { Text("Length \(Int(length))").monospacedDigit().frame(minWidth: 100, alignment: .leading).fixedSize(); Slider(value: $length, in: 8...40, step: 1) }
                     Toggle("Uppercase (A-Z)", isOn: $upper)
                     Toggle("Digits (0-9)", isOn: $digits)
                     Toggle("Symbols (!@#)", isOn: $symbols)

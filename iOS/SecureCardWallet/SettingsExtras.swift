@@ -18,22 +18,24 @@ struct AccountSection: View {
             LabeledContent { Text(account.session?.providerName ?? "") } label: {
                 TileLabel(account.session?.email.isEmpty == false ? account.session!.email : "Signed in", systemImage: "person.crop.circle.fill")
             }
+            // Each question belongs to its own button. On another row it doesn't open while that row is scrolled out of sight, and the button seems dead.
             Button { confirmSignOut = true } label: { HStack { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right"); Spacer(); if signingOut { ProgressView() } } }
-                .accessibilityIdentifier("signOut")
+                .accessibilityIdentifier("signOut").disabled(busy)
+                .signingOut(asking: $confirmSignOut, busy: $signingOut, title: "Sign out?",
+                            message: "Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.")
             Button(role: .destructive) { confirmDelete = true } label: {
                 HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark"); Spacer(); if account.deleting { ProgressView() } }
-            }.accessibilityIdentifier("deleteAccount")
+            }.accessibilityIdentifier("deleteAccount").disabled(busy)
+                .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
+                }
+                .sheet(isPresented: Binding(get: { account.needsReauth }, set: { if !$0 { account.needsReauth = false } })) {
+                    ReauthSheet { Task { await deleteAccount() } }
+                }
             if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
-        }.disabled(signingOut || account.deleting)
-        .signingOut(asking: $confirmSignOut, busy: $signingOut, title: "Sign out?",
-                    message: "Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.")
-        .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
-        }
-        .sheet(isPresented: Binding(get: { account.needsReauth }, set: { if !$0 { account.needsReauth = false } })) {
-            ReauthSheet { Task { await deleteAccount() } }
         }
     }
+    private var busy: Bool { signingOut || account.deleting }
 
     @MainActor private func deleteAccount() async {
         await Self.delete(account: account, sync: sync, shares: shares, backup: backup) { [store, lock, sync] in store.eraseAll(); sync.leave(); lock.resetPIN(); lock.lock() }

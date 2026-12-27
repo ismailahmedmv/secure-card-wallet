@@ -80,6 +80,30 @@ final class SecureCardWalletUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 5))
     }
 
+    func testSixDigitPIN() {
+        var app = launch(["-resetPIN"])
+        XCTAssertTrue(app.staticTexts["Create a PIN"].waitForExistence(timeout: 8))
+        app.buttons["pinLength"].tap(); enter("258025", app)
+        XCTAssertTrue(app.staticTexts["Confirm PIN"].waitForExistence(timeout: 3)); enter("258025", app)
+        XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 5))
+        app.terminate(); app = launch([])   // locked
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 8))
+        enter("2580", app); XCTAssertFalse(app.staticTexts["Incorrect PIN"].exists, "waits for six digits"); enter("25", app)
+        XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 5))
+    }
+
+    func testOneSearchAndExpiringCards() {
+        var app = launch(["-skipLock"])
+        XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 8))
+        app.swipeDown(); let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4)); search.tap(); search.typeText("git")
+        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 4), "a password found from the Cards tab"); XCTAssertFalse(app.staticTexts["Everyday Visa"].exists)
+        app.staticTexts["GitHub"].tap(); XCTAssertTrue(app.buttons["openWebsite"].waitForExistence(timeout: 4))
+        app.terminate(); app = launch(["-skipLock", "-tab", "3"])
+        let link = app.buttons["expiringLink"]; XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8)); reveal(link, in: app); link.tap()
+        XCTAssertTrue(app.navigationBars["Expiring cards"].waitForExistence(timeout: 4)); XCTAssertTrue(app.staticTexts["Travel Card"].firstMatch.exists)
+    }
+
     func testForgotPINAsksTwiceThenSignsOut() {
         var app = launch(["-resetPIN"])
         XCTAssertTrue(app.staticTexts["Create a PIN"].waitForExistence(timeout: 8))

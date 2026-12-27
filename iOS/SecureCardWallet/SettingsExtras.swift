@@ -25,8 +25,6 @@ struct AccountSection: View {
             }.accessibilityIdentifier("deleteAccount")
             if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
         }.disabled(signingOut || account.deleting)
-        SignInMethodsSection().disabled(account.deleting)
-        SyncSection()
         .signingOut(asking: $confirmSignOut, busy: $signingOut, title: "Sign out?",
                     message: "Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.")
         .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {

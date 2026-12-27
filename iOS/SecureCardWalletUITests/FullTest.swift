@@ -50,6 +50,7 @@ final class FullTest: XCTestCase {
             tap(app.staticTexts["Home Wi-Fi"]); picture("note")
             start("-skipLock", "-tab", "3"); picture("settings")
             for page in 2...(size == "L" ? 4 : 8) { app.swipeUp(velocity: .slow); picture("settings-\(page)") }
+            start("-skipLock", "-tab", "3"); find(app.buttons["expiringLink"]); tap(app.buttons["expiringLink"]); picture("expiring")
             start("-skipLock", "-tab", "3"); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"]); picture("theme")
             start("-skipLock", "-tab", "3"); find(app.buttons["appIconLink"]); tap(app.buttons["appIconLink"]); picture("app-icon")
             start("-skipLock", "-tab", "3"); find(app.buttons["Change PIN"]); tap(app.buttons["Change PIN"]); picture("change-pin")
@@ -71,10 +72,11 @@ final class FullTest: XCTestCase {
 
     func testEveryButtonAndSetting() {
         open(["-resetPIN", "-empty"])
+        tap(app.buttons["pinLength"]); pin("258025"); pin("258026"); see("Create a PIN"); tap(app.buttons["pinLength"])   // six digits, mistyped, and back to four
         pin("2580"); pin("2580"); see("No cards yet")
 
         // add, change, look at, delete
-        app.buttons["addButton"].tap(); write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230")
+        tap(app.buttons["addFirst"]); tap(app.buttons["saveButton"]); XCTAssertTrue(app.descendants(matching: .any)["nameMissing"].firstMatch.waitForExistence(timeout: 4), "says what is missing"); write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230")
         for color in ["Purple card", "Green card"] { tap(app.buttons[color]) }
         app.buttons["saveButton"].tap(); see("VISA"); see("•••• •••• •••• 1111")
         tap(app.staticTexts["Test Visa"]); tap(app.buttons["revealButton"]); see("4111 1111 1111 1111"); tap(app.buttons["Flip"]); usleep(800_000); tap(app.buttons["Flip"])
@@ -95,6 +97,9 @@ final class FullTest: XCTestCase {
         app.tabBars.buttons["Cards"].tap(); tap(app.buttons["Bank cards"])
         app.swipeDown(); let search = app.searchFields.firstMatch; tap(search); search.typeText("zzz"); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "zzz")).firstMatch.waitForExistence(timeout: 8), "says that nothing matches")
 
+        // one search for everything
+        open(["-skipLock", "-tab", "2"]); app.swipeDown(); tap(app.searchFields.firstMatch); app.searchFields.firstMatch.typeText("alex.morgan"); see("Gmail")
+
         // settings
         open(["-skipLock", "-tab", "3"])
         for name in ["Hide in App Switcher", "toggle.crashReports", "toggle.icloud"] {
@@ -104,7 +109,7 @@ final class FullTest: XCTestCase {
         for s in ["theme.glass26", "theme.refined27"] { tap(app.descendants(matching: .any)[s].firstMatch) }
         for m in ["Light", "Dark", "Automatic"] { tap(app.buttons[m]) }
         open(["-skipLock", "-tab", "3"]); find(app.buttons["Erase all data"]); tap(app.buttons["Erase all data"]); tap(app.buttons["Erase everything"])
-        app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); see("0 items · AES-256-GCM encrypted")
+        app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); see("0 items · encrypted on this device")
         find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"]); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 4))
     }
 

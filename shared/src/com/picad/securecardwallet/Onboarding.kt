@@ -8,6 +8,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -161,6 +167,15 @@ private fun CheckFailedScreen(message: String, onRetry: () -> Unit, other: Strin
     }
 }
 
+/** The code on two lines, broken between its groups. It gets smaller where a line wouldn't fit, because people copy it by hand. */
+@Composable
+fun RecoveryCodeText(code: String, size: Int, modifier: Modifier = Modifier) {
+    val lines = code.split("-").chunked(3).joinToString("-\n") { it.joinToString("-") }
+    BasicText(lines, modifier.clearAndSetSemantics { text = AnnotatedString(code) },
+        style = TextStyle(LocalContentColor.current, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+        softWrap = false, maxLines = 2, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = size.sp))
+}
+
 @Composable
 fun RecoveryCreateScreen(account: AccountStore) {
     val code = remember { account.recoveryCode ?: RecoveryCode.generate() }
@@ -173,7 +188,7 @@ fun RecoveryCreateScreen(account: AccountStore) {
             Text("Save your recovery code", fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Text("Your backup is encrypted with this code. It's the only way to restore your data on a new device — we can't recover it for you.", color = Dim)
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(LocalContentColor.current.copy(alpha = 0.1f)).padding(18.dp), contentAlignment = Alignment.Center) {
-                Text(code, fontFamily = FontFamily.Monospace, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("recoveryCode"))
+                RecoveryCodeText(code, 20, Modifier.testTag("recoveryCode"))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton("Copy", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy) { platform.copySecret("Recovery code", code, 120_000) }
@@ -240,7 +255,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     var currentIcon by remember { mutableStateOf(platform.currentIcon()) }; var themePicker by remember { mutableStateOf(false) }
     val themeSettings = LocalThemeSettings.current
     val s = account.session
-    var leaving by remember { mutableStateOf(false) }; var unsaved by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }; var leaving by remember { mutableStateOf(false) }; var unsaved by remember { mutableStateOf(false) }
     fun signOut() { store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
     fun backUpAndSignOut() { if (leaving) return; leaving = true; scope.launch {
         while (sync.busy) delay(100)
@@ -249,7 +264,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         if (synced || backedUp || store.items.isEmpty()) signOut() else unsaved = true } }
     section("Account") {
         row(Icons.Rounded.Person, s?.email?.ifBlank { "Signed in" } ?: "Signed in", LocalContentColor.current, { Text(s?.provider ?: "", color = Dim, fontSize = 13.sp) }, null)
-        row(Icons.AutoMirrored.Rounded.Logout, if (leaving) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { backUpAndSignOut() }
+        row(Icons.AutoMirrored.Rounded.Logout, if (leaving) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { if (!leaving) confirmSignOut = true }
         row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", Color(0xFFFF6B6B), {}) { if (!deleting) confirmDelete = true }
         deleteError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFFA94D), modifier = Modifier.padding(bottom = 8.dp).testTag("deleteError")) }
     }
@@ -277,10 +292,14 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     }
     if (themePicker) ThemePickerDialog(themeSettings) { themePicker = false }
     if (showCode) AlertDialog(onDismissRequest = { showCode = false }, title = { Text("Recovery code") },
-        text = { Text(account.recoveryCode ?: "", fontFamily = FontFamily.Monospace, fontSize = 18.sp) },
+        text = { RecoveryCodeText(account.recoveryCode ?: "", 18) },
         confirmButton = { TextButton(onClick = { platform.copySecret("Recovery code", account.recoveryCode ?: "", 120_000); showCode = false }) { Text("Copy") } },
         dismissButton = { TextButton(onClick = { showCode = false }) { Text("Close") } })
     restoreMsg?.let { m -> AlertDialog(onDismissRequest = { restoreMsg = null }, title = { Text("Restore") }, text = { Text(m) }, confirmButton = { TextButton(onClick = { restoreMsg = null }) { Text("OK") } }) }
+    if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false }, title = { Text("Sign out?") },
+        text = { Text("Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.") },
+        confirmButton = { TextButton(onClick = { confirmSignOut = false; backUpAndSignOut() }) { Text("Sign out", color = Color(0xFFFF6B6B)) } },
+        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } })
     if (unsaved) AlertDialog(onDismissRequest = { unsaved = false }, title = { Text("Your items aren't backed up") },
         text = { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") },
         confirmButton = { TextButton(onClick = { unsaved = false; signOut() }) { Text("Sign out anyway", color = Color(0xFFFF6B6B)) } },

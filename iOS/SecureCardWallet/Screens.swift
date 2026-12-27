@@ -87,6 +87,8 @@ struct ItemListView: View {
     @State private var query = ""
     @State private var adding = false
     @State private var selection: UUID?
+    /// Swiped away. The deletion also reaches the other devices, so it asks first, like the detail screen does.
+    @State private var deleting: VaultItem?
 
     private var list: [VaultItem] {
         store.items(of: kind).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.login.localizedCaseInsensitiveContains(query) }
@@ -122,10 +124,13 @@ struct ItemListView: View {
             }
         }
         .onChange(of: store.items) { if let s = selection, !store.items.contains(where: { $0.id == s }) { selection = nil } }
+        .confirmationDialog("Delete \"\(deleting?.title ?? "")\"?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { item in
+            Button("Delete", role: .destructive) { store.delete(item) }
+        }
         .sheet(isPresented: $adding) { ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
     }
 
-    private func delete(_ idx: IndexSet) { let l = list; idx.forEach { store.delete(l[$0]) } }
+    private func delete(_ idx: IndexSet) { deleting = idx.first.map { list[$0] } }
 }
 
 /// Shared look for the password and note lists, in both the phone stack and the iPad/Mac split view.

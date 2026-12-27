@@ -188,12 +188,13 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
         DetailScreen(detail, onShare = { sharing = detail }, onBack = { detailId = null }, onEdit = { editing = detail }, onDelete = { store.delete(detail); detailId = null })
     } else AppBackground {
         Scaffold(containerColor = Color.Transparent, bottomBar = {
-            NavigationBar(containerColor = LocalPalette.current.bar) {
+            val ink = LocalPalette.current.ink   // the bar has no text colour of its own
+            NavigationBar(containerColor = LocalPalette.current.bar, contentColor = ink) {
                 listOf(Triple("Cards", Icons.Rounded.CreditCard, 0), Triple("Passwords", Icons.Rounded.Key, 1),
                     Triple("Notes", Icons.AutoMirrored.Rounded.Notes, 2), Triple("Settings", Icons.Rounded.Settings, 3)).forEach { (label, icon, i) ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(label) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = White.copy(alpha = 0.1f),
-                            unselectedIconColor = White.copy(alpha = 0.6f), unselectedTextColor = White.copy(alpha = 0.6f)))
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = ink.copy(alpha = 0.1f),
+                            unselectedIconColor = ink.copy(alpha = 0.6f), unselectedTextColor = ink.copy(alpha = 0.6f)))
                 }
             }
         }) { pad ->
@@ -517,7 +518,7 @@ fun ListScreen(store: VaultStore, kind: ItemKind, note: String?, onOpen: (VaultI
                     }
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text(item.title, fontWeight = FontWeight.SemiBold)
+                        Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (kind == ItemKind.PASSWORD) item.login.ifEmpty { item.website } else item.notes.lineSequence().firstOrNull().orEmpty(),
                             color = White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

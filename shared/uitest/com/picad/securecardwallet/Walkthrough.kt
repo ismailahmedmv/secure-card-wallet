@@ -178,7 +178,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         cloud.offline = true
         tap("Notes"); tapTag("addButton"); type("Name", "Written offline"); tapTag("saveButton"); see("Written offline")
         tap("Settings"); tap("Sync now"); see("Sync will retry", part = true)
-        tap("Back up & sign out"); see("Your items aren't backed up"); tap("Stay signed in")
+        tap("Back up & sign out"); see("Sign out?"); tap("Cancel"); see("Back up & sign out"); tap("Back up & sign out"); tap("Sign out"); see("Your items aren't backed up"); tap("Stay signed in")
         cloud.offline = false
         tap("Sync now"); gone("Sync will retry", part = true)
         val laptop = OtherDevice(); laptop.signIn(me); assertNull(laptop.join(code)); assertNotNullItem(laptop, "Written offline")
@@ -216,7 +216,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
     }
 
     fun signOutAndBackIn() = with(h) {
-        tap("Settings"); tap("Back up & sign out"); see("Continue with Email"); tap("Continue with Email")
+        tap("Settings"); tap("Back up & sign out"); tap("Sign out"); see("Continue with Email"); tap("Continue with Email")
         tap("Already have an account? Sign in"); tap("Forgot password?"); see("Enter your email first."); typeTag("field.email", me)
         tap("Forgot password?"); see("Password reset email sent."); typeTag("field.password", "wrong-pass1"); tapLast("Sign in"); see("Email or password is incorrect.")
         cloud.offline = true; typeTag("field.password", OtherDevice.PASSWORD); tapLast("Sign in"); see("No connection. Check your internet and try again.")

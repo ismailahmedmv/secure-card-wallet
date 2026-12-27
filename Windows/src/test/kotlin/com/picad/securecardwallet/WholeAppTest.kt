@@ -80,7 +80,7 @@ class WholeAppTest {
     @Test fun whatSyncBringsIsNotSentAgain() = phoneTest {
         val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
         fun reads() = synchronized(app.cloud) { app.cloud.requests.count { it.method == "GET" && "/items" in it.url } }
-        waitUntil(20_000) { !app.vault.sync.busy && app.vault.sync.lastSync > 0 }; mainClock.advanceTimeBy(5000); waitForIdle()
+        waitUntil("the first sync", 20_000) { !app.vault.sync.busy && app.vault.sync.lastSync > 0 }; mainClock.advanceTimeBy(5000); waitForIdle()
         OtherDevice().apply { signIn("alex@example.com"); assertTrue(join("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE") == null); add(ItemKind.BANK_CARD, "From the other phone"); assertTrue(sync()) }
         val before = reads(); app.vault.lock.unlocked = true
         runOnIdle { kotlinx.coroutines.runBlocking { app.vault.sync.syncNow(app.vault.store, app.vault.account) } }

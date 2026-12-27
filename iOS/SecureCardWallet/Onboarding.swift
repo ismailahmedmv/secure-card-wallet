@@ -180,8 +180,10 @@ struct RecoveryCreateView: View {
                 Text("Save your recovery code").font(.title.bold())
                 Text("Your backups are encrypted with this code. It's the only way to restore your cards on a new device — we can't reset it for you.")
                     .foregroundStyle(.secondary)
-                Text(code)
+                Text(code.split(separator: "-").enumerated().map { i, group in group + (i == 2 ? "-\n" : i == 5 ? "" : "-") }.joined())   // broken between its groups
                     .font(.system(.title2, design: .monospaced).weight(.semibold))
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.3)
+                    .accessibilityLabel(code)
                     .frame(maxWidth: .infinity).padding(.vertical, 20)
                     .glassEffect(.regular.tint(.yellow.opacity(0.12)), in: .rect(cornerRadius: 20))
                     .textSelection(.enabled)

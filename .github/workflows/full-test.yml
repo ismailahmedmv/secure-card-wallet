@@ -92,3 +92,48 @@ jobs:
           path: build/full-test
           if-no-files-found: ignore
           retention-days: 30
+
+  apple:
+    name: ${{ matrix.name }}
+    if: ${{ !github.event.repository.private && contains(fromJSON('["full", "full-apple"]'), inputs.part) }}
+    runs-on: macos-26   # the simulator tests in ci.yml say why not xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: iPhone pictures in every style, part: ios-pictures }
+          - { name: iPad pictures in every style, part: ipad-pictures }
+          - { name: "iPhone buttons, locking and random taps", part: ios }
+          - { name: iPhone update and two devices, part: ios-update, also: ios-server }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the update test builds the old version too
+      - uses: actions/setup-java@v6
+        if: ${{ matrix.also }}
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Test
+        run: scripts/full-test.sh ${{ matrix.part }}
+      - name: Test with the server rules
+        if: ${{ !cancelled() && matrix.also }}
+        run: scripts/full-test.sh ${{ matrix.also }}
+      - name: Show the pictures in the log
+        if: ${{ !cancelled() && !matrix.also }}
+        run: |
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet pillow
+          PATH="/tmp/venv/bin:$PATH" scripts/full-test.sh show "$(ls -d build/full-test/*-pictures | head -1)"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.part }}-results
+          path: |
+            build/full-test/*.log
+            build/full-test/*-pictures
+          if-no-files-found: ignore
+          retention-days: 30

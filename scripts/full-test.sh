@@ -7,13 +7,19 @@
 #   scripts/full-test.sh server          two devices and two people, with the real server rules on a local emulator
 #   scripts/full-test.sh android         the real Android app on a running emulator: every screen, turning, accessibility, random taps
 #   scripts/full-test.sh android-update  the live Android version, filled with cards, then updated to this one
+#   scripts/full-test.sh ios-pictures    pictures of every iPhone screen in every style ("ipad-pictures" for the iPad)
+#   scripts/full-test.sh ios             every iPhone button and setting, locking and random taps
+#   scripts/full-test.sh ios-update      the iPhone version people have now, filled with cards, then updated to this one
+#   scripts/full-test.sh ios-server      two iPhones and another person, with the real server rules on a local emulator
 #   scripts/full-test.sh show <folder>   prints small pictures as text, for a computer that can only read the log
 #
-# Needs: JDK 21 (screens, pictures, server), Node (server), JDK 17 and a running Android emulator (android...).
+# Needs: JDK 21 (screens, pictures, server, ios-server), Node (server, ios-server), JDK 17 and a running Android
+# emulator (android...), a Mac with Xcode and XcodeGen (ios..., ipad...).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP=com.picad.securecardwallet
 OLD_ANDROID="${OLD_ANDROID:-5278fe2d51c4404159a4bd06d2fc86b73bd828a4}"   # what the Play Store has now. Change it after each release.
+OLD_IOS="${OLD_IOS:-2109e6fd}"   # what testers have now (1.1.0 build 4). Change it after each release.
 RESULTS="$ROOT/build/full-test"
 mkdir -p "$RESULTS"
 
@@ -72,6 +78,45 @@ server() {
     "python3 rules_test.py && cd ../Windows && ./gradlew --no-daemon --console=plain test --tests '*TwoDevicesTest'")
 }
 
+# on_apple <iPhone|iPad> <folder with the project> <tests>...   Settings for the tests start with TEST_RUNNER_.
+on_apple() {
+  local device="$1" project="$2"; shift 2
+  local only=() t; for t in "$@"; do only+=("-only-testing:$t"); done
+  local log="$RESULTS/apple-${1//\//-}.log"
+  (cd "$project/iOS" && xcodegen generate --quiet
+    if [ -f Package.resolved ]; then mkdir -p SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm; cp Package.resolved SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/; fi
+    xcodebuild test -project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$("$ROOT/scripts/test.sh" simulator "$device")" "${only[@]}" \
+      -derivedDataPath "$RESULTS/derived-$(basename "$project")" -parallel-testing-enabled NO \
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 1500 -maximum-test-execution-time-allowance 1500 \
+      DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-) > "$log" 2>&1 || { grep -E "error:|Test Case.*(passed|failed|skipped)|^AUDIT|Testing failed" "$log" | sort -u | head -200; tail -30 "$log"; return 1; }
+  grep -E "Test Case.*(passed|failed|skipped)|^AUDIT" "$log" | sort -u
+  ! grep -q "Test Case.*skipped" "$log"
+}
+ui() { printf 'SecureCardWalletUITests/FullTest/%s\n' "$@"; }
+
+apple_pictures() {
+  export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/$1-pictures"
+  # shellcheck disable=SC2046
+  on_apple "$1" "$ROOT" $(ui testRefinedGlassLight testRefinedGlassDark testClearGlassLight testClearGlassDark)
+  if grep -h "^AUDIT SERIOUS" "$RESULTS"/apple-*.log | sort -u | grep .; then echo "FAILED: text is cut off, or VoiceOver can't name something"; return 1; fi
+}
+ios() {
+  export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/iPhone-pictures"
+  # shellcheck disable=SC2046
+  on_apple iPhone "$ROOT" $(ui testEveryButtonAndSetting testLocksWithASheetOpen testRandomTaps)
+}
+ios_update() {
+  local old; old="$(mktemp -d)/old"
+  git -C "$ROOT" worktree add --detach "$old" "$OLD_IOS" >/dev/null
+  cp "$ROOT/iOS/update-test/FillOldVersion.swift" "$old/iOS/SecureCardWalletTests/"
+  echo "==> fill the old version"; on_apple iPhone "$old" SecureCardWalletTests/FillOldVersion
+  echo "==> open the new version"; TEST_RUNNER_SCW_AFTER_UPDATE=1 on_apple iPhone "$ROOT" SecureCardWalletTests/AfterUpdateTests
+  git -C "$ROOT" worktree remove --force "$old"
+}
+ios_server() {
+  (cd "$ROOT/firebase" && npx --yes firebase-tools@15.40.0 emulators:exec --only firestore --project demo-scw "../scripts/full-test.sh ios-with-server")
+}
+
 case "${1:-}" in
   screens)  desktop --tests '*WholeAppTest' --tests '*SpeedTest' ;;
   pictures) desktop --tests '*PictureTest' ;;
@@ -79,6 +124,12 @@ case "${1:-}" in
   android-build) build_android ;;
   android)  android ;;
   android-update) android_update ;;
+  ios-pictures)  apple_pictures iPhone ;;
+  ipad-pictures) apple_pictures iPad ;;
+  ios)      ios ;;
+  ios-update) ios_update ;;
+  ios-server) ios_server ;;
+  ios-with-server) TEST_RUNNER_SCW_EMULATOR="$FIRESTORE_EMULATOR_HOST" on_apple iPhone "$ROOT" SecureCardWalletTests/TwoDevicesTests ;;
   show)     python3 "$ROOT/scripts/show-pictures.py" "$2" ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
 esac

@@ -1,0 +1,100 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package com.picad.securecardwallet
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import kotlin.random.Random
+
+/** The whole app with its real files in a temporary folder and [cloud] instead of the internet. */
+class TestApp(val cloud: FakeFirebase = FakeFirebase().use(), val phone: Boolean = false) {
+    private val dir: File = Files.createTempDirectory("scw").toFile()
+    private object Plain : KeyProtector { override fun protect(data: ByteArray) = data; override fun unprotect(data: ByteArray) = data }
+    @Volatile var clock = 1_000_000L
+    var vault = open(); private set
+    private fun open() = Vault(dir, Plain, java.util.Properties(), { clock }) {}.also { RemoteSwitches.init(it.prefs) }
+    /** Closes the app and opens it again. */
+    fun restart() { vault = open() }
+
+    val windows = WindowsPlatform("test") { {} }
+    val platform: Platform = if (!phone) windows else object : Platform by windows {
+        // The phone's sizes and extra settings, so the pictures also stand for Android.
+        override val hasBiometrics = true
+        override val canShareText = true
+        override val canReportCrashes = true
+        override val maxContentWidth = androidx.compose.ui.unit.Dp.Unspecified
+        override val pinKeySize = 76.dp
+        override val cardShadow = 16.dp
+        override val keyStorage = "held in the Android Keystore"
+        override val icons = listOf("Midnight", "Ocean", "Emerald", "Sunset", "Rose", "Graphite", "Aurora", "Gold").map { IconChoice(it, it) { windows.icon } }
+    }
+    private val phoneGoogle = object : GoogleAuthorizer { override suspend fun accessToken(interactive: Boolean): String? = null; override fun signOut() {} }
+
+    @Composable fun Content() = CompositionLocalProvider(LocalPlatform provides platform) {
+        with(vault) { VaultApp(store, lock, account, backup, if (phone) phoneGoogle else google, sync, shares, theme, onBiometric = {}) }
+    }
+    fun back() { windows.goBack() }
+
+    /** Signed in as [email], with a wallet full of made-up items, unlocked unless [locked]. */
+    fun seeded(email: String = "alex@example.com", items: List<VaultItem> = DemoData.items, locked: Boolean = false): TestApp = apply {
+        val a = FakeFirebase.Account("uid-alex", email, OtherDevice.PASSWORD, confirmed = true).also { cloud.accounts += it }
+        kotlinx.coroutines.runBlocking { vault.account.saveSession(FirebaseAuthRest.signIn(a.email, a.password)) }
+        vault.account.storeRecoveryCode("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE", true)
+        vault.store.applySync(items, emptySet()); vault.lock.setPin("2580"); vault.lock.unlocked = !locked
+    }
+}
+
+fun phoneTest(size: Size = Size(780f, 1688f), density: Density = Density(2f), test: SkikoComposeUiTest.() -> Unit) = runSkikoComposeUiTest(size, density, block = test)
+
+class WholeAppTest {
+    @After fun tearDown() = RemoteSwitches.init(MemoryPrefs())
+
+    private fun walk(phone: Boolean, steps: Walkthrough.(TestApp) -> Unit) = phoneTest {
+        val app = TestApp(phone = phone); setContent { app.Content() }
+        Walkthrough(Hands(this), app.cloud, hasBiometrics = phone, back = { runOnUiThread { app.back() }; waitForIdle() }).steps(app)
+    }
+
+    @Test fun everyScreenButtonAndSetting() = walk(phone = false) { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); eraseAndDeleteAccount() }
+    @Test fun everyScreenButtonAndSettingWithThePhonesOptions() = walk(phone = true) { signUp(); addEditDelete(); everySetting() }
+    @Test fun wrongPinsHaveToWait() = walk(phone = false) { app -> signUp(); wrongPins(); app.clock += 31_000 }
+
+    /** Thousands of taps, swipes, typing and Esc in random places. Nothing may crash, and the app must still work afterwards. */
+    @Test fun randomTaps() = repeat(4) { round ->
+        val seed = 20261227 + round; val random = Random(seed)
+        phoneTest {
+            val app = TestApp(phone = round % 2 == 0).seeded(); setContent { app.Content() }
+            repeat(700) { step ->
+                val roots = onAllNodes(isRoot()).fetchSemanticsNodes().size
+                try {
+                    val root = onAllNodes(isRoot())[random.nextInt(roots)]
+                    val spot = Offset(random.nextInt(780).toFloat(), random.nextInt(1688).toFloat())
+                    when (random.nextInt(12)) {
+                        0 -> root.performTouchInput { swipe(spot, Offset(spot.x, random.nextInt(1688).toFloat()), 120) }
+                        1 -> onAllNodes(hasSetTextAction()).let { f -> val n = f.fetchSemanticsNodes().size; if (n > 0) f[random.nextInt(n)].performTextInput(ODD_TEXTS.random(random)) }
+                        2 -> runOnUiThread { app.back() }
+                        3, 4, 5, 6 -> onAllNodes(hasClickAction()).let { b -> val n = b.fetchSemanticsNodes().size
+                            if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } }
+                        else -> root.performTouchInput { click(spot) }
+                    }
+                    waitForIdle()
+                    if (!app.vault.lock.unlocked && app.vault.lock.hasPin && step % 10 == 0) runOnUiThread { app.vault.lock.unlockedByBiometrics() }
+                } catch (e: AssertionError) { if (e.message.orEmpty().let { "could not find" !in it && "Failed to" !in it }) throw AssertionError("seed $seed, step $step", e) }
+                catch (e: Throwable) { throw AssertionError("seed $seed, step $step: $e", e) }
+            }
+            assertTrue("something is on screen", onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    private companion object { val ODD_TEXTS = listOf("Card", "0000", "🏝️ ރާއްޖެ", "a".repeat(300), "\n\n", "%s \\ \" ' <b>", "٤١١١", " ") }
+}

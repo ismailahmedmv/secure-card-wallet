@@ -1,0 +1,94 @@
+# The full test before a release (RELEASE-CHECKS.md). Started by hand from the Tests workflow: Actions, Tests, Run workflow,
+# "full". Free: standard machines, and skipped while the repository is private.
+name: Full test
+
+on:
+  workflow_call:
+    inputs:
+      part:
+        type: string
+        default: full
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    name: ${{ matrix.name }}
+    if: ${{ !github.event.repository.private && contains(fromJSON('["full", "full-screens"]'), inputs.part) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Every screen and button, part: screens }
+          - { name: Pictures in every style, part: pictures }
+          - { name: "Two devices, real server rules", part: server }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        run: scripts/full-test.sh ${{ matrix.part }}
+      - name: Show the pictures in the log
+        if: ${{ !cancelled() && matrix.part == 'pictures' }}
+        run: scripts/full-test.sh show Windows/build/pictures
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.part == 'pictures' }}
+        with:
+          name: pictures
+          path: Windows/build/pictures
+          if-no-files-found: ignore
+          retention-days: 30
+
+  android:
+    name: Android ${{ matrix.api }} emulator
+    if: ${{ !github.event.repository.private && contains(fromJSON('["full", "full-android"]'), inputs.part) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 36]   # the oldest and the newest Android the app supports
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the update test builds the old version too
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Let the emulator use the machine's own virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Build
+        run: scripts/full-test.sh android-build
+      - name: Test on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: scripts/full-test.sh android; a=$?; scripts/full-test.sh android-update; b=$?; exit $((a + b))
+      - name: Show the pictures in the log
+        if: ${{ !cancelled() }}
+        run: pip install --quiet --break-system-packages pillow && scripts/full-test.sh show build/full-test/android-pictures
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: android-${{ matrix.api }}-results
+          path: build/full-test
+          if-no-files-found: ignore
+          retention-days: 30

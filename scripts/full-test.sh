@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# The full test before a release (RELEASE-CHECKS.md). It uses the app like a person would, with made-up cards and a
+# stand-in for the internet, so it never reaches the live service. GitHub runs all of it: Actions, Tests, Run workflow, "full".
+#
+#   scripts/full-test.sh screens         every screen, button and setting, random taps, and a wallet of 2,000 items
+#   scripts/full-test.sh pictures        pictures of every screen in every style, checked for cut-off or crowded text
+#   scripts/full-test.sh server          two devices and two people, with the real server rules on a local emulator
+#   scripts/full-test.sh android         the real Android app on a running emulator: every screen, turning, accessibility, random taps
+#   scripts/full-test.sh android-update  the live Android version, filled with cards, then updated to this one
+#   scripts/full-test.sh show <folder>   prints small pictures as text, for a computer that can only read the log
+#
+# Needs: JDK 21 (screens, pictures, server), Node (server), JDK 17 and a running Android emulator (android...).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP=com.picad.securecardwallet
+OLD_ANDROID="${OLD_ANDROID:-5278fe2d51c4404159a4bd06d2fc86b73bd828a4}"   # what the Play Store has now. Change it after each release.
+RESULTS="$ROOT/build/full-test"
+mkdir -p "$RESULTS"
+
+desktop() { (cd "$ROOT/Windows" && ./gradlew --no-daemon --console=plain test "$@"); }
+
+# Runs tests on the emulator. "am instrument" reports a failure only in its text.
+on_phone() {
+  adb shell am instrument -w -r -e class "$1" "$APP.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RESULTS/instrument.txt" \
+    | grep -E '^(INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE: -|OK|FAILURES|Tests run|Process crashed|INSTRUMENTATION_FAILED|There w|[0-9]+\) |java\.|kotlin\.|androidx\.|	at com\.picad)' | uniq | tail -150 || true
+  grep -q '^OK (' "$RESULTS/instrument.txt"
+}
+build_android() { (cd "$ROOT/Android" && ./gradlew --no-daemon --console=plain -q assembleDebug assembleDebugAndroidTest); }
+new_apk() { echo "$ROOT/Android/app/build/outputs/apk/debug/app-debug.apk"; }
+new_tests() { echo "$ROOT/Android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"; }
+
+android() {
+  local failed=0 t
+  adb uninstall $APP >/dev/null 2>&1 || true
+  adb install -r "$(new_apk)" >/dev/null; adb install -r "$(new_tests)" >/dev/null
+  # Each in its own process, so that one failure can't spoil the next.
+  for t in everyScreenButtonAndSetting wrongPinsHaveToWait turningThePhoneKeepsYourWork screensPassTheAccessibilityChecks randomTaps; do
+    echo "==> $t"; on_phone "$APP.AppTest#$t" || { failed=1; echo "FAILED: $t"; }
+  done
+  echo "==> very large text"
+  adb shell settings put system font_scale 2.0
+  on_phone "$APP.AppTest#everyScreenButtonAndSetting" || { failed=1; echo "FAILED: very large text"; }
+  adb shell settings put system font_scale 1.0
+  rm -rf "$RESULTS/android-pictures"; adb pull "/sdcard/Android/data/$APP/files/pictures" "$RESULTS/android-pictures" >/dev/null || true
+  # Android's own random taps, on the first screen and the lock screen. They also press the phone's buttons.
+  adb logcat -c || true
+  adb shell monkey -p $APP -s 20261227 --throttle 30 --pct-syskeys 0 --pct-appswitch 0 3000 | tail -3
+  if adb logcat -d -b crash | grep -A15 "Process: $APP"; then failed=1; echo "FAILED: crashed"; fi
+  return $failed
+}
+
+android_update() {
+  local old; old="$(mktemp -d)"
+  git -C "$ROOT" worktree add --detach "$old" "$OLD_ANDROID" >/dev/null
+  mkdir -p "$old/Android/app/src/androidTest/java/fill"; cp "$ROOT/Android/update-test/FillOldVersion.kt" "$old/Android/app/src/androidTest/java/fill/"
+  cat >> "$old/Android/app/build.gradle.kts" <<'GRADLE'
+android { defaultConfig { testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" } }
+dependencies { androidTestImplementation("androidx.test:runner:1.6.2"); androidTestImplementation("junit:junit:4.13.2") }
+GRADLE
+  (cd "$old/Android" && ./gradlew --no-daemon --console=plain -q assembleDebug assembleDebugAndroidTest)
+  adb uninstall $APP >/dev/null 2>&1 || true
+  adb install -r "$old/Android/app/build/outputs/apk/debug/app-debug.apk" >/dev/null; adb install -r "$old/Android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" >/dev/null
+  echo "==> fill the old version"; on_phone "$APP.FillOldVersion"
+  adb install -r "$(new_apk)" >/dev/null; adb install -r "$(new_tests)" >/dev/null   # -r keeps the data, like an update from the store
+  git -C "$ROOT" worktree remove --force "$old"
+  echo "==> open the new version"; on_phone "$APP.AfterUpdateTest"
+}
+
+server() {
+  local tools=firebase-tools@15.40.0   # the newest that runs on Java 21
+  (cd "$ROOT/firebase" && npx --yes $tools emulators:exec --only firestore,auth --project demo-scw \
+    "python3 rules_test.py && cd ../Windows && ./gradlew --no-daemon --console=plain test --tests '*TwoDevicesTest'")
+}
+
+case "${1:-}" in
+  screens)  desktop --tests '*WholeAppTest' --tests '*SpeedTest' ;;
+  pictures) desktop --tests '*PictureTest' ;;
+  server)   server ;;
+  android-build) build_android ;;
+  android)  android ;;
+  android-update) android_update ;;
+  show)     python3 "$ROOT/scripts/show-pictures.py" "$2" ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
+esac

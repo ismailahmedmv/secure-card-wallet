@@ -1,0 +1,243 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package com.picad.securecardwallet
+
+import androidx.compose.ui.test.*
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+
+/** Settings kept in memory. */
+class MemoryPrefs : Prefs {
+    val values = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    override fun getString(key: String, default: String?) = values[key] as? String ?: default
+    override fun getBoolean(key: String, default: Boolean) = values[key] as? Boolean ?: default
+    override fun getLong(key: String, default: Long) = values[key] as? Long ?: default
+    override fun edit() = object : Prefs.Editor {
+        override fun putString(key: String, value: String?) = apply { if (value == null) values.remove(key) else values[key] = value }
+        override fun putBoolean(key: String, value: Boolean) = apply { values[key] = value }
+        override fun putLong(key: String, value: Long) = apply { values[key] = value }
+        override fun remove(key: String) = apply { values.remove(key) }
+        override fun apply() {}
+        override fun commit() = true
+    }
+}
+
+/** Another device with the app on it, without a screen. */
+class OtherDevice {
+    private val prefs = MemoryPrefs()
+    val account = AccountStore(prefs, SecurePrefs(prefs, null)); val store = VaultStore(null, null, prefs = prefs)
+    val sync = SyncManager(prefs); val shares = ShareCenter()
+    fun signUp(email: String, password: String = PASSWORD) = runBlocking { account.saveSession(FirebaseAuthRest.signUp(email, password)) }
+    fun signIn(email: String, password: String = PASSWORD) = runBlocking { account.saveSession(FirebaseAuthRest.signIn(email, password)) }
+    fun newWallet(): String = RecoveryCode.generate().also { account.storeRecoveryCode(it, true) }
+    /** Joins the synced wallet. Null when it worked. */
+    fun join(code: String) = runBlocking { sync.useCode(code, store, account) }
+    fun sync() = runBlocking { sync.syncNow(store, account) }
+    fun add(kind: ItemKind, title: String, number: String = "", secret: String = "") = VaultItem(kind = kind, title = title, number = number, secret = secret).also(store::upsert)
+    fun item(title: String) = store.items.firstOrNull { it.title == title }
+
+    companion object { const val PASSWORD = "Made-up-pass1" }
+}
+
+/** Uses the app the way a person does: looks for words on the screen, taps and types. */
+class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000) {
+    private fun exists(m: SemanticsMatcher) = ui.onAllNodes(m).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+    private fun waitFor(m: SemanticsMatcher) = ui.waitUntil("on screen: ${m.description}", patience) { exists(m) }
+
+    fun see(text: String, part: Boolean = false) = waitFor(hasText(text, substring = part))
+    fun gone(text: String, part: Boolean = false) = ui.waitUntil("gone: $text", patience) { !exists(hasText(text, substring = part)) }
+    fun sees(text: String, part: Boolean = false) = exists(hasText(text, substring = part))
+
+    private fun press(m: SemanticsMatcher) {
+        waitFor(m)
+        val node = ui.onAllNodes(m).onLast()   // a dialog comes after the screen behind it
+        runCatching { node.performScrollTo() }
+        node.performClick(); ui.waitForIdle()
+    }
+    fun tap(text: String) = press(hasText(text) and hasClickAction() and !hasSetTextAction())
+    fun tapIcon(description: String) = press(hasContentDescription(description) and hasClickAction() or
+        (hasClickAction() and hasAnyDescendant(hasContentDescription(description))))
+    fun tapTag(tag: String) = press(hasTestTag(tag))
+    fun flip(switchBeside: String) {   // the row and its switch are separate for a screen reader
+        see(switchBeside)
+        ui.onAllNodes(hasText(switchBeside)).onLast().let { runCatching { it.performScrollTo() } }
+        ui.onNode(isToggleable() and hasAnySibling(hasText(switchBeside))).performClick(); ui.waitForIdle()
+    }
+    fun type(field: String, value: String) {
+        val m = hasSetTextAction() and hasText(field); waitFor(m)
+        val node = ui.onAllNodes(m).onLast(); runCatching { node.performScrollTo() }
+        node.performTextReplacement(value); ui.waitForIdle()
+    }
+    fun typeTag(tag: String, value: String) { waitFor(hasTestTag(tag)); ui.onNodeWithTag(tag).performTextReplacement(value); ui.waitForIdle() }
+    fun pin(digits: String) = digits.forEach { ui.onNodeWithTag("key.$it").performClick(); ui.waitForIdle() }
+    fun enabled(text: String) = ui.onAllNodes(hasText(text) and hasClickAction()).onLast().let { runCatching { it.assertIsEnabled() }.isSuccess }
+    fun textOf(tag: String): String { waitFor(hasTestTag(tag)); return ui.onNodeWithTag(tag).fetchSemanticsNode().config
+        .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)!!.joinToString("") { it.text } }
+    fun until(what: String, condition: () -> Boolean) = ui.waitUntil(what, patience, condition)
+}
+
+/** Every screen, button and setting, in the order a new person meets them. Runs in the Windows window and in the Android app. */
+class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private val hasBiometrics: Boolean, private val back: () -> Unit) {
+    val me = "alex@example.com"
+    private lateinit var code: String
+
+    fun signUp() = with(h) {
+        see("Secure Card Wallet"); tap("Continue with Email")
+        tapLast("Create account"); see("Enter a valid email address.")
+        typeTag("field.email", me); typeTag("field.password", "short")
+        tapLast("Create account"); see("Password needs 8+ characters with letters and numbers.")
+        typeTag("field.password", OtherDevice.PASSWORD); type("Confirm password", "different1")
+        tapLast("Create account"); see("Passwords don't match.")
+        type("Confirm password", OtherDevice.PASSWORD); tapLast("Create account")
+
+        see("Save your recovery code"); code = textOf("recoveryCode"); assertEquals(29, code.length)
+        tap("Copy")
+        assertFalse("Continue must wait for the check", enabled("Continue"))
+        tap("I saved my recovery code somewhere safe"); type("Type the last 4 characters", "0000".takeIf { it != code.takeLast(4) } ?: "1111")
+        assertFalse("wrong characters", enabled("Continue"))
+        type("Type the last 4 characters", code.takeLast(4).lowercase()); tap("Continue")
+
+        see("Create a PIN"); pin("1234"); see("Confirm PIN"); pin("4321"); see("PINs didn't match. Try again.")
+        pin("2580"); pin("2580"); see("My Cards"); see("No cards yet")
+    }
+    private fun tapLast(text: String) = h.tap(text)
+
+    fun addEditDelete() = with(h) {
+        // a bank card
+        tapTag("addButton"); see("New Bank Card"); assertFalse("a card needs a name", enabled("Save"))
+        type("Name", "Test Visa"); type("Card number", "4111111111111112"); see("Card number looks invalid (checksum failed)", part = true)
+        type("Card number", "4111111111111111"); gone("Card number looks invalid (checksum failed)", part = true)
+        type("Cardholder", "Alex Morgan"); type("Expiry (MM/YY)", "0120"); see("This card has already expired", part = true)
+        type("Expiry (MM/YY)", "1239"); type("CVV/CVC", "123"); type("PIN", "4821"); type("Notes", "Made up for a test")
+        tapTag("saveButton"); see("Test Visa"); see("VISA"); see("•••• •••• •••• 1111")
+        // look at it
+        tap("Test Visa"); see("Card number"); assertFalse(sees("4111 1111 1111 1111")); assertFalse(sees("4821"))
+        tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); tap("Flip"); see("CVV  123"); tap("Flip"); tap("Hide"); gone("4821")
+        listOf("Card number", "Cardholder", "Expiry", "CVV/CVC", "PIN", "Notes").forEach { tapIcon("Copy $it"); see("$it copied", part = true) }
+        // change it
+        tap("Edit"); see("Edit Bank Card"); type("Name", "Not kept"); tap("Cancel"); see("Test Visa")
+        tap("Edit"); type("Name", "Main Visa"); flip("Favorite"); tapTag("saveButton"); see("Main Visa"); tapIcon("Back")
+        see("My Cards"); see("Main Visa")
+
+        // a discount card
+        tap("Discount cards"); see("No cards yet"); tapTag("addButton"); see("New Discount Card")
+        type("Name", "Coffee Club"); type("Card / barcode number", "GYM-004512"); type("Member name", "Alex"); tapTag("saveButton")
+        tap("Coffee Club"); see("GYM-004512"); back(); see("My Cards")
+
+        // a password
+        tap("Passwords"); see("No passwords"); tapTag("addButton"); see("New Password")
+        type("Service name", "Example Shop"); type("Login / email", me); tapIcon("Generate password"); see("Password Generator"); see("Length 16")
+        listOf("Uppercase (A-Z)", "Digits (0-9)", "Symbols (!@#)").forEach { flip(it) }
+        see("Length 16"); tapIcon("Regenerate"); tap("Use"); see("Fair"); type("Website", "shop.example.com"); tapTag("saveButton")
+        tap("Example Shop"); see(me); tap("Reveal"); tap("Hide"); tapIcon("Copy Password"); see("Password copied", part = true); back()
+
+        // a note
+        tap("Notes"); see("No notes"); tapTag("addButton"); see("New Secure Note"); type("Name", "Wi-Fi"); type("Note", "Network: Home"); tapTag("saveButton")
+        tap("Wi-Fi"); tap("Reveal"); see("Network: Home"); tap("Delete"); see("Delete \"Wi-Fi\"?"); tap("Cancel"); see("Network: Home")
+        tapLast("Delete"); see("Delete \"Wi-Fi\"?"); tapLast("Delete"); see("No notes")
+
+        // search
+        tap("Cards"); tap("Bank cards"); type("Search", "main"); see("Main Visa"); type("Search", "zzz"); gone("Main Visa"); type("Search", ""); see("Main Visa")
+    }
+
+    fun everySetting() = with(h) {
+        tap("Settings"); see("3 items · AES-256-GCM encrypted"); see(me)
+        tap("Theme"); ThemeStyle.entries.forEach { tap(it.title) }; ThemeMode.entries.forEach { tap(it.title) }
+        tap("Dark"); tap(ThemeStyle.REFINED27.title); tap("Done"); see("Refined Glass · Dark")
+        tap("Theme"); tap("Automatic"); tap("Done"); see("Refined Glass · Automatic")
+        tap("View recovery code"); see(code); tap("Close"); tap("View recovery code"); tap("Copy"); gone(code)
+        tap("Sync now"); see("Sync across devices")
+        tap("Shared with me"); see("Nothing shared with you yet."); tap("Close"); tap("Sent"); see("No pending shares."); tap("Close")
+        if (hasBiometrics) { flip("Sign in with fingerprint / face"); flip("Sign in with fingerprint / face") }
+
+        // the PIN
+        tap("Change PIN"); see("Enter your current PIN"); tap("Cancel"); see("Change PIN")
+        tap("Change PIN"); pin("0000"); see("Incorrect PIN"); pin("2580"); see("Choose a new PIN"); pin("1357"); see("Confirm PIN"); pin("1357")
+        see("My Cards"); tap("Settings"); tap("Lock now"); see("Enter PIN"); pin("2580"); see("Incorrect PIN"); pin("1357"); see("My Cards")
+    }
+
+    fun syncBetweenTwoDevices() = with(h) {
+        val laptop = OtherDevice(); laptop.signIn(me)
+        assertEquals("That code doesn't match your account.", laptop.join(RecoveryCode.generate())); assertTrue(laptop.store.items.isEmpty())
+        tap("Settings"); tap("Sync now"); until("the card is on the server") { cloud.docs.keys.count { it.contains("/items/") } >= 3 }
+        assertNull(laptop.join(code)); assertEquals("4111 1111 1111 1111", laptop.item("Main Visa")!!.number)
+        assertFalse("nothing readable on the server", cloud.docs.values.any { "Main Visa" in it.toString() || "4111" in it.toString() })
+        // there and back
+        laptop.add(ItemKind.NOTE, "From the laptop"); laptop.store.upsert(laptop.item("Main Visa")!!.copy(title = "Renamed Visa"))
+        laptop.store.delete(laptop.item("Coffee Club")!!); assertTrue(laptop.sync())
+        tap("Sync now"); tap("Cards"); see("Renamed Visa"); tap("Discount cards"); see("No cards yet"); tap("Notes"); see("From the laptop")
+    }
+
+    fun noNetwork() = with(h) {
+        cloud.offline = true
+        tap("Notes"); tapTag("addButton"); type("Name", "Written offline"); tapTag("saveButton"); see("Written offline")
+        tap("Settings"); tap("Sync now"); see("Sync will retry", part = true)
+        tap("Back up & sign out"); see("Your items aren't backed up"); tap("Stay signed in")
+        cloud.offline = false
+        tap("Sync now"); gone("Sync will retry", part = true)
+        val laptop = OtherDevice(); laptop.signIn(me); assertNull(laptop.join(code)); assertNotNullItem(laptop, "Written offline")
+    }
+    private fun assertNotNullItem(d: OtherDevice, title: String) = assertTrue("$title is missing", d.item(title) != null)
+
+    fun sharing() = with(h) {
+        val friend = OtherDevice(); friend.signUp("sam@example.com"); friend.newWallet()
+        tap("Cards"); tap("Bank cards"); tap("Renamed Visa"); tapTag("shareButton"); see("Share Bank Card"); see("Confirm that $me is yours", part = true)
+        assertFalse("sending waits for a confirmed email", enabled("Send"))
+        tapTag("sendConfirmation"); see("Link sent to $me", part = true)
+        tapTag("recheckConfirmation"); see("Not confirmed yet", part = true)
+        cloud.account(me)!!.confirmed = true; tapTag("recheckConfirmation"); see("Email confirmed. You can share now.")
+        typeTag("shareEmail", "nobody@example.com"); tap("Send"); see("No Secure Card Wallet user with that email", part = true)
+        // one-time
+        cloud.account("sam@example.com")!!.confirmed = true
+        runBlocking { friend.account.freshToken(renew = true); friend.shares.refresh(friend.account) }
+        typeTag("shareEmail", "sam@example.com"); tap("Send"); gone("Share Bank Card")
+        runBlocking { friend.shares.refresh(friend.account) }
+        val got = friend.shares.inbox.single(); assertTrue(got.once)
+        assertEquals("4111 1111 1111 1111", runBlocking { friend.shares.open(got, friend.account) }.number)
+        // a copy to keep, then taken back
+        tapTag("shareButton"); tap("Permanent copy"); typeTag("shareEmail", "sam@example.com"); tap("Send"); gone("Share Bank Card"); back()
+        tap("Settings"); tap("Sent"); see("Bank Card to sam@example.com"); ui.onAllNodesWithText("Revoke").onFirst().performClick(); tap("Revoke"); see("No pending shares."); tap("Close")
+        runBlocking { friend.shares.refresh(friend.account) }; assertTrue(friend.shares.inbox.isEmpty())
+
+        // received
+        val gift = friend.add(ItemKind.PASSWORD, "Shared login", secret = "made-up-secret"); val peek = friend.add(ItemKind.NOTE, "Look once")
+        runBlocking { assertTrue(friend.shares.message, friend.shares.send(gift, me, false, friend.account)); assertTrue(friend.shares.send(peek, me, true, friend.account)) }
+        tap("Cards"); tap("Settings"); tap("Shared with me"); tap("Secure Note from sam@example.com"); see("Look once"); see("One-time view — this disappears when you close it.")
+        tap("Close"); until("the one-time share is gone") { cloud.docs.keys.count { it.startsWith("shares/") } == 1 }
+        tap("Shared with me"); assertFalse(sees("Secure Note from sam@example.com")); tap("Password from sam@example.com"); see("Shared login"); tap("Reveal"); see("made-up-secret")
+        tap("Save to my wallet"); tap("Passwords"); see("Shared login")
+        until("the share is gone") { cloud.docs.keys.none { it.startsWith("shares/") } }
+    }
+
+    fun signOutAndBackIn() = with(h) {
+        tap("Settings"); tap("Back up & sign out"); see("Continue with Email"); tap("Continue with Email")
+        tap("Already have an account? Sign in"); tap("Forgot password?"); see("Enter your email first."); typeTag("field.email", me)
+        tap("Forgot password?"); see("Password reset email sent."); typeTag("field.password", "wrong-pass1"); tapLast("Sign in"); see("Email or password is incorrect.")
+        cloud.offline = true; typeTag("field.password", OtherDevice.PASSWORD); tapLast("Sign in"); see("No connection. Check your internet and try again.")
+        cloud.offline = false; tapLast("Sign in")
+        see("Welcome back"); assertFalse(enabled("Unlock")); typeTag("restoreCodeField", RecoveryCode.generate()); tap("Unlock"); see("That code doesn't match your account.")
+        tap("I lost my code — start fresh"); see("Start with an empty wallet?"); tap("Cancel")
+        typeTag("restoreCodeField", code.lowercase()); tap("Unlock"); see("Create a PIN"); pin("2580"); pin("2580"); see("Renamed Visa")
+    }
+
+    fun wrongPins() = with(h) {
+        tap("Settings"); tap("Lock now"); repeat(5) { see("Enter PIN"); pin("0000") }; see("Too many attempts", part = true)
+        pin("2"); see("Too many attempts", part = true)
+    }
+
+    fun eraseAndDeleteAccount() = with(h) {
+        tap("Settings"); tap("Erase all data"); see("Erase every card, password and note?"); tap("Cancel"); tap("Erase all data"); tap("Erase everything")
+        see("0 items · AES-256-GCM encrypted"); tap("Sync now"); tap("Cards"); see("No cards yet")
+        val laptop = OtherDevice(); laptop.signIn(me); assertNull(laptop.join(code)); assertTrue("the erase reaches other devices", laptop.store.items.isEmpty())
+        tap("Settings"); tap("Delete account"); see("Delete your account?"); tap("Cancel")
+        cloud.account(me)!!.signedInAt -= 600   // signed in ten minutes ago
+        tap("Delete account"); tapLast("Delete"); see("Confirm it's you"); assertNotEquals("nothing deleted yet", null, cloud.account(me))
+        typeTag("reauthPassword", "wrong-pass1"); tap("Confirm and delete"); see("Email or password is incorrect.")
+        typeTag("reauthPassword", OtherDevice.PASSWORD); tap("Confirm and delete"); see("Continue with Email")
+        assertNull(cloud.account(me)); assertTrue("left on the server: ${cloud.docs.keys}", cloud.docs.keys.none { "sam" !in it && it.startsWith("vaults/") || it.startsWith("shares/") })
+    }
+}

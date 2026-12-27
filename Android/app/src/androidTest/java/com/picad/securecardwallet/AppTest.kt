@@ -1,0 +1,127 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package com.picad.securecardwallet
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.view.WindowManager
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.isInternal
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResultUtils
+import com.google.android.apps.common.testing.accessibility.framework.integrations.espresso.AccessibilityValidator
+import kotlinx.coroutines.runBlocking
+import org.hamcrest.Matchers.not
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import kotlin.random.Random
+
+private val ctx: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+/** The real app on an emulator, with its real files and key, and a stand-in for the internet. */
+class AppTest {
+    private val cloud = FakeFirebase()
+
+    @Before fun freshInstall() {
+        cloud.use(); File(ctx.filesDir, "vault.sealed").delete()
+        ctx.getSharedPreferences("scw", Context.MODE_PRIVATE).edit().clear().putBoolean("bio", false).commit()
+    }
+    /** A signed-in wallet with made-up items, saved the way the app saves it. PIN 2580. */
+    private fun seed() {
+        cloud.accounts += FakeFirebase.Account("uid-alex", "alex@example.com", OtherDevice.PASSWORD, confirmed = true)
+        val prefs = AndroidPrefs(ctx.getSharedPreferences("scw", Context.MODE_PRIVATE)); val sealer = AesGcm(KeystoreKey.getOrCreate())
+        val account = AccountStore(prefs, SecurePrefs(prefs, sealer)); runBlocking { account.saveSession(FirebaseAuthRest.signIn("alex@example.com", OtherDevice.PASSWORD)) }
+        account.storeRecoveryCode("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE", true)
+        VaultStore(File(ctx.filesDir, "vault.sealed"), sealer, prefs = prefs).applySync(DemoData.items, emptySet()); LockManager(prefs) { 0 }.setPin("2580")
+    }
+    private fun app(test: AndroidComposeUiTest<MainActivity>.() -> Unit) = runAndroidComposeUiTest(MainActivity::class.java) {
+        runOnUiThread { activity!!.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }   // only here, for the pictures
+        test()
+    }
+    private fun AndroidComposeUiTest<MainActivity>.hands() = Hands(this, 30_000)
+    private fun AndroidComposeUiTest<MainActivity>.back() { runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle() }
+    private fun walk(steps: Walkthrough.() -> Unit) = app { Walkthrough(hands(), cloud, hasBiometrics = true, back = { back() }).steps() }
+
+    @Test fun everyScreenButtonAndSetting() = walk { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); eraseAndDeleteAccount() }
+    @Test fun wrongPinsHaveToWait() = walk { signUp(); wrongPins() }
+
+    /** Turning the phone must not lock the app or lose what was typed. */
+    @Test fun turningThePhoneKeepsYourWork() { seed(); app { hands().run {
+        pin("2580"); tapTag("addButton"); type("Name", "Half typed")
+        for (way in listOf(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)) {
+            runOnUiThread { activity!!.requestedOrientation = way }; Thread.sleep(2500); waitForIdle(); see("Half typed"); see("New Bank Card")
+        }
+    } } }
+
+    /** Google's accessibility checks (the same as the Accessibility Scanner app), and a picture of each screen. */
+    @Test fun screensPassTheAccessibilityChecks() { seed(); app { hands().run {
+        val found = sortedSetOf<String>(); val out = File(ctx.getExternalFilesDir(null), "pictures").apply { deleteRecursively(); mkdirs() }; var n = 0
+        val validator = AccessibilityValidator().setRunChecksFromRootView(true).setThrowExceptionFor(null)
+        fun check(name: String) {
+            waitForIdle(); Thread.sleep(400)
+            val view = activity!!.window.decorView
+            var results = emptyList<com.google.android.apps.common.testing.accessibility.framework.AccessibilityViewCheckResult>()
+            runOnUiThread { results = validator.checkAndReturnResults(view) }
+            for (type in listOf(AccessibilityCheckResultType.ERROR, AccessibilityCheckResultType.WARNING))
+                AccessibilityCheckResultUtils.getResultsForType(results, type).forEach { r -> found += "$type $name: ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}" }
+            InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { b ->
+                File(out, "%02d-$name.png".format(++n)).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        }
+        check("PIN"); pin("2580"); check("Cards"); tap("Discount cards"); check("Discount cards"); tap("Bank cards"); tap("Everyday Visa"); check("Card")
+        tap("Reveal"); check("Card shown"); tapTag("shareButton"); check("Share"); tap("Cancel"); tap("Edit"); check("Edit card"); tap("Cancel"); back()
+        tap("Passwords"); check("Passwords"); tap("GitHub"); check("Password"); tap("Edit"); check("Edit password"); tapIcon("Generate password"); check("Generator"); tap("Cancel"); tap("Cancel"); back()
+        tap("Notes"); check("Notes"); tap("Passport"); check("Note"); back()
+        tap("Settings"); check("Settings"); ui.onNodeWithText("Sync across devices").performScrollTo(); check("Settings middle"); ui.onNodeWithText("Erase all data").performScrollTo(); check("Settings end")
+        tap("Theme"); check("Theme"); tap("Done")
+        File(out, "accessibility.txt").writeText(found.joinToString("\n")); found.forEach { println("A11Y $it"); android.util.Log.i("A11Y", it) }
+        assertTrue("Accessibility errors:\n" + found.filter { it.startsWith("ERROR") }.joinToString("\n"), found.none { it.startsWith("ERROR") })
+    } } }
+
+    /** Random taps in the real app. Screens of other apps (camera, photos, share) are closed at once. */
+    @Test fun randomTaps() { seed(); app {
+        val random = Random(20261227); Intents.init(); Intents.intending(not(isInternal())).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+        try { repeat(1200) { step ->
+            try {
+                val roots = onAllNodes(isRoot()).fetchSemanticsNodes().size; val root = onAllNodes(isRoot())[random.nextInt(roots)]; val size = root.fetchSemanticsNode().size
+                val spot = Offset(random.nextInt(size.width.coerceAtLeast(1)).toFloat(), random.nextInt(size.height.coerceAtLeast(1)).toFloat())
+                when (random.nextInt(10)) {
+                    0 -> root.performTouchInput { swipe(spot, Offset(spot.x, random.nextInt(size.height).toFloat()), 120) }
+                    1 -> onAllNodes(hasSetTextAction()).let { f -> val n = f.fetchSemanticsNodes().size; if (n > 0) f[random.nextInt(n)].performTextInput("Made up 1234") }
+                    2 -> if (roots > 1 || activity!!.onBackPressedDispatcher.hasEnabledCallbacks()) back()
+                    3, 4, 5 -> onAllNodes(hasClickAction()).let { b -> val n = b.fetchSemanticsNodes().size
+                        if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } }
+                    else -> root.performTouchInput { click(spot) }
+                }
+                waitForIdle()
+                if (step % 15 == 0 && onAllNodesWithText("Enter PIN").fetchSemanticsNodes().isNotEmpty()) Hands(this).pin("2580")
+            } catch (e: AssertionError) { /* the spot or button was gone already */ }
+        } } finally { Intents.release() }
+        assertTrue("something is on screen", onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty())
+    } }
+}
+
+/** After an update from the previous version (see scripts/full-test.sh android-update): nothing may be lost. */
+class AfterUpdateTest {
+    @Test fun everythingIsStillThere() {
+        FakeFirebase().use().offline = true
+        runAndroidComposeUiTest(MainActivity::class.java) { Hands(this, 30_000).run {
+            see("Enter PIN"); pin("1111"); see("Incorrect PIN"); pin("2580"); see("My Cards"); see("Old Visa"); tap("Old Visa"); tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); see("Kept across updates")
+            runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle()
+            tap("Discount cards"); see("Old club"); tap("Passwords"); see("Old shop"); tap("Notes"); see("Old note"); tap("Settings"); see("old.user@example.com"); see("Clear Glass · Dark")
+            tap("View recovery code"); see("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE"); tap("Close")
+        } }
+        val prefs = AndroidPrefs(ctx.getSharedPreferences("scw", Context.MODE_PRIVATE))
+        assertEquals("an unsent deletion is kept", setOf("gone-item"), VaultStore(null, null, prefs = prefs).tombstones.keys)
+        assertEquals(false, LockManager(prefs) { 0 }.biometricEnabled); assertTrue(BackupManager(prefs, DriveBackupProvider(object : GoogleAuthorizer { override suspend fun accessToken(interactive: Boolean): String? = null; override fun signOut() {} })).driveOn)
+    }
+}

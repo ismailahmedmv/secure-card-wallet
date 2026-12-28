@@ -97,7 +97,11 @@ jobs:
         timeout-minutes: 85   # shorter than the job's limit, so a stuck run still leaves its log and results
       - name: Show the end of the log if a test fails
         if: failure()
-        run: tail -40 build/test-results/*.log
+        # On a slow Mac the log loses what a step prints last, so say the reason first and wait at the end.
+        run: |
+          grep -hE -A3 ": error: |^Failing tests:" build/test-results/*.log | cut -c1-500 | head -40
+          tail -n 40 build/test-results/*.log
+          sleep 60
       - name: Save the results if a test fails
         if: failure()
         uses: actions/upload-artifact@v4

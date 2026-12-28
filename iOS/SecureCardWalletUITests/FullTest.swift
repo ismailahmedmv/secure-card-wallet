@@ -208,18 +208,24 @@ final class FullTest: XCTestCase {
     private func find(_ e: XCUIElement) { for _ in 0..<14 where !(e.firstMatch.exists && e.firstMatch.isHittable) { app.swipeUp(velocity: .slow) } }
     private func cancel() { tap(app.buttons["Cancel"]); usleep(500_000) }
     private func pin(_ digits: String) { for d in digits { tap(app.buttons["key.\(d)"]) } }
+    /// Types like a person who looks at the field: if the text isn't there, clears it and types again.
+    /// GitHub's slow Macs lose the keyboard or a letter now and then. A field that never holds the text fails.
     private func write(_ field: String, _ text: String, line: UInt = #line) {
         let f = app.textFields[field].firstMatch; tap(f)
-        // The keyboard can move the field away from under the tap on a slow computer. Tap again, like a person would.
-        for n in 1...30 where f.value(forKey: "hasKeyboardFocus") as? Bool != true { usleep(200_000); if n % 10 == 0 { f.tap() } }
-        let old = f.value as? String ?? ""
-        if !old.isEmpty, old != f.placeholderValue {
-            f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
-            if f.value(forKey: "hasKeyboardFocus") as? Bool != true { save("keyboard-gone-\(line)"); XCTFail("the keyboard closed when \(field) was cleared (keyboards: \(app.keyboards.count), text: \(f.value as? String ?? "none"))", line: line) }
+        func typed() -> String { let v = f.value as? String ?? ""; return v == f.placeholderValue ? "" : v }
+        func focus() -> Bool {
+            for n in 0..<30 { if f.value(forKey: "hasKeyboardFocus") as? Bool == true { return true }; if n % 10 == 9 { f.tap() }; usleep(200_000) }
+            return false
         }
-        f.typeText(text)
-        let typed = f.value as? String
-        if typed != text { save("typed-\(line)"); XCTFail("typed \(text), but \(field) says \(typed ?? "nothing")", line: line) }
+        for _ in 0..<4 {
+            let old = typed()
+            if !old.isEmpty, focus() { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
+            if focus() { f.typeText(text) }
+            for _ in 0..<20 where typed() != text { usleep(500_000) }   // the screen can lag behind the keys
+            if typed() == text { return }
+            print("AUDIT note | \(field) says \"\(typed())\" instead of \"\(text)\", typing again")
+        }
+        save("typed-\(line)"); XCTFail("typed \(text), but \(field) says \(typed())", line: line)
     }
     private func save(_ name: String) {
         guard let folder = env["SCW_PICTURES"] else { return }

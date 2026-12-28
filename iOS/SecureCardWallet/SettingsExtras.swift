@@ -22,9 +22,9 @@ struct AccountSection: View {
             // Each question belongs to its own button. On another row it doesn't open while that row is scrolled out of sight, and the button seems dead.
             Button { confirmSignOut = true } label: { HStack { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right"); Spacer(); if signingOut { ProgressView() } } }
                 .accessibilityIdentifier("signOut").disabled(busy)
-                .confirmationDialog("Sign out? Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                     Button("Back up & sign out", role: .destructive) { Task { await signOut() } }
-                }
+                } message: { Text("Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.") }
                 .alert("Your items aren't backed up", isPresented: $confirmUnsaved) {
                     Button("Sign out anyway", role: .destructive) { wipeAndSignOut() }
                     Button("Stay signed in", role: .cancel) {}

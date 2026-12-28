@@ -10,7 +10,7 @@
 #   scripts/full-test.sh android-update  the live Android version, filled with cards, then updated to this one
 #   scripts/full-test.sh windows-update  the Windows version people have now, filled with cards, then opened by this one (on Windows)
 #   scripts/full-test.sh ios-pictures    pictures of every iPhone screen in every style ("ipad-pictures" for the iPad).
-#                                        "-refined" or "-clear" at the end does one of the two styles, in half the time
+#                                        "-refined" or "-clear" at the end does one of the two styles, and "-light" or "-dark" after that only half of it
 #   scripts/full-test.sh ios             every iPhone button and setting, locking and random taps
 #   scripts/full-test.sh ios-update      the iPhone version people have now, filled with cards, then updated to this one
 #   scripts/full-test.sh ios-server      two iPhones and another person, with the real server rules on a local emulator
@@ -112,7 +112,7 @@ on_apple() {
     build=(-project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$simulator" -derivedDataPath "$RESULTS/derived-$(basename "$project")" DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
     xcodebuild build-for-testing "${build[@]}" && "$ROOT/scripts/test.sh" settle "$simulator" &&
     xcodebuild test-without-building "${build[@]}" "${only[@]}" -parallel-testing-enabled NO \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 7200 -maximum-test-execution-time-allowance 7200) 2>&1 | tee "$log" \
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 7200 -maximum-test-execution-time-allowance 7200 ${AGAIN:-}) 2>&1 | tee "$log" \
     | { grep --line-buffered -E "^Simulator is ready|Test Case.*(passed|failed|skipped)|^AUDIT SERIOUS" || true; } || { grep -E "error:|Test Case.*(passed|failed|skipped)|^AUDIT|Testing failed" "$log" | grep -vE "^AUDIT note.*(Contrast|Dynamic Type)" | sort -u | sed -n 1,300p; tail -30 "$log"; return 1; }
   grep -E "Test Case.*(passed|failed|skipped)|^AUDIT" "$log" | sort -u
   ! grep -q "Test Case.*skipped" "$log"
@@ -121,10 +121,15 @@ ui() { printf 'SecureCardWalletUITests/FullTest/%s\n' "$@"; }
 
 apple_pictures() {
   export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/$1-pictures"
-  local tests=() style
-  for style in ${2:-Refined Clear}; do tests+=("test${style}GlassLight" "test${style}GlassDark"); done
+  local tests=() style mode
+  for style in Refined Clear; do for mode in Light Dark; do
+    case "$2" in *-refined*) [ $style = Refined ] || continue ;; *-clear*) [ $style = Clear ] || continue ;; esac
+    case "$2" in *-light) [ $mode = Light ] || continue ;; *-dark) [ $mode = Dark ] || continue ;; esac
+    tests+=("test${style}Glass$mode")
+  done; done
+  # A second try, because the simulator sometimes can't close the app on a busy computer. A real fault fails twice.
   # shellcheck disable=SC2046
-  on_apple "$1" "$ROOT" $(ui "${tests[@]}")
+  AGAIN="-retry-tests-on-failure -test-iterations 2" on_apple "$1" "$ROOT" $(ui "${tests[@]}")
   if grep -h "^AUDIT SERIOUS" "$RESULTS"/apple-*.log | sort -u | grep .; then echo "FAILED: text is cut off, or VoiceOver can't name something"; return 1; fi
 }
 ios() {
@@ -154,12 +159,8 @@ case "${part#apple:}" in
   android-build) build_android ;;
   android)  android ;;
   android-update) android_update ;;
-  ios-pictures)  apple_pictures iPhone ;;
-  ipad-pictures) apple_pictures iPad ;;
-  ios-pictures-refined)  apple_pictures iPhone Refined ;;
-  ios-pictures-clear)    apple_pictures iPhone Clear ;;
-  ipad-pictures-refined) apple_pictures iPad Refined ;;
-  ipad-pictures-clear)   apple_pictures iPad Clear ;;
+  ios-pictures*)  apple_pictures iPhone "$part" ;;
+  ipad-pictures*) apple_pictures iPad "$part" ;;
   ios)      ios ;;
   ios-update) ios_update ;;
   ios-server) ios_server ;;

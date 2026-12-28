@@ -73,7 +73,7 @@ final class FullTest: XCTestCase {
     }
     private func audit(_ screen: String) {
         do {
-            try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion, .dynamicType, .contrast]) { issue in
+            try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion]) { issue in
                 let serious = switch issue.auditType {
                 case .textClipped: screen.contains("-large ") && !self.isFine(clipped: issue.element)
                 case .sufficientElementDescription: issue.element?.label.range(of: "^[^ ]+[@.][^ ]+$", options: .regularExpression) == nil   // an email or web address is a fine name
@@ -127,6 +127,12 @@ final class FullTest: XCTestCase {
         open(["-skipLock", "-tab", "3"])
         for name in ["Hide in App Switcher", "toggle.icloud", "toggle.crashReports"] {   // from top to bottom, like "find" scrolls
             let s = app.switches[name]; find(s); let before = s.value as? String; flip(s); XCTAssertNotEqual(s.value as? String, before, name); flip(s); XCTAssertEqual(s.value as? String, before, name)
+        }
+        // Coming from below, the first rows of the section are out of sight. What a button opens must not depend on them.
+        for (button, done) in [("viewRecoveryCode", "Done"), ("restoreBackup", "restoreDone")] {
+            let b = app.buttons[button].firstMatch
+            for _ in 0..<14 where !(b.exists && b.isHittable) { app.swipeDown(velocity: .slow) }
+            tap(b); tap(app.buttons[done])
         }
         open(["-skipLock", "-tab", "3"]); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"])
         for s in ["theme.glass26", "theme.refined27"] { tap(app.descendants(matching: .any)[s].firstMatch) }

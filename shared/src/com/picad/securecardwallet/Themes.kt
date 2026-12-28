@@ -26,9 +26,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -38,9 +43,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 
 /** The look is the one NETFONE has: Glass Light and Glass Dark. */
 enum class ThemeMode(val title: String, val sub: String) {
@@ -114,17 +122,21 @@ fun Modifier.glass(radius: Dp = 18.dp) = composed {
     }.clip(shape).background(p.panel).border(1.dp, p.panelEdge, shape)
 }
 
-/** The colours of the screen, without anything on it. */
+/** The colours of the screen, without anything on it. Painted once, small, and then only shown: painting them again for every frame made scrolling a third slower. */
 private fun Modifier.backdrop(p: Palette) = drawWithCache {
+    val small = Size(ceil(size.width / 4).coerceAtLeast(1f), ceil(size.height / 4).coerceAtLeast(1f)); val picture = ImageBitmap(small.width.toInt(), small.height.toInt())
+    CanvasDrawScope().draw(Density(density / 4), layoutDirection, Canvas(picture), small) { paintBackdrop(p) }
+    val whole = IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())
+    onDrawBehind { drawImage(picture, dstSize = whole, filterQuality = FilterQuality.Low) }
+}
+private fun DrawScope.paintBackdrop(p: Palette) {
     // Wider windows get larger patches, up to a point.
     val s = (size.width / 390.dp.toPx()).coerceAtMost(1.8f)
     // From the top left to the bottom right, 15 degrees off straight down.
-    val lean = size.height * 0.13f; val base = Brush.linearGradient(0f to p.base[0], 0.55f to p.base[1], 1f to p.base[2], start = Offset(size.width / 2 - lean, 0f), end = Offset(size.width / 2 + lean, size.height))
-    val patches = p.washes.map { w -> Triple(w, Offset(w.x * size.width, w.y * size.height), Brush.radialGradient(listOf(w.color, w.color.copy(alpha = 0f)), Offset(w.x * size.width, w.y * size.height), w.rx.toPx() * s)) }
-    onDrawBehind {
-        drawRect(base)
-        patches.forEach { (w, at, brush) -> val r = w.rx.toPx() * s; withTransform({ scale(1f, w.ry / w.rx, at) }) { drawCircle(brush, r, at) } }
-    }
+    val lean = size.height * 0.13f
+    drawRect(Brush.linearGradient(0f to p.base[0], 0.55f to p.base[1], 1f to p.base[2], start = Offset(size.width / 2 - lean, 0f), end = Offset(size.width / 2 + lean, size.height)))
+    p.washes.forEach { w -> val r = w.rx.toPx() * s; val at = Offset(w.x * size.width, w.y * size.height)
+        withTransform({ scale(1f, w.ry / w.rx, at) }) { drawCircle(Brush.radialGradient(listOf(w.color, w.color.copy(alpha = 0f)), at, r), r, at) } }
 }
 
 @Composable

@@ -783,11 +783,13 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
             Column(Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) {
                     CardFace(item, Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp), preview = true)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                         CardGradients.indices.forEach { i ->
                             val on = item.colorIndex == i
-                            Box(Modifier.size(37.dp).border(2.dp, if (on) p.link else Color.Transparent, RoundedCornerShape(12.dp)).padding(4.dp).clip(RoundedCornerShape(8.dp)).background(cardBrush(i))
-                                .clickable { item = item.copy(colorIndex = i) }.semantics { contentDescription = CardColorNames[i] + " card"; selected = on; role = Role.RadioButton })
+                            // 48 to tap, 37 to look at
+                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).clickable { item = item.copy(colorIndex = i) }.semantics { contentDescription = CardColorNames[i] + " card"; selected = on; role = Role.RadioButton }) {
+                                Box(Modifier.align(Alignment.Center).size(37.dp).border(2.dp, if (on) p.link else Color.Transparent, RoundedCornerShape(12.dp)).padding(4.dp).clip(RoundedCornerShape(8.dp)).background(cardBrush(i)))
+                            }
                         }
                     }
                     LocalPlatform.current.ScanControls(item) { item = it }

@@ -455,16 +455,17 @@ struct ItemEditor: View {
                     Section {
                         CardFace(item: item.normalized, preview: true).frame(maxWidth: 420).frame(maxWidth: .infinity).padding(.vertical, 6)
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 0) {
                                 ForEach(0..<Theme.gradients.count, id: \.self) { i in
                                     Button { withAnimation { item.colorIndex = i } } label: {
                                         RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.gradient(i)).frame(width: 29, height: 29).padding(4)
                                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(item.colorIndex == i ? Ink.link : .clear, lineWidth: 2))
+                                            .frame(width: 44, height: 44).contentShape(.rect)   // 44 to tap, 37 to look at
                                     }
                                     .buttonStyle(.plain).accessibilityLabel("\(Theme.colorNames[i]) card")
                                     .accessibilityAddTraits(item.colorIndex == i ? .isSelected : [])
                                 }
-                            }.padding(4)
+                            }
                         }
                     }.listRowBackground(Color.clear)
                     ScanControls(item: $item)

@@ -5,13 +5,17 @@ package com.picad.securecardwallet
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.isInternal
 import androidx.test.platform.app.InstrumentationRegistry
@@ -91,6 +95,8 @@ class AppTest {
         val found = sortedSetOf<String>(); val out = File(ctx.getExternalFilesDir(null), "pictures").apply { deleteRecursively(); mkdirs() }; var n = 0
         /** Rows that are nearly scrolled away have a sliver left, too thin to hold their label. */
         fun sliver(line: String) = Regex("Rect\\((-?\\d+), (-?\\d+) - (-?\\d+), (-?\\d+)\\)").find(line)?.destructured?.let { (_, top, _, bottom) -> bottom.toInt() - top.toInt() < 12 } ?: false
+        /** A row half under the tab bar, with its label in the hidden half. The same row is checked in full further down the screen. */
+        fun underTheTabs(line: String) = "SpeakableTextPresentCheck" in line && ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).fetchSemanticsNodes().any { line.contains(", ${it.boundsInWindow.top.toInt()}) ") }
         val validator = AccessibilityValidator().setRunChecksFromRootView(true).setThrowExceptionFor(null)
         fun check(name: String) {
             waitForIdle(); Thread.sleep(400)
@@ -98,7 +104,7 @@ class AppTest {
             var results = emptyList<com.google.android.apps.common.testing.accessibility.framework.AccessibilityViewCheckResult>()
             runOnUiThread { results = validator.checkAndReturnResults(view) }
             for (type in listOf(AccessibilityCheckResultType.ERROR, AccessibilityCheckResultType.WARNING))
-                AccessibilityCheckResultUtils.getResultsForType(results, type).forEach { r -> found += "$type $name: ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}${where(r)}" }
+                AccessibilityCheckResultUtils.getResultsForType(results, type).map { r -> "$type $name: ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}${where(r)}" }.filterNot { underTheTabs(it) }.forEach { found += it }
             InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { b ->
                 File(out, "%02d-$name.png".format(++n)).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         }
@@ -114,6 +120,12 @@ class AppTest {
 
     /** Random taps in the real app. Screens of other apps (camera, photos, share) are closed at once. */
     @Test fun randomTaps() { seed(); app {
+        /** Opened again from the home screen, which closes what was in front. Going back instead can arrive when the app is already back, and closes it. */
+        fun reopen(after: String, cause: Throwable?) {
+            repeat(4) { if (activity?.lifecycle?.currentState != Lifecycle.State.RESUMED) {
+                ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); Thread.sleep(3000) } }
+            if (activity?.lifecycle?.currentState != Lifecycle.State.RESUMED) throw AssertionError("The app didn't come back after $after: ${activity?.lifecycle?.currentState}", cause)
+        }
         val last = mutableListOf<String>(); val random = Random(20261227); Intents.init(); Intents.intending(not(isInternal())).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
         try { repeat(1200) { step ->
             try {
@@ -125,7 +137,7 @@ class AppTest {
                     1 -> onAllNodes(hasSetTextAction()).let { f -> val n = f.fetchSemanticsNodes().size; if (n > 0) f[random.nextInt(n)].performTextInput("Made up 1234") }
                     2 -> if (activity!!.onBackPressedDispatcher.hasEnabledCallbacks()) back()   // without one, going back closes the app
                     3, 4, 5 -> onAllNodes(hasClickAction()).let { b -> val n = b.fetchSemanticsNodes().size
-                        if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().let { node -> last[last.lastIndex] = "$step:" + (node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text) ?: node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)); node.config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } } }
+                        if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().let { node -> last[last.lastIndex] = "$step:" + (node.config.getOrNull(SemanticsProperties.Text) ?: node.config.getOrNull(SemanticsProperties.ContentDescription)); node.config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } } }
                     else -> root.performTouchInput { click(spot) }
                 }
                 waitForIdle()
@@ -133,13 +145,11 @@ class AppTest {
             } catch (e: NullPointerException) { throw AssertionError("The app closed itself at step $step, last taps: $last", e)
             } catch (e: AssertionError) { /* the spot or button was gone already */ }
             catch (e: IllegalStateException) {   // nothing of the app is on screen: Google's sign-in is in front of it, for example
-                // Opened again from the home screen, which closes what was in front. Going back instead can arrive when the app is already back, and closes it.
-                repeat(4) { if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) {
-                    ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); Thread.sleep(3000) } }
-                if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) throw AssertionError("The app didn't come back after step $step: ${activity?.lifecycle?.currentState}, last taps: $last", e)
+                reopen("step $step, last taps: $last", e)
             }
         } } catch (e: Throwable) { android.util.Log.e("RandomTaps", "after $last", e); throw e   // closing the app can fail too, and would hide this
         } finally { Intents.release() }
+        reopen("the last tap: $last", null); waitForIdle()   // the last tap can open Google's sign-in too
         assertTrue("something is on screen", onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty())
     } }
 }

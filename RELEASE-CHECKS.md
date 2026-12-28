@@ -66,7 +66,7 @@ Uses the whole app like a person would, on every platform it is on, before every
 
 Then, for the same commit:
 
-- **Look at the pictures.** They are in the run's artifacts. Three reviewers who didn't write the change each report on their own subject: a critic for the whole app, one for animations, one for speed.
+- **Look at the pictures.** They are in the run's artifacts. Apple's own check sometimes calls whole text cut off. The known cases are listed under `isFine` in `FullTest.swift`: add one only after looking at its picture. Three reviewers who didn't write the change each report on their own subject: a critic for the whole app, one for animations, one for speed.
 - **Read the crash and hang reports** from testers (checks 7 and 8 below).
 - **Try it on a real phone.** Camera, NFC, fingerprint and face, and signing in with Google and Apple only work there. Ask the owner before installing anything on their own phone.
 - **Fix what was found, and run the failed parts again.** Report big problems right away.

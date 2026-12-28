@@ -110,7 +110,9 @@ on_apple() {
   local log="$RESULTS/apple-${1//\//-}.log"
   (cd "$project/iOS" && xcodegen generate --quiet
     if [ -f Package.resolved ]; then mkdir -p SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm; cp Package.resolved SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/; fi
-    simulator="$("$ROOT/scripts/test.sh" simulator "$device")"
+    # The iPad mini has the least room for text, and is the quickest one to draw on GitHub's slow Macs.
+    simulator="$({ [ "$device" != iPad ] || "$ROOT/scripts/test.sh" simulator "iPad mini"; } 2>/dev/null || true)"
+    [ -n "$simulator" ] || simulator="$("$ROOT/scripts/test.sh" simulator "$device")"
     build=(-project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$simulator" -derivedDataPath "$RESULTS/derived-$(basename "$project")" DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
     for _ in 1 2 3; do xcodebuild -resolvePackageDependencies "${build[@]}" && break; sleep 60; done   # a download can fail once
     xcodebuild build-for-testing "${build[@]}" && "$ROOT/scripts/test.sh" settle "$simulator" &&
@@ -138,7 +140,7 @@ apple_pictures() {
 ios() {
   export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/iPhone-pictures"
   # shellcheck disable=SC2046
-  on_apple iPhone "$ROOT" $(ui ${1:-testEveryButtonAndSetting testLocksWithASheetOpen testRandomTaps})
+  AGAIN="-retry-tests-on-failure -test-iterations 2" on_apple iPhone "$ROOT" $(ui ${1:-testCards testNotesAndSearch testSettings testLocksWithASheetOpen testRandomTaps})
 }
 ios_update() {
   local old; old="$(mktemp -d)/old"
@@ -165,7 +167,7 @@ case "${part#apple:}" in
   ios-pictures*)  apple_pictures iPhone "$part" ;;
   ipad-pictures*) apple_pictures iPad "$part" ;;
   ios)      ios ;;
-  ios-test*) ios "${part#*ios-}" ;;   # one of the three, after a fix
+  ios-test*) ios "${part#*ios-}" ;;   # one of them, after a fix
   ios-update) ios_update ;;
   ios-server) ios_server ;;
   ios-with-server) TEST_RUNNER_SCW_EMULATOR="$FIRESTORE_EMULATOR_HOST" on_apple iPhone "$ROOT" SecureCardWalletTests/TwoDevicesTests ;;

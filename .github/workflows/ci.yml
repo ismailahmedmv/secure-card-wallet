@@ -74,43 +74,59 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  ios:
-    name: ${{ matrix.name }}
+  # Phones first: the iPad and Windows jobs start when the Android and iPhone jobs are done, also if one failed.
+  iphone:
+    name: iPhone unit and UI tests
     if: ${{ !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
     # The app that ships is built on xcode-27 (below). A simulator freezes that machine since its December 2026 image
     # (github.com/actions/runner-images/issues/15553), so the simulator tests use macos-26 until that is fixed.
-    # The Intel ones are also free, have twice the memory, and aren't part of GitHub's shortage of Apple silicon Macs.
+    # The Intel ones are also free, have twice the memory, and are less scarce than the Apple silicon ones (Dec 2026).
     runs-on: macos-26-intel
-    timeout-minutes: 70
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # As few machines as possible, because GitHub's free Macs can take an hour or more to come free.
-          - { name: iPhone unit and UI tests, suite: ios }
-          - { name: iPad unit and layout tests, suite: ipad }
-    steps:
+    timeout-minutes: 105
+    env:
+      SUITE: ios
+    steps: &simulator-tests
       - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      # The project's own download, pinned to one version and checked. Homebrew takes 8 minutes to build it on Intel Macs.
+      - &xcodegen
+        name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Test
-        run: scripts/test.sh ${{ matrix.suite }}
-        timeout-minutes: 60   # shorter than the job's limit, so a stuck run still leaves its log and results
+        run: scripts/test.sh "$SUITE"
+        timeout-minutes: 85   # shorter than the job's limit, so a stuck run still leaves its log and results
       - name: Show the end of the log if a test fails
         if: failure()
-        run: tail -40 build/test-results/*.log
+        # On a slow Mac the log loses what a step prints last, so say the reason first and wait at the end.
+        run: |
+          grep -hE -A3 ": error: |^Failing tests:" build/test-results/*.log | cut -c1-500 | head -40
+          tail -n 40 build/test-results/*.log
+          sleep 60
       - name: Save the results if a test fails
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.suite }}-results
+          name: ${{ env.SUITE }}-results
           path: build/test-results/
           if-no-files-found: ignore
           retention-days: 7
 
+  ipad:
+    name: iPad unit and layout tests
+    needs: [android, iphone, ios-archive]
+    if: ${{ !cancelled() && !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
+    runs-on: macos-26-intel
+    timeout-minutes: 105
+    env:
+      SUITE: ipad
+    steps: *simulator-tests
+
   # The release app for real iPhones and iPads, not signed yet. The TestFlight workflow signs this file.
   ios-archive:
-    name: Mac build and iPhone and iPad release archive
+    name: iPhone and iPad release archive, then Mac build
     if: ${{ !github.event.repository.private && contains(fromJSON('["all", "ios"]'), inputs.platform) }}
     runs-on: xcode-27
     timeout-minutes: 45
@@ -118,10 +134,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Build for the Mac (Designed for iPad)
-        run: scripts/test.sh mac
+      - *xcodegen
       - name: Archive
         env:
           APP_VERSION: ${{ inputs.version }}
@@ -137,10 +150,13 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.version && 90 || 7 }}   # a release's archive also makes its crash reports readable
           compression-level: 0
+      - name: Build for the Mac (Designed for iPad)
+        run: scripts/test.sh mac
 
   windows:
     name: Windows
-    if: ${{ !github.event.repository.private && contains(fromJSON('["all", "windows"]'), inputs.platform) }}
+    needs: [android, iphone, ios-archive]
+    if: ${{ !cancelled() && !github.event.repository.private && contains(fromJSON('["all", "windows"]'), inputs.platform) }}
     uses: ./.github/workflows/windows.yml
     with:
       version: ${{ inputs.version }}

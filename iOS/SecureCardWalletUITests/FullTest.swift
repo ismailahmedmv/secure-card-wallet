@@ -73,9 +73,10 @@ final class FullTest: XCTestCase {
     }
     private func audit(_ screen: String) {
         do {
-            try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion]) { issue in
+            // Only what can fail below. Each kind takes minutes on GitHub's Macs, and can keep the app too busy to answer.
+            try app.performAccessibilityAudit(for: screen.contains("-large ") ? [.textClipped, .sufficientElementDescription] : .sufficientElementDescription) { issue in
                 let serious = switch issue.auditType {
-                case .textClipped: screen.contains("-large ") && !self.isFine(clipped: issue.element)
+                case .textClipped: !self.isFine(clipped: issue.element)
                 case .sufficientElementDescription: issue.element?.label.range(of: "^[^ ]+[@.][^ ]+$", options: .regularExpression) == nil   // an email or web address is a fine name
                 default: false
                 }

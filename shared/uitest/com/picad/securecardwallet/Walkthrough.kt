@@ -83,6 +83,14 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000, private 
     }
     fun typeTag(tag: String, value: String) { waitFor(hasTestTag(tag)); ui.onNodeWithTag(tag).performTextReplacement(value); ui.waitForIdle(); typed = true }
     fun pin(digits: String) = digits.forEach { ui.onNodeWithTag("key.$it").performClick(); ui.waitForIdle() }
+    /** Swipes the bank card sideways: most of the way, or too short to turn it over. */
+    fun swipeCard(left: Boolean, far: Boolean = true) {
+        ui.onNodeWithTag("card").performScrollTo().performTouchInput {
+            val way = width * (if (far) 0.6f else 0.12f); val from = center.x + if (left) way / 2 else -way / 2
+            swipe(androidx.compose.ui.geometry.Offset(from, centerY), androidx.compose.ui.geometry.Offset(from + if (left) -way else way, centerY), if (far) 200 else 1000)
+        }
+        ui.waitForIdle()
+    }
     fun enabled(text: String) = ui.onAllNodes(hasText(text) and hasClickAction()).onLast().let { runCatching { it.assertIsEnabled() }.isSuccess }
     fun textOf(tag: String): String { waitFor(hasTestTag(tag)); return ui.onNodeWithTag(tag).fetchSemanticsNode().config
         .getOrNull(SemanticsProperties.Text)!!.joinToString("") { it.text } }
@@ -126,15 +134,18 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         type("Card name", "Test Visa"); type("Card number", "4111111111111112"); see("Card number looks invalid (checksum failed)", part = true)
         type("Card number", "4111111111111111"); gone("Card number looks invalid (checksum failed)", part = true)
         type("Cardholder", "Alex Morgan"); type("Expiry (MM/YY)", "0120"); see("This card has already expired", part = true)
-        type("Expiry (MM/YY)", "1239"); type("CVV/CVC", "123"); type("PIN", "4821"); type("Notes", "Made up for a test")
-        tapTag("saveButton"); if (reminders) { see("Remind you before a card expires?"); tap("No thanks") }; see("Test Visa"); see("VISA"); see("•••• •••• •••• 1111")
+        type("Expiry (MM/YY)", "1239"); type("CVV/CVC", "123"); type("Account number", "7730 0001 2345"); type("PIN", "4821"); type("Notes", "Made up for a test")
+        tapTag("saveButton"); if (reminders) { see("Remind you before a card expires?"); tap("No thanks") }; see("Test Visa"); see("VISA"); see("4111 1111 1111 1111"); see("12/39")
         // look at it
-        tap("Test Visa"); see("Card number"); assertFalse(sees("4111 1111 1111 1111")); assertFalse(sees("4821"))
-        tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); tap("Flip"); see("CVV  123"); tap("Flip"); tap("Hide"); gone("4821")
-        listOf("Card number", "Cardholder", "Expiry", "CVV/CVC", "PIN", "Notes").forEach { scrollTo("Delete"); tapIcon("Copy $it"); see("$it copied", part = true) }
+        tap("Test Visa"); see("Information"); see("4111 1111 1111 1111"); see("7730 0001 2345"); assertFalse(sees("123")); assertFalse(sees("4821"))
+        tap("Show back"); see("SECURITY CODE"); assertFalse(sees("123")); tapIcon("Show CVV/CVC"); assertEquals("on the card and below it", 2, ui.onAllNodesWithText("123").fetchSemanticsNodes().size); assertFalse("the PIN has its own eye", sees("4821"))
+        tapIcon("Show PIN"); see("4821"); tapIcon("Hide PIN"); gone("4821"); tapIcon("Hide CVV/CVC"); gone("123")
+        tap("Show front"); gone("SECURITY CODE"); listOf(false, true, false).forEach { swipeCard(left = it); see("SECURITY CODE"); see("Show front"); swipeCard(left = it); gone("SECURITY CODE"); see("Show back") }
+        swipeCard(left = true, far = false); see("Show back"); gone("SECURITY CODE")
+        listOf("Card number", "Expiry date", "CVV/CVC", "Cardholder", "Account number", "PIN", "Notes").forEach { scrollTo("Delete"); tapIcon("Copy $it"); see("$it copied", part = true) }
         // change it
-        tap("Edit"); see("Edit Bank Card"); type("Card name", "Not kept"); tap("Cancel"); see("Test Visa")
-        tap("Edit"); type("Card name", "Main Visa"); flip("Favorite"); tapTag("saveButton"); see("Main Visa"); tapIcon("Back")
+        tapIcon("Edit"); see("Edit Bank Card"); type("Card name", "Not kept"); tap("Cancel"); see("Test Visa")
+        tapIcon("Edit"); type("Card name", "Main Visa"); flip("Favorite"); tapTag("saveButton"); see("Main Visa"); tapIcon("Back")
         see("My Cards"); see("Main Visa")
 
         // a discount card
@@ -160,9 +171,9 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
 
     fun everySetting() = with(h) {
         tap("Settings"); see("3 items · encrypted on this device"); see(me)
-        tap("Theme"); ThemeStyle.entries.forEach { tap(it.title) }; ThemeMode.entries.forEach { tap(it.title) }
-        tap("Dark"); tap(ThemeStyle.REFINED27.title); tap("Done"); see("Refined Glass · Dark")
-        tap("Theme"); tap("Automatic"); tap("Done"); see("Refined Glass · Automatic")
+        tap("Theme"); ThemeMode.entries.forEach { tap(it.title) }
+        tap("Glass Dark"); tap("Done"); see("Glass Dark")
+        tap("Theme"); tap("Automatic"); tap("Done"); see("Automatic")
         tap("View recovery code"); see(code); tap("Close"); tap("View recovery code"); tap("Copy"); gone(code)
         tap("Sync now"); see("Sync across devices")
         tap("Shared with me"); see("Nothing shared with you yet."); tap("Close"); tap("Sent"); see("No pending shares."); tap("Close")

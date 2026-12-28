@@ -89,8 +89,8 @@ class AppTest {
                 File(out, "%02d-$name.png".format(++n)).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         }
         check("PIN"); pin("2580"); check("Cards"); tap("Discount cards"); check("Discount cards"); tap("Bank cards"); tap("Everyday Visa"); check("Card")
-        tap("Reveal"); check("Card shown"); tapTag("shareButton"); check("Share"); tap("Cancel"); tap("Edit"); check("Edit card"); tap("Cancel"); back()
-        tap("Passwords"); check("Passwords"); tap("GitHub"); check("Password"); tap("Edit"); check("Edit password"); tapIcon("Generate password"); check("Generator"); tap("Cancel"); tap("Cancel"); back()
+        tapIcon("Show CVV/CVC"); check("Card shown"); tap("Show back"); check("Card back"); tapTag("shareButton"); check("Share"); tap("Cancel"); tapIcon("Edit"); check("Edit card"); tap("Cancel"); back()
+        tap("Passwords"); check("Passwords"); tap("GitHub"); check("Password"); tapIcon("Edit"); check("Edit password"); tapIcon("Generate password"); check("Generator"); tap("Cancel"); tap("Cancel"); back()
         tap("Notes"); check("Notes"); tap("Passport"); check("Note"); back()
         tap("Settings"); check("Settings"); ui.onNodeWithText("Sync across devices").performScrollTo(); check("Settings middle"); ui.onNodeWithText("Erase all data").performScrollTo(); check("Settings end")
         tap("Theme"); check("Theme"); tap("Done")
@@ -135,9 +135,9 @@ class AfterUpdateTest {
     @Test fun everythingIsStillThere() {
         FakeFirebase().use().offline = true
         runAndroidComposeUiTest(MainActivity::class.java) { Hands(this, 30_000, onPhone = true).run {
-            see("Enter PIN"); pin("1111"); see("Incorrect PIN"); pin("2580"); see("My Cards"); see("Old Visa"); tap("Old Visa"); tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); see("Kept across updates")
+            see("Enter PIN"); pin("1111"); see("Incorrect PIN"); pin("2580"); see("My Cards"); see("Old Visa"); tap("Old Visa"); see("4111 1111 1111 1111"); tapIcon("Show PIN"); see("4821"); see("Kept across updates")
             runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle()
-            tap("Discount cards"); see("Old club"); tap("Passwords"); see("Old shop"); tap("Notes"); see("Old note"); tap("Settings"); see("old.user@example.com"); see("Clear Glass · Dark")
+            tap("Discount cards"); see("Old club"); tap("Passwords"); see("Old shop"); tap("Notes"); see("Old note"); tap("Settings"); see("old.user@example.com"); see("Glass Dark")
             tap("View recovery code"); see("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE"); tap("Close")
         } }
         val prefs = AndroidPrefs(ctx.getSharedPreferences("scw", Context.MODE_PRIVATE))

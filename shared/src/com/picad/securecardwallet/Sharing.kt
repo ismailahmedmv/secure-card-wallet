@@ -48,11 +48,12 @@ import javax.crypto.spec.SecretKeySpec
 
 @Serializable
 data class SharePayload(val v: Int = 1, val kind: String = "note", val title: String = "", val number: String = "", val holder: String = "", val expiry: String = "",
-                        val cvv: String = "", val pin: String = "", val login: String = "", val secret: String = "", val website: String = "", val notes: String = "", val colorIndex: Int = 0) {
+                        val cvv: String = "", val pin: String = "", val login: String = "", val secret: String = "", val website: String = "", val notes: String = "", val colorIndex: Int = 0,
+                        val account: String = "") {
     /** A new vault item (own id) built from the shared data. */
-    fun toVaultItem(): VaultItem? = PortableItem(java.util.UUID.randomUUID().toString(), kind, title, number, holder, expiry, cvv, pin, login, secret, website, notes, colorIndex, false, System.currentTimeMillis()).toVaultItem()
+    fun toVaultItem(): VaultItem? = PortableItem(java.util.UUID.randomUUID().toString(), kind, title, number, holder, expiry, cvv, pin, login, secret, website, notes, colorIndex, false, System.currentTimeMillis(), account).toVaultItem()
     companion object {
-        fun of(i: VaultItem) = PortableItem.of(i).let { SharePayload(1, it.kind, it.title, it.number, it.holder, it.expiry, it.cvv, it.pin, it.login, it.secret, it.website, it.notes, it.colorIndex) }
+        fun of(i: VaultItem) = PortableItem.of(i).let { SharePayload(1, it.kind, it.title, it.number, it.holder, it.expiry, it.cvv, it.pin, it.login, it.secret, it.website, it.notes, it.colorIndex, i.account) }
         fun encode(p: SharePayload) = PortableItem.json.encodeToString(serializer(), p)
         fun decode(s: String) = runCatching { PortableItem.json.decodeFromString(serializer(), s) }.getOrNull()
     }
@@ -302,10 +303,10 @@ fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
             Choice(listOf("One-time view", "Permanent copy"), if (once) 0 else 1) { once = it == 0 }
             Text(if (once) "They can open it once and can't save it to their wallet. It disappears when they close it, or after 24 hours."
-                 else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
-            Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
+                 else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = Dim)
+            Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = Dim)
             if (shares.needsConfirmation) ConfirmEmailNote(shares, account, scope)
-            shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
+            shares.message?.let { Text(it, color = LocalPalette.current.warning, fontSize = 13.sp) }
         }
     }, confirmButton = { TextButton(enabled = Validation.email(email) && !shares.busy && !shares.needsConfirmation, onClick = { scope.launch { if (shares.send(item, email, once, account)) onDone() } }) {
         Text(if (shares.busy) "Sending…" else "Send") } }, dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } })
@@ -322,12 +323,12 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     section("Sharing") {
         if (shares.needsConfirmation) {
             ConfirmEmailNote(shares, account, scope)
-            shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
+            shares.message?.let { Text(it, color = LocalPalette.current.warning, fontSize = 13.sp) }
         }
         row(Icons.Rounded.MoveToInbox, "Shared with me", ink, { if (shares.inbox.isNotEmpty()) Text("${shares.inbox.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
             modifier = Modifier.clip(CircleShape).background(Color(0xFFFF3B30)).padding(horizontal = 8.dp, vertical = 2.dp)) }) { inbox = true }
-        row(Icons.Rounded.Send, "Sent", ink, { if (shares.sent.isNotEmpty()) Text("${shares.sent.size}", color = ink.copy(0.6f)) }) { sent = true }
-        Text("Share a card from its detail screen. Shares are end-to-end encrypted for the recipient only.", fontSize = 12.sp, color = ink.copy(0.6f), modifier = Modifier.padding(vertical = 8.dp))
+        row(Icons.Rounded.Send, "Sent", ink, { if (shares.sent.isNotEmpty()) Text("${shares.sent.size}", color = Dim) }) { sent = true }
+        Text("Share a card from its detail screen. Shares are end-to-end encrypted for the recipient only.", fontSize = 12.sp, color = Dim, modifier = Modifier.padding(vertical = 8.dp))
     }
     if (inbox) AlertDialog(onDismissRequest = { inbox = false }, title = { Text("Shared with me") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -340,7 +341,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
             if (shares.sent.isEmpty()) Text("No pending shares.")
             shares.sent.forEach { s ->
                 val row = @Composable { ShareRow(s, "${s.itemKind.title} to ${s.toEmail}", null) }
-                val revoke = @Composable { TextButton(onClick = { scope.launch { shares.remove(s, account) } }) { Text("Revoke", color = Color(0xFFFF6B6B)) } }
+                val revoke = @Composable { TextButton(onClick = { scope.launch { shares.remove(s, account) } }) { Text("Revoke", color = LocalPalette.current.danger) } }
                 if (largeText) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { row(); revoke() }
                 else Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { row() }; revoke() }
             }
@@ -353,7 +354,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     val icon = when (s.itemKind) { ItemKind.BANK_CARD -> Icons.Rounded.CreditCard; ItemKind.DISCOUNT_CARD -> Icons.Rounded.Loyalty; ItemKind.PASSWORD -> Icons.Rounded.Key; ItemKind.NOTE -> Icons.Rounded.StickyNote2 }
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(icon, Color(0xFF0A84FF), 34); Spacer(Modifier.width(12.dp))
-        Column { Text(title); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)) }
+        Column { Text(title); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = Dim) }
     }
 }
 
@@ -372,21 +373,21 @@ fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, st
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
                 item != null -> {
-                    if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) CardFace(item, reveal = reveal)
+                    if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) CardFace(item)
                     Text(item.title, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 1.3.em)
-                    if (item.kind != ItemKind.DISCOUNT_CARD) TextButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null); Spacer(Modifier.width(6.dp)); Text(if (reveal) "Hide" else "Reveal") }
-                    listOf(Triple("Card number", if (item.kind == ItemKind.BANK_CARD) CardLogic.formatted(item.number) else item.number, item.kind == ItemKind.BANK_CARD),
-                        Triple("Cardholder", item.holder, false), Triple("Expiry", item.expiry, false), Triple("CVV/CVC", item.cvv, true), Triple("PIN", item.pin, true),
+                    if (listOf(item.cvv, item.pin, item.secret).any { it.isNotEmpty() } || item.kind == ItemKind.NOTE) TextButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null); Spacer(Modifier.width(6.dp)); Text(if (reveal) "Hide" else "Reveal") }
+                    listOf(Triple("Card number", if (item.kind == ItemKind.BANK_CARD) CardLogic.formatted(item.number) else item.number, false),
+                        Triple("Cardholder", item.holder, false), Triple("Account number", item.account, false), Triple("Expiry", item.expiry, false), Triple("CVV/CVC", item.cvv, true), Triple("PIN", item.pin, true),
                         Triple("Login", item.login, false), Triple("Password", item.secret, true), Triple("Website", item.website, false),
                         Triple(if (item.kind == ItemKind.NOTE) "Note" else "Notes", item.notes, item.kind == ItemKind.NOTE)).filter { it.second.isNotEmpty() }.forEach { (l, v, secret) ->
-                        Column { Text(l, fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)); Text(if (secret && !reveal) "•".repeat(v.length.coerceIn(4, 16)) else v, fontFamily = FontFamily.Monospace) }
+                        Column { Text(l, fontSize = 12.sp, color = Dim); Text(if (secret && !reveal) "•".repeat(v.length.coerceIn(4, 16)) else v, fontFamily = FontFamily.Monospace) }
                     }
-                    if (s.once) Text("One-time view — this disappears when you close it.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f))
+                    if (s.once) Text("One-time view — this disappears when you close it.", fontSize = 12.sp, color = Dim)
                 }
                 error != null -> Text(error!!)
                 else -> CircularProgressIndicator()
             }
-            Text("From ${s.fromEmail}", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f))
+            Text("From ${s.fromEmail}", fontSize = 12.sp, color = Dim)
         }
     }, confirmButton = {
         if (item != null && !s.once) TextButton(modifier = Modifier.testTag("saveShare"), onClick = { store.upsert(item); remove(); onClose() }) { Text("Save to my wallet") }

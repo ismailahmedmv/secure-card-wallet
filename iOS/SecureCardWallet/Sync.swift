@@ -13,12 +13,14 @@ struct PortableItem: Codable, Equatable {
     var colorIndex = 0
     var favorite = false
     var updated: Int64 = 0
+    /// nil when a version of the app that doesn't know this field wrote the item.
+    var account: String?
 
     init(_ i: VaultItem) {
         id = i.id.uuidString.lowercased(); kind = i.kind.rawValue
         title = i.title; number = i.number; holder = i.holder; expiry = i.expiry; cvv = i.cvv; pin = i.pin
         login = i.login; secret = i.secret; website = i.website; notes = i.notes
-        colorIndex = i.colorIndex; favorite = i.favorite; updated = PortableItem.ms(i.updated)
+        colorIndex = i.colorIndex; favorite = i.favorite; updated = PortableItem.ms(i.updated); account = i.account
     }
 
     init(from d: Decoder) throws {
@@ -29,11 +31,12 @@ struct PortableItem: Codable, Equatable {
         colorIndex = (try? c.decodeIfPresent(Int.self, forKey: .colorIndex)) ?? 0
         favorite = (try? c.decodeIfPresent(Bool.self, forKey: .favorite)) ?? false
         updated = (try? c.decodeIfPresent(Int64.self, forKey: .updated)) ?? 0
+        account = (try? c.decodeIfPresent(String.self, forKey: .account)) ?? nil
     }
 
     var vaultItem: VaultItem? {
         guard let uuid = UUID(uuidString: id), let k = ItemKind(rawValue: kind) else { return nil }
-        return VaultItem(id: uuid, kind: k, title: title, number: number, holder: holder, expiry: expiry, cvv: cvv, pin: pin,
+        return VaultItem(id: uuid, kind: k, title: title, number: number, holder: holder, account: account ?? "", expiry: expiry, cvv: cvv, pin: pin,
                          login: login, secret: secret, website: website, notes: notes, colorIndex: colorIndex, favorite: favorite,
                          updated: Date(timeIntervalSince1970: Double(updated) / 1000))
     }
@@ -148,7 +151,12 @@ enum SyncPlanner {
                 continue
             }
             if let l {
-                if r.updated > l.updated, let item = decrypt(r) { p.applyLocal.append(item) }
+                if r.updated > l.updated, var item = decrypt(r) {
+                    if item.account == nil, let ours = l.account, !ours.isEmpty {   // edited in an older version, which dropped the account number: keep ours and send it back
+                        item.account = ours; item.updated = r.updated + 1; p.push.append(item)
+                    }
+                    p.applyLocal.append(item)
+                }
                 else if l.updated > r.updated { p.push.append(l) }
             } else if let item = decrypt(r) { p.applyLocal.append(item) }
         }

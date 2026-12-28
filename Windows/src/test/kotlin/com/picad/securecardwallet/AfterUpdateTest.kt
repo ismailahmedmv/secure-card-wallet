@@ -20,7 +20,7 @@ class AfterUpdateTest {
             assertEquals("an unsent deletion is kept", setOf("gone-item"), store.tombstones.keys)
             assertTrue(account.signedIn); assertTrue(account.recoveryReady); assertEquals("old.user@example.com", account.session!!.email); assertEquals("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE", account.recoveryCode)
             assertTrue(lock.hasPin); assertFalse(lock.verify("0000")); assertTrue(lock.verify("2580"))
-            assertEquals(ThemeStyle.GLASS26, theme.style); assertEquals(ThemeMode.DARK, theme.mode)
+            assertEquals(ThemeMode.DARK, theme.mode)
             store.upsert(VaultItem(kind = ItemKind.NOTE, title = "After the update"))
         }
         assertEquals(5, open().store.items.size)

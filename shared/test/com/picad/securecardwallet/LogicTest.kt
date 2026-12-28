@@ -78,6 +78,6 @@ class LogicTest {
         DemoData.items.filter { it.kind == ItemKind.BANK_CARD }.forEach { assertTrue(it.title, CardLogic.luhnValid(it.number)) }
         assertEquals(DemoData.items.size, VaultStore(null, null, seed = true).items.size)
         val visa = DemoData.items.first()
-        assertEquals(listOf("Card number", "Cardholder", "Expiry", "CVV/CVC", "PIN"), fieldsOf(visa).map { it.label })
+        assertEquals(listOf("Card name", "Card number", "Expiry date", "CVV/CVC", "Cardholder", "Account number", "PIN"), fieldsOf(visa).map { it.label })
     }
 }

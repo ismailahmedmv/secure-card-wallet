@@ -20,6 +20,37 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(a.kind, .discountCard); XCTAssertEqual(a.number, "G1"); XCTAssertEqual(a.cvv, "")
     }
 
+    func testAccountNumberSurvivesAnEditInAnOlderVersion() throws {
+        var mine = p("a", 5); mine.account = "7730 0001"
+        // What an older version sends: the same JSON without the field.
+        let old = RemoteRecord(updated: 9, deleted: false, box: #"{"id":"a","kind":"bankCard","title":"Renamed","updated":9}"#)
+        let plan = SyncPlanner.plan(local: [mine], tombstones: [:], remote: ["a": old], decrypt: dec)
+        XCTAssertEqual(plan.applyLocal.map(\.title), ["Renamed"]); XCTAssertEqual(plan.applyLocal.map(\.account), ["7730 0001"])
+        XCTAssertEqual(plan.push, plan.applyLocal); XCTAssertEqual(plan.push.map(\.updated), [10])
+        // Nothing more to do afterwards.
+        let after = SyncPlanner.plan(local: plan.applyLocal, tombstones: [:], remote: ["a": rec(plan.push[0], 10)], decrypt: dec)
+        XCTAssertTrue(after.applyLocal.isEmpty && after.push.isEmpty)
+        // Emptied on purpose in this version: it stays empty.
+        var empty = mine; empty.account = ""; empty.updated = 9
+        let emptied = SyncPlanner.plan(local: [mine], tombstones: [:], remote: ["a": rec(empty, 9)], decrypt: dec)
+        XCTAssertEqual(emptied.applyLocal.map(\.account), [""]); XCTAssertTrue(emptied.push.isEmpty)
+    }
+
+    func testAccountNumberIsSavedSharedAndRestored() throws {
+        let v = VaultItem(kind: .bankCard, title: "Visa", account: "7730 0001", updated: Date(timeIntervalSince1970: 5))
+        XCTAssertEqual(PortableItem(v).vaultItem?.account, "7730 0001")
+        XCTAssertEqual(try JSONDecoder().decode(SharePayload.self, from: JSONEncoder().encode(SharePayload(v))).vaultItem?.account, "7730 0001")
+        XCTAssertEqual(try JSONDecoder().decode([VaultItem].self, from: JSONEncoder().encode([v])), [v])
+        // A vault saved by an earlier version has no such field and must still open.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(v)) as? [String: Any]); json["account"] = nil
+        let old = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old.title, "Visa"); XCTAssertEqual(old.account, "")
+        let store = VaultStore(inMemory: true); store.applySync(upserts: [v], removing: [])
+        var newer = old; newer.title = "Newer"; newer.updated = Date(timeIntervalSince1970: 9); store.merge([newer])
+        XCTAssertEqual(store.items.map(\.title), ["Newer"]); XCTAssertEqual(store.items.map(\.account), ["7730 0001"])
+        XCTAssertTrue(v.matches("77300001"))
+    }
+
     func testNewestWinsBothWays() {
         let local = [p("a", 100, title: "local-new"), p("b", 50, title: "local-old")]
         let remote = ["a": rec(p("a", 90, title: "remote-old"), 90), "b": rec(p("b", 60, title: "remote-new"), 60), "c": rec(p("c", 10, title: "remote-only"), 10)]

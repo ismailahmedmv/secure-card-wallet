@@ -8,25 +8,25 @@ import SwiftUI
 struct SharePayload: Codable, Equatable {
     var v = 1
     var kind: String
-    var title = "", number = "", holder = "", expiry = "", cvv = "", pin = "", login = "", secret = "", website = "", notes = ""
+    var title = "", number = "", holder = "", expiry = "", cvv = "", pin = "", login = "", secret = "", website = "", notes = "", account = ""
     var colorIndex = 0
 
     init(_ i: VaultItem) {
         kind = i.kind.rawValue; title = i.title; number = i.number; holder = i.holder; expiry = i.expiry; cvv = i.cvv; pin = i.pin
-        login = i.login; secret = i.secret; website = i.website; notes = i.notes; colorIndex = i.colorIndex
+        login = i.login; secret = i.secret; website = i.website; notes = i.notes; account = i.account; colorIndex = i.colorIndex
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         func s(_ k: CodingKeys) -> String { (try? c.decodeIfPresent(String.self, forKey: k)) ?? "" }
         v = (try? c.decodeIfPresent(Int.self, forKey: .v)) ?? 1
         kind = s(.kind); title = s(.title); number = s(.number); holder = s(.holder); expiry = s(.expiry); cvv = s(.cvv); pin = s(.pin)
-        login = s(.login); secret = s(.secret); website = s(.website); notes = s(.notes)
+        login = s(.login); secret = s(.secret); website = s(.website); notes = s(.notes); account = s(.account)
         colorIndex = (try? c.decodeIfPresent(Int.self, forKey: .colorIndex)) ?? 0
     }
     /// A brand-new vault item (own id) built from the shared data.
     var vaultItem: VaultItem? {
         guard let k = ItemKind(rawValue: kind) else { return nil }
-        return VaultItem(kind: k, title: title, number: number, holder: holder, expiry: expiry, cvv: cvv, pin: pin, login: login,
+        return VaultItem(kind: k, title: title, number: number, holder: holder, account: account, expiry: expiry, cvv: cvv, pin: pin, login: login,
                          secret: secret, website: website, notes: notes, colorIndex: colorIndex)
     }
 }
@@ -482,7 +482,7 @@ struct ReceivedShareView: View {
     }
 
     private func rows(_ i: VaultItem) -> [(String, String, Bool)] {
-        [("Card number", i.kind == .bankCard ? CardLogic.formatted(i.number) : i.number, i.kind == .bankCard), ("Cardholder", i.holder, false), ("Expiry", i.expiry, false),
+        [("Card number", i.kind == .bankCard ? CardLogic.formatted(i.number) : i.number, false), ("Cardholder", i.holder, false), ("Account number", i.account, false), ("Expiry", i.expiry, false),
          ("CVV/CVC", i.cvv, true), ("PIN", i.pin, true), ("Login", i.login, false), ("Password", i.secret, true), ("Website", i.website, false),
          (i.kind == .note ? "Note" : "Notes", i.notes, i.kind == .note)].filter { !$0.1.isEmpty }
     }

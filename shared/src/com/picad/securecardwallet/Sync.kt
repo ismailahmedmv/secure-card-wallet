@@ -39,16 +39,18 @@ data class PortableItem(
     val id: String, val kind: String = "note", val title: String = "", val number: String = "", val holder: String = "", val expiry: String = "",
     val cvv: String = "", val pin: String = "", val login: String = "", val secret: String = "", val website: String = "", val notes: String = "",
     val colorIndex: Int = 0, val favorite: Boolean = false, val updated: Long = 0,
+    /** Null when a version of the app that doesn't know this field wrote the item. */
+    val account: String? = null,
 ) {
     fun toVaultItem(): VaultItem? {
         val k = kindOf(kind) ?: return null
-        return VaultItem(id.lowercase(), k, title, number, holder, expiry, cvv, pin, login, secret, website, notes, colorIndex, favorite, updated)
+        return VaultItem(id.lowercase(), k, title, number, holder, expiry, cvv, pin, login, secret, website, notes, colorIndex, favorite, updated, account.orEmpty())
     }
     companion object {
         private val names = mapOf(ItemKind.BANK_CARD to "bankCard", ItemKind.DISCOUNT_CARD to "discountCard", ItemKind.PASSWORD to "password", ItemKind.NOTE to "note")
         fun kindOf(s: String) = names.entries.firstOrNull { it.value == s }?.key
         fun of(i: VaultItem) = PortableItem(i.id.lowercase(), names.getValue(i.kind), i.title, i.number, i.holder, i.expiry, i.cvv, i.pin,
-            i.login, i.secret, i.website, i.notes, i.colorIndex, i.favorite, i.updated)
+            i.login, i.secret, i.website, i.notes, i.colorIndex, i.favorite, i.updated, i.account)
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
         fun encode(p: PortableItem) = json.encodeToString(serializer(), p)
         fun decode(s: String) = runCatching { json.decodeFromString(serializer(), s) }.getOrNull()
@@ -127,7 +129,11 @@ object SyncPlanner {
                 // Newer than the deletion, so a device that hasn't sent its own deletion yet doesn't win either.
                 if (id in restored) push += l.copy(updated = maxOf(l.updated, r.updated + 1)) else if (l.updated <= r.updated) remove += id else push += l }; continue }
             if (l != null) {
-                if (r.updated > l.updated) decrypt(r)?.let { apply += it } else if (l.updated > r.updated) push += l
+                if (r.updated > l.updated) decrypt(r)?.let { item ->
+                    // Edited in an older version, which dropped the account number: keep ours and send it back.
+                    if (item.account == null && !l.account.isNullOrEmpty()) item.copy(account = l.account, updated = r.updated + 1).let { apply += it; push += it }
+                    else apply += item
+                } else if (l.updated > r.updated) push += l
             } else decrypt(r)?.let { apply += it }
         }
         local.filter { it.id !in remote }.distinctBy { it.id }.forEach { push += byId.getValue(it.id) }
@@ -277,14 +283,14 @@ fun SyncSettings(sync: SyncManager, store: VaultStore, account: AccountStore,
     section("Sync") {
         row(Icons.Rounded.CloudSync, "Sync across devices", ink, {
             if (sync.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text(if (sync.lastSync > 0) LocalPlatform.current.relativeTime(sync.lastSync) else "Not yet", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+            else Text(if (sync.lastSync > 0) LocalPlatform.current.relativeTime(sync.lastSync) else "Not yet", color = Dim, fontSize = 13.sp)
         }, null)
         row(Icons.Rounded.Sync, "Sync now", ink, {}) { scope.launch { sync.syncNow(store, account) } }
         if (sync.needsCode) row(Icons.Rounded.Key, "Enter recovery code", ink, {}) { enter = true }
-        if (!RemoteSwitches.sync) Text(sync.pausedNote(account) ?: SyncManager.PAUSED, fontSize = 12.sp, color = Color(0xFFFF9500), modifier = Modifier.testTag("syncPaused"))
-        sync.status?.let { Text(it, fontSize = 12.sp, color = if (sync.needsCode) Color(0xFFFF9500) else ink.copy(alpha = 0.6f)) }
+        if (!RemoteSwitches.sync) Text(sync.pausedNote(account) ?: SyncManager.PAUSED, fontSize = 12.sp, color = LocalPalette.current.warning, modifier = Modifier.testTag("syncPaused"))
+        sync.status?.let { Text(it, fontSize = 12.sp, color = if (sync.needsCode) LocalPalette.current.warning else Dim) }
         Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.",
-            fontSize = 12.sp, color = ink.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 8.dp))
+            fontSize = 12.sp, color = Dim, modifier = Modifier.padding(vertical = 8.dp))
     }
     if (enter) SyncCodeDialog(sync, store, account) { enter = false }
 }
@@ -297,7 +303,7 @@ fun SyncCodeDialog(sync: SyncManager, store: VaultStore, account: AccountStore, 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Enter the recovery code from the device you set up first. This device will then use the same code.")
             OutlinedTextField(code, { code = it }, singleLine = true, placeholder = { Text("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX") }, textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace))
-            error?.let { Text(it, color = Color(0xFFFF9500)) }
+            error?.let { Text(it, color = LocalPalette.current.warning) }
         }
     }, confirmButton = { TextButton(enabled = RecoveryCode.isValid(code) && !busy, onClick = { busy = true; scope.launch {
         error = null; error = sync.useCode(code, store, account)
@@ -312,20 +318,20 @@ fun RestoreFromSyncScreen(meta: SyncManager.Meta, sync: SyncManager, shares: Sha
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(Icons.Rounded.CloudSync, null, Modifier.size(44.dp), tint = Color(0xFF32ADE6))
             Text("Welcome back", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
-            Text("Your wallet is synced from another device. Enter your recovery code to unlock it here.", color = LocalContentColor.current.copy(alpha = 0.65f))
+            Text("Your wallet is synced from another device. Enter your recovery code to unlock it here.", color = Dim)
             OutlinedTextField(code, { code = it }, label = { Text("Recovery code") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("restoreCodeField"),
                 textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace))
-            error?.let { Text(it, color = Color(0xFFFF9500)) }
+            error?.let { Text(it, color = LocalPalette.current.warning) }
             PrimaryButton("Unlock", light = true, enabled = RecoveryCode.isValid(code)) {
                 if (!SyncManager.verify(code, meta)) error = "That code doesn't match your account."
                 else { sync.join(code, account); scope.launch { sync.syncNow(store, account) } }
             }
-            TextButton(onClick = { confirmFresh = true }, modifier = Modifier.fillMaxWidth()) { Text("I lost my code — start fresh", color = Color(0xFFFF6B6B)) }
+            TextButton(onClick = { confirmFresh = true }, modifier = Modifier.fillMaxWidth()) { Text("I lost my code — start fresh", color = LocalPalette.current.danger) }
         }
     }
     if (confirmFresh) AlertDialog(onDismissRequest = { confirmFresh = false }, title = { Text("Start with an empty wallet?") },
         text = { DialogText("Items synced from your other devices can't be recovered without the code.") },
-        confirmButton = { TextButton(onClick = { confirmFresh = false; error = null; scope.launch { shares.removeKeys(account); if (sync.deleteRemote(account)) onFresh() else error = "Couldn't start fresh. Check your internet connection and try again." } }) { Text("Start fresh", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = { confirmFresh = false; error = null; scope.launch { shares.removeKeys(account); if (sync.deleteRemote(account)) onFresh() else error = "Couldn't start fresh. Check your internet connection and try again." } }) { Text("Start fresh", color = LocalPalette.current.danger) } },
         dismissButton = { TextButton(onClick = { confirmFresh = false }) { Text("Cancel") } })
 }
 
@@ -346,15 +352,15 @@ fun SignInMethods(account: AccountStore, google: GoogleAuthorizer,
             if (id == "google.com" && !linked && !google.available) return@forEach
             row(icon, name, ink, {
                 when {
-                    linked && account.providers.size > 1 -> TextButton(onClick = { remove = id }) { Text("Remove", color = Color(0xFFFF6B6B)) }
-                    linked -> Text("Connected", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
+                    linked && account.providers.size > 1 -> TextButton(onClick = { remove = id }) { Text("Remove", color = LocalPalette.current.danger) }
+                    linked -> Text("Connected", color = Dim, fontSize = 13.sp)
                     else -> TextButton(enabled = !account.busy, modifier = Modifier.testTag("link.$id"), onClick = {
                         if (id == "google.com") scope.launch { account.linkGoogle(google) } else addPw = true }) { Text("Add") }
                 }
             }, null)
         }
         (account.linkMessage)?.let { Text(it, fontSize = 12.sp, color = ink.copy(alpha = 0.7f)) }
-        Text("Connect more ways to sign in. They all open the same wallet, on any device.", fontSize = 12.sp, color = ink.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 8.dp))
+        Text("Connect more ways to sign in. They all open the same wallet, on any device.", fontSize = 12.sp, color = Dim, modifier = Modifier.padding(vertical = 8.dp))
     }
     if (addPw) {
         var email by remember { mutableStateOf(account.session?.email ?: "") }; var pw by remember { mutableStateOf("") }; var pw2 by remember { mutableStateOf("") }
@@ -365,7 +371,7 @@ fun SignInMethods(account: AccountStore, google: GoogleAuthorizer,
                 OutlinedTextField(pw, { pw = it }, label = { Text("New password") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 OutlinedTextField(pw2, { pw2 = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Text("At least 8 characters with letters and numbers.", fontSize = 12.sp)
-                err?.let { Text(it, color = Color(0xFFFF9500)) }
+                err?.let { Text(it, color = LocalPalette.current.warning) }
             }
         }, confirmButton = { TextButton(enabled = pw.isNotEmpty() && !account.busy, onClick = {
             when { !Validation.email(email) -> err = "Enter a valid email address."
@@ -375,6 +381,6 @@ fun SignInMethods(account: AccountStore, google: GoogleAuthorizer,
         }) { Text("Add") } }, dismissButton = { TextButton(onClick = { addPw = false }) { Text("Cancel") } })
     }
     remove?.let { id -> AlertDialog(onDismissRequest = { remove = null }, title = { Text("Remove this sign-in method?") },
-        confirmButton = { TextButton(onClick = { remove = null; scope.launch { account.unlink(id) } }) { Text("Remove", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = { remove = null; scope.launch { account.unlink(id) } }) { Text("Remove", color = LocalPalette.current.danger) } },
         dismissButton = { TextButton(onClick = { remove = null }) { Text("Cancel") } }) }
 }

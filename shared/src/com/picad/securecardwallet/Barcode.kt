@@ -86,7 +86,7 @@ fun BarcodePanel(number: String) {
                 BasicText(number, Modifier.padding(horizontal = 12.dp), maxLines = 1, softWrap = false, style = TextStyle(Color.Black, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 0.1.em),
                     autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = if (drawn) 20.sp else 26.sp))   // on one line, for the person at the till
             }
-            if (drawn && platform.canKeepBright) Text("The screen is brighter while the barcode shows.", fontSize = 12.sp, lineHeight = 1.4.em, textAlign = TextAlign.Center, color = LocalPalette.current.ink.copy(alpha = 0.6f))
+            if (drawn && platform.canKeepBright) Text("The screen is brighter while the barcode shows.", fontSize = 12.sp, lineHeight = 1.4.em, textAlign = TextAlign.Center, color = Dim)
         }
     }
 }

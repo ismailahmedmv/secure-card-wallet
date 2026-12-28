@@ -25,17 +25,22 @@ data class VaultItem(
     val colorIndex: Int = 0,
     val favorite: Boolean = false,
     val updated: Long = System.currentTimeMillis(),
+    /** Bank cards: the number of the account behind the card. */
+    val account: String = "",
 )
 
 /** What the search looks at. Never a password, CVV or PIN: finding one that way would show it's there. */
 fun VaultItem.matches(query: String): Boolean {
     val q = query.trim()
-    if (listOf(title, holder, login, website, notes, number).any { it.contains(q, ignoreCase = true) }) return true
+    if (listOf(title, holder, login, website, notes, number, account).any { it.contains(q, ignoreCase = true) }) return true
     val typed = q.filterNot { it == ' ' || it == '-' }
-    return typed.isNotEmpty() && typed.all { it.isDigit() } && CardLogic.digits(number).contains(typed)
+    return typed.isNotEmpty() && typed.all { it.isDigit() } && listOf(number, account).any { CardLogic.digits(it).contains(typed) }
 }
 
 enum class ExpiryStatus { VALID, SOON, EXPIRED, UNKNOWN }
+
+/** The card list and the search show whole card numbers. False: only the last four digits. The page of a card always shows them. */
+const val LISTS_SHOW_FULL_NUMBERS = true
 
 object CardLogic {
     fun digits(s: String) = s.filter { it.isDigit() }
@@ -134,11 +139,12 @@ fun webAddress(website: String): String? {
     return uri.toString().takeIf { uri.scheme.lowercase() in setOf("https", "http") && uri.userInfo == null && '.' in host.trim('.') }
 }
 
-data class Field(val label: String, val value: String, val secret: Boolean)
+data class Field(val label: String, val value: String, val secret: Boolean, val copy: Boolean = true)
 
 fun fieldsOf(i: VaultItem): List<Field> = when (i.kind) {
-    ItemKind.BANK_CARD -> listOf(Field("Card number", CardLogic.formatted(i.number), true), Field("Cardholder", i.holder, false),
-        Field("Expiry", i.expiry, false), Field("CVV/CVC", i.cvv, true), Field("PIN", i.pin, true), Field("Notes", i.notes, false))
+    ItemKind.BANK_CARD -> listOf(Field("Card name", i.title, false, copy = false), Field("Card number", CardLogic.formatted(i.number), false),
+        Field("Expiry date", i.expiry, false), Field("CVV/CVC", i.cvv, true), Field("Cardholder", i.holder, false), Field("Account number", i.account, false),
+        Field("PIN", i.pin, true), Field("Notes", i.notes, false))
     ItemKind.DISCOUNT_CARD -> listOf(Field("Card number", i.number, false), Field("Member", i.holder, false), Field("Notes", i.notes, false))
     ItemKind.PASSWORD -> listOf(Field("Login", i.login, false), Field("Password", i.secret, true), Field("Website", i.website, false), Field("Notes", i.notes, false))
     ItemKind.NOTE -> listOf(Field("Note", i.notes, true))
@@ -146,7 +152,7 @@ fun fieldsOf(i: VaultItem): List<Field> = when (i.kind) {
 
 object DemoData {
     val items = listOf(
-        VaultItem(kind = ItemKind.BANK_CARD, title = "Everyday Visa", number = "4111 1111 1111 1111", holder = "ALEX MORGAN", expiry = "09/29", cvv = "123", pin = "4821", colorIndex = 0, favorite = true),
+        VaultItem(kind = ItemKind.BANK_CARD, title = "Everyday Visa", number = "4111 1111 1111 1111", holder = "ALEX MORGAN", expiry = "09/29", cvv = "123", pin = "4821", account = "7730 0001 2345", colorIndex = 0, favorite = true),
         VaultItem(kind = ItemKind.BANK_CARD, title = "Travel Card", number = "5555 5555 5555 4444", holder = "ALEX MORGAN", expiry = "12/26", cvv = "456", colorIndex = 2),
         VaultItem(kind = ItemKind.BANK_CARD, title = "Gold Amex", number = "3782 822463 10005", holder = "ALEX MORGAN", expiry = "08/28", cvv = "7890", colorIndex = 3),
         VaultItem(kind = ItemKind.DISCOUNT_CARD, title = "Coffee Club", number = "2938471029", holder = "Alex", colorIndex = 5),

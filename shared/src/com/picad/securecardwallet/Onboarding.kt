@@ -43,7 +43,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Dim: Color @Composable @ReadOnlyComposable get() = LocalContentColor.current.copy(alpha = 0.65f)
 
 /** Enter on a physical keyboard submits the form. Goes on the fields, before they use the key up themselves. */
 private fun Modifier.onEnter(action: () -> Unit) = onPreviewKeyEvent {
@@ -52,9 +51,8 @@ private fun Modifier.onEnter(action: () -> Unit) = onPreviewKeyEvent {
 
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, light: Boolean = false, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(26.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        colors = if (light) (if (LocalPalette.current.dark) ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black) else ButtonDefaults.buttonColors(containerColor = LocalPalette.current.accent, contentColor = Color.White))
-            else ButtonDefaults.buttonColors(containerColor = LocalContentColor.current.copy(alpha = 0.1f), contentColor = LocalContentColor.current)) {
+    Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        colors = LocalPalette.current.let { p -> if (light) ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White) else ButtonDefaults.buttonColors(containerColor = p.soft, contentColor = p.link) }) {
         if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
         Text(text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
@@ -75,7 +73,7 @@ fun WelcomeScreen(account: AccountStore, google: GoogleAuthorizer, backup: Backu
             Text("Secure Card Wallet", fontSize = 30.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text("Your cards, passwords and notes — encrypted and backed up safely.", color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
             Spacer(Modifier.height(24.dp)); Spacer(Modifier.weight(1f))
-            error?.let { Text(it, color = Color(0xFFFF6B6B), textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp)) }
+            error?.let { Text(it, color = LocalPalette.current.danger, textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp)) }
             if (google.available) PrimaryButton(if (busy) "Connecting…" else "Continue with Google", Modifier.testTag("googleButton"), enabled = !busy, light = true, icon = Icons.Rounded.AccountCircle) {
                 busy = true; error = null
                 scope.launch {
@@ -89,7 +87,7 @@ fun WelcomeScreen(account: AccountStore, google: GoogleAuthorizer, backup: Backu
             PrimaryButton("Continue with Email", Modifier.testTag("emailButton"), icon = Icons.Rounded.Email) { email = true }
             Text("Already use the app on another device? Sign in the same way here. If that was with ${if (google.available) "Apple" else "Apple or Google"}, first add an email password there, in Settings → Sign-in methods.",
                 fontSize = 13.sp, lineHeight = 1.4.em, color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp).testTag("otherDeviceHelp"))
-            Text("By continuing you agree to keep your recovery code safe. We can't read your data.", fontSize = 12.sp, color = LocalContentColor.current.copy(alpha = 0.5f), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
+            Text("By continuing you agree to keep your recovery code safe. We can't read your data.", fontSize = 12.sp, color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
         }
     }
 }
@@ -123,7 +121,7 @@ fun EmailAuthScreen(account: AccountStore, onBack: () -> Unit) {
                 OutlinedTextField(pw2, { pw2 = it }, label = { Text("Confirm password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().onEnter(::submit))
                 Text("At least 8 characters with letters and numbers.", fontSize = 12.sp, color = Dim)
             }
-            error?.let { Text(it, color = Color(0xFFFF6B6B)) }; info?.let { Text(it, color = Color(0xFF34C759)) }
+            error?.let { Text(it, color = LocalPalette.current.danger) }; info?.let { Text(it, color = LocalPalette.current.good) }
             PrimaryButton(if (busy) "Please wait…" else if (create) "Create account" else "Sign in", enabled = !busy, light = true, onClick = ::submit)
             TextButton(onClick = { create = !create; error = null }, modifier = Modifier.fillMaxWidth()) { Text(if (create) "Already have an account? Sign in" else "New here? Create an account") }
             if (!create) TextButton(onClick = {
@@ -194,7 +192,7 @@ fun RecoveryCreateScreen(account: AccountStore) {
             Icon(Icons.Rounded.Key, null, Modifier.size(44.dp))
             Text("Save your recovery code", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
             Text("Your backup is encrypted with this code. It's the only way to restore your data on a new device — we can't recover it for you.", color = Dim)
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(LocalContentColor.current.copy(alpha = 0.1f)).padding(18.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).glass().padding(18.dp), contentAlignment = Alignment.Center) {
                 RecoveryCodeText(code, 20, Modifier.testTag("recoveryCode"))
             }
             val copy = @Composable { m: Modifier -> PrimaryButton("Copy", m, icon = Icons.Rounded.ContentCopy) { platform.copySecret("Recovery code", code, 120_000) } }
@@ -221,7 +219,7 @@ fun RestoreScreen(account: AccountStore, backup: BackupManager, store: VaultStor
             Text("Restore your wallet", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
             Text("We found an encrypted backup in Google Drive. Enter your recovery code to unlock it.", color = Dim)
             OutlinedTextField(code, { code = it }, label = { Text("Recovery code") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("restoreCodeField"))
-            error?.let { Text(it, color = Color(0xFFFF6B6B)) }
+            error?.let { Text(it, color = LocalPalette.current.danger) }
             PrimaryButton(if (busy) "Restoring…" else "Restore", light = true, enabled = !busy && RecoveryCode.isValid(code)) {
                 busy = true; error = null
                 scope.launch {
@@ -266,11 +264,11 @@ fun rememberSignOut(store: VaultStore, lock: LockManager, account: AccountStore,
 @Composable
 fun SignOutDialogs(leave: SignOut, title: String, text: String) {
     if (leave.asking) AlertDialog(onDismissRequest = leave::cancel, title = { Text(title) }, text = { DialogText(text) },
-        confirmButton = { TextButton(onClick = leave::saveAndLeave) { Text("Sign out", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = leave::saveAndLeave) { Text("Sign out", color = LocalPalette.current.danger) } },
         dismissButton = { TextButton(onClick = leave::cancel) { Text("Cancel") } })
     if (leave.unsaved) AlertDialog(onDismissRequest = leave::cancel, title = { Text("Your items aren't backed up") },
         text = { DialogText("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") },
-        confirmButton = { TextButton(onClick = leave::leaveAnyway) { Text("Sign out anyway", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = leave::leaveAnyway) { Text("Sign out anyway", color = LocalPalette.current.danger) } },
         dismissButton = { TextButton(onClick = leave::cancel) { Text("Stay signed in") } })
 }
 
@@ -311,7 +309,7 @@ fun AppearanceSettings(row: @Composable (androidx.compose.ui.graphics.vector.Ima
     val platform = LocalPlatform.current; val themeSettings = LocalThemeSettings.current
     var themePicker by remember { mutableStateOf(false) }; var iconPicker by remember { mutableStateOf(false) }; var currentIcon by remember { mutableStateOf(platform.currentIcon()) }
     section("Appearance") {
-        row(Icons.Rounded.Contrast, "Theme", LocalContentColor.current, { Text(LocalThemeSettings.current.style.title.substringBefore(" ") + " " + LocalThemeSettings.current.style.title.split(" ")[1] + " · " + LocalThemeSettings.current.mode.title, color = Dim, fontSize = 13.sp) }) { themePicker = true }
+        row(Icons.Rounded.Contrast, "Theme", LocalContentColor.current, { Text(LocalThemeSettings.current.mode.title, color = Dim, fontSize = 13.sp) }) { themePicker = true }
         if (platform.icons.isNotEmpty()) row(Icons.Rounded.Palette, "App icon", LocalContentColor.current, { Text(currentIcon, color = Dim) }) { iconPicker = true }
     }
     if (themePicker) ThemePickerDialog(themeSettings) { themePicker = false }
@@ -320,7 +318,7 @@ fun AppearanceSettings(row: @Composable (androidx.compose.ui.graphics.vector.Ima
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { rowIcons.forEach { o ->
                 Column(Modifier.weight(1f).clickable { platform.setIcon(o.id); currentIcon = o.id; iconPicker = false }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Image(o.preview(), o.name, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
-                    TextThatFits(1.15f) { Text(o.name, fontSize = 11.sp, maxLines = 1, softWrap = false, color = if (o.id == currentIcon) Color(0xFF64A0FF) else LocalContentColor.current) }
+                    TextThatFits(1.15f) { Text(o.name, fontSize = 11.sp, maxLines = 1, softWrap = false, color = if (o.id == currentIcon) Accent else LocalContentColor.current) }
                 } } }
         } }
     }, confirmButton = { TextButton(onClick = { iconPicker = false }) { Text("Done") } })
@@ -353,13 +351,13 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     section("Account") {
         row(Icons.Rounded.Person, s?.email?.ifBlank { "Signed in" } ?: "Signed in", LocalContentColor.current, { Text(s?.provider ?: "", color = Dim, fontSize = 13.sp) }, null)
         row(Icons.AutoMirrored.Rounded.Logout, if (leave.busy) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { leave.ask() }
-        row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", Color(0xFFFF6B6B), {}) { if (!deleting) confirmDelete = true }
+        row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", LocalPalette.current.danger, {}) { if (!deleting) confirmDelete = true }
         deleteError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFFA94D), modifier = Modifier.padding(bottom = 8.dp).testTag("deleteError")) }
     }
     SignOutDialogs(leave, "Sign out?", "Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.")
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete your account?") },
         text = { DialogText("This deletes your account, its synced items, your Google Drive backup and everything on this device. It can't be undone.") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; deleteAccount() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; deleteAccount() }) { Text("Delete", color = LocalPalette.current.danger) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
     if (reauth) ReauthDialog(account, google, onDismiss = { reauth = false }) { reauth = false; deleteAccount() }
 }
@@ -385,6 +383,6 @@ fun ReauthDialog(account: AccountStore, google: GoogleAuthorizer, onDismiss: () 
             error?.let { Text(it, color = Color(0xFFFFA94D), fontSize = 13.sp, modifier = Modifier.testTag("reauthError")) }
         }
     }, confirmButton = { if (hasPassword) TextButton(onClick = { scope.launch { error = account.reauthenticatePassword(pw); if (error == null) onConfirmed() } },
-            enabled = pw.isNotEmpty() && !account.busy, modifier = Modifier.testTag("reauthConfirm")) { TextThatFits(1.3f) { Text("Confirm and delete", color = Color(0xFFFF6B6B)) } } },
+            enabled = pw.isNotEmpty() && !account.busy, modifier = Modifier.testTag("reauthConfirm")) { TextThatFits(1.3f) { Text("Confirm and delete", color = LocalPalette.current.danger) } } },
        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

@@ -17,6 +17,8 @@ struct VaultItem: Codable, Identifiable, Hashable {
     var title: String = ""
     var number: String = ""
     var holder: String = ""
+    /// Bank cards: the number of the account behind the card.
+    var account: String = ""
     var expiry: String = ""
     var cvv: String = ""
     var pin: String = ""
@@ -30,12 +32,21 @@ struct VaultItem: Codable, Identifiable, Hashable {
 }
 
 extension VaultItem {
+    /// Vaults saved by earlier versions have no account number. Without this they couldn't be opened.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        func s(_ k: CodingKeys) throws -> String { try c.decode(String.self, forKey: k) }
+        self.init(id: try c.decode(UUID.self, forKey: .id), kind: try c.decode(ItemKind.self, forKey: .kind), title: try s(.title), number: try s(.number),
+                  holder: try s(.holder), account: try c.decodeIfPresent(String.self, forKey: .account) ?? "", expiry: try s(.expiry), cvv: try s(.cvv), pin: try s(.pin),
+                  login: try s(.login), secret: try s(.secret), website: try s(.website), notes: try s(.notes), colorIndex: try c.decode(Int.self, forKey: .colorIndex),
+                  favorite: try c.decode(Bool.self, forKey: .favorite), updated: try c.decode(Date.self, forKey: .updated))
+    }
     /// What the search looks at. Never a password, CVV or PIN: finding one that way would show it's there.
     func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if [title, holder, login, website, notes, number].contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
+        if [title, holder, login, website, notes, number, account].contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
         let typed = q.filter { $0 != " " && $0 != "-" }
-        return !typed.isEmpty && typed.allSatisfy(\.isNumber) && CardLogic.digits(number).contains(typed)
+        return !typed.isEmpty && typed.allSatisfy(\.isNumber) && [number, account].contains { CardLogic.digits($0).contains(typed) }
     }
     /// The address behind "Open website", or nil when it isn't one. Only web pages: a shared password could carry any other kind of link.
     var webAddress: URL? {

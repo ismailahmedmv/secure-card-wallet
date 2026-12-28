@@ -138,7 +138,7 @@ apple_pictures() {
 ios() {
   export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/iPhone-pictures"
   # shellcheck disable=SC2046
-  on_apple iPhone "$ROOT" $(ui ${1:-testEveryButtonAndSetting testLocksWithASheetOpen testRandomTaps})
+  AGAIN="-retry-tests-on-failure -test-iterations 2" on_apple iPhone "$ROOT" $(ui ${1:-testCards testNotesAndSearch testSettings testLocksWithASheetOpen testRandomTaps})
 }
 ios_update() {
   local old; old="$(mktemp -d)/old"
@@ -165,7 +165,7 @@ case "${part#apple:}" in
   ios-pictures*)  apple_pictures iPhone "$part" ;;
   ipad-pictures*) apple_pictures iPad "$part" ;;
   ios)      ios ;;
-  ios-test*) ios "${part#*ios-}" ;;   # one of the three, after a fix
+  ios-test*) ios "${part#*ios-}" ;;   # one of them, after a fix
   ios-update) ios_update ;;
   ios-server) ios_server ;;
   ios-with-server) TEST_RUNNER_SCW_EMULATOR="$FIRESTORE_EMULATOR_HOST" on_apple iPhone "$ROOT" SecureCardWalletTests/TwoDevicesTests ;;

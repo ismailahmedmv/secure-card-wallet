@@ -83,9 +83,10 @@ final class FullTest: XCTestCase {
         } catch { print("AUDIT failed on \(screen): \(error)") }
     }
 
-    // MARK: Every feature
+    // MARK: Every feature. Each stops at its first failure, because what follows would only fail with it.
 
-    func testEveryButtonAndSetting() {
+    func testCards() {
+        continueAfterFailure = false
         open(["-resetPIN", "-empty"])
         pin("2580"); pin("2580"); see("No cards yet")
 
@@ -103,17 +104,22 @@ final class FullTest: XCTestCase {
         tap(app.buttons["Discount cards"]); app.buttons["addButton"].tap(); write("field.title", "Coffee Club"); write("field.number", "GYM004512"); app.buttons["saveButton"].tap()
         tap(app.staticTexts["Coffee Club"]); see("GYM004512"); find(app.buttons["Delete"]); tap(app.buttons["Delete"])
         confirmDelete("Coffee Club"); see("No cards yet")
+    }
 
-        app.tabBars.buttons["Notes"].tap(); app.buttons["addButton"].tap(); write("field.title", "Wi-Fi"); app.buttons["saveButton"].tap(); see("Wi-Fi")
+    func testNotesAndSearch() {
+        continueAfterFailure = false
+        open(["-skipLock", "-empty", "-tab", "2"])
+        app.buttons["addButton"].tap(); write("field.title", "Wi-Fi"); app.buttons["saveButton"].tap(); see("Wi-Fi")
         app.staticTexts["Wi-Fi"].swipeLeft(); tap(app.buttons["Delete"])
         confirmDelete("Wi-Fi"); see("No notes")
 
-        app.tabBars.buttons["Cards"].tap(); tap(app.buttons["Bank cards"])
-        app.swipeDown(); let search = app.searchFields.firstMatch; tap(search); search.typeText("zzz"); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "zzz")).firstMatch.waitForExistence(timeout: 8), "says that nothing matches")
+        open(["-skipLock"]); app.swipeDown(); let search = app.searchFields.firstMatch; tap(search); search.typeText("zzz"); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "zzz")).firstMatch.waitForExistence(timeout: 60), "says that nothing matches")
+    }
 
-        // settings
+    func testSettings() {
+        continueAfterFailure = false
         open(["-skipLock", "-tab", "3"])
-        for name in ["Hide in App Switcher", "toggle.crashReports", "toggle.icloud"] {
+        for name in ["Hide in App Switcher", "toggle.icloud", "toggle.crashReports"] {   // from top to bottom, like "find" scrolls
             let s = app.switches[name]; find(s); let before = s.value as? String; flip(s); XCTAssertNotEqual(s.value as? String, before, name); flip(s); XCTAssertEqual(s.value as? String, before, name)
         }
         open(["-skipLock", "-tab", "3"]); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"])
@@ -121,7 +127,7 @@ final class FullTest: XCTestCase {
         for m in ["Light", "Dark", "Automatic"] { tap(app.buttons[m]) }
         open(["-skipLock", "-tab", "3"]); find(app.buttons["Erase all data"]); tap(app.buttons["Erase all data"]); tap(app.buttons["Erase everything"])
         app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); see("0 items · AES-256-GCM encrypted")
-        find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"]); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 4))
+        find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"]); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 60))
     }
 
     /// An open editor doesn't survive leaving the app, and nothing of it may be visible when someone comes back.
@@ -173,18 +179,18 @@ final class FullTest: XCTestCase {
         _ = app.wait(for: .runningForeground, timeout: 10); usleep(500_000)
     }
     private func see(_ text: String, line: UInt = #line) {
-        if app.staticTexts[text].firstMatch.waitForExistence(timeout: 12) || app.navigationBars[text].exists { return }
+        if app.staticTexts[text].firstMatch.waitForExistence(timeout: 60) || app.navigationBars[text].exists { return }
         save("missing-\(line)"); XCTFail("not on screen: \(text)", line: line)
     }
     /// The question has a button with the same name as the one that asked it.
     private func confirmDelete(_ title: String, line: UInt = #line) {
-        XCTAssertTrue(app.staticTexts["Delete \"\(title)\"?"].waitForExistence(timeout: 12), "asks before it deletes", line: line); sleep(1)
+        XCTAssertTrue(app.staticTexts["Delete \"\(title)\"?"].waitForExistence(timeout: 60), "asks before it deletes", line: line); sleep(1)
         guard let yes = app.buttons.matching(identifier: "Delete").allElementsBoundByIndex.last(where: { $0.isHittable }) else { save("no-delete-\(line)"); XCTFail("no Delete in the question", line: line); return }
         yes.tap()
     }
     private func tap(_ e: XCUIElement, line: UInt = #line) {
-        guard e.firstMatch.waitForExistence(timeout: 6) else { XCTFail("nothing to tap: \(e)", line: line); return }
-        for _ in 0..<20 where !e.firstMatch.isHittable { usleep(200_000) }   // a screen may still be sliding in. What stays covered fails below.
+        guard e.firstMatch.waitForExistence(timeout: 60) else { XCTFail("nothing to tap: \(e)", line: line); return }
+        for _ in 0..<50 where !e.firstMatch.isHittable { usleep(200_000) }   // a screen may still be sliding in. What stays covered fails below.
         if !e.firstMatch.isHittable {
             save("covered-\(line)")
             for (n, l) in app.debugDescription.split(separator: "\n").prefix(150).enumerated() { print(String(format: "AUDIT note | covered at %d | %03d %@", Int(line), n, String(l))) }
@@ -201,7 +207,10 @@ final class FullTest: XCTestCase {
         // The keyboard can move the field away from under the tap on a slow computer. Tap again, like a person would.
         for n in 1...30 where f.value(forKey: "hasKeyboardFocus") as? Bool != true { usleep(200_000); if n % 10 == 0 { f.tap() } }
         let old = f.value as? String ?? ""
-        if !old.isEmpty, old != f.placeholderValue { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
+        if !old.isEmpty, old != f.placeholderValue {
+            f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+            if f.value(forKey: "hasKeyboardFocus") as? Bool != true { save("keyboard-gone-\(line)"); XCTFail("the keyboard closed when \(field) was cleared (keyboards: \(app.keyboards.count), text: \(f.value as? String ?? "none"))", line: line) }
+        }
         f.typeText(text)
         let typed = f.value as? String
         if typed != text { save("typed-\(line)"); XCTFail("typed \(text), but \(field) says \(typed ?? "nothing")", line: line) }

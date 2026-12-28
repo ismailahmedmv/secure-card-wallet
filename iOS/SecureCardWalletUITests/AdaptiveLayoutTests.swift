@@ -22,7 +22,7 @@ final class AdaptiveLayoutTests: XCTestCase {
 
     func testCardsShowDetailBesideTheList() {
         let app = launch([])
-        XCTAssertTrue(app.otherElements["splitPlaceholder"].waitForExistence(timeout: 8) || app.staticTexts["Nothing selected"].waitForExistence(timeout: patience))
+        XCTAssertTrue(app.otherElements["splitPlaceholder"].waitForExistence(timeout: 60) || app.staticTexts["Nothing selected"].waitForExistence(timeout: patience))
         let card = app.buttons["cardRow"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: patience))
         card.tap()

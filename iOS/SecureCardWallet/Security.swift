@@ -114,6 +114,19 @@ enum PINHasher {
     func resetPIN() { Keychain.delete("pin.salt"); Keychain.delete("pin.hash"); Keychain.delete("pin.length") }
     func lock() { isUnlocked = false }
 
+    /// How long the app stays open for people who leave it and come back.
+    static let awayLimit: TimeInterval = LaunchArgs.uiTest ? LaunchArgs.value("-awayLimit").flatMap(TimeInterval.init) ?? 300 : 300
+    private var leftAt: TimeInterval?
+    /// Goes up each time the app leaves the screen, so that what was revealed is hidden again.
+    private(set) var timesLeft = 0
+    func leave(uptime now: TimeInterval = LockManager.uptime()) { leftAt = now; timesLeft += 1 }
+    /// The app is about to be on screen again. Locks it when it was away for too long.
+    func comeBack(uptime now: TimeInterval = LockManager.uptime()) {
+        guard let left = leftAt else { return }
+        leftAt = nil
+        if now - left >= Self.awayLimit { lock() }
+    }
+
     var biometryAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) }
     var biometry: Biometry { Biometry.current }
     var biometrySymbol: String { biometry.symbol }

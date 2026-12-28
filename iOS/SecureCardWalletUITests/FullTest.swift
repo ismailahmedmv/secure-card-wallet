@@ -142,15 +142,11 @@ final class FullTest: XCTestCase {
         find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"]); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 60))
     }
 
-    /// An open editor doesn't survive leaving the app, and nothing of it may be visible when someone comes back.
+    /// An open editor doesn't survive leaving the app for too long (here 3 seconds), and nothing of it may be visible when someone comes back.
     func testLocksWithASheetOpen() {
-        open(["-resetPIN"]); pin("2580"); pin("2580"); see("My Cards")
+        open(["-resetPIN", "-awayLimit", "3"]); pin("2580"); pin("2580"); see("My Cards")
         app.buttons["addButton"].tap(); write("field.title", "Half typed")
-        for _ in 0..<3 where app.state == .runningForeground {   // slow computers take a while, and can miss it
-            XCUIDevice.shared.press(.home)
-            for _ in 0..<40 where app.state == .runningForeground { sleep(1) }
-        }
-        XCTAssertNotEqual(app.state, .runningForeground); sleep(5)
+        leaveTheApp(); sleep(5)
         // Look at these two pictures: nothing of the card may show in the app switcher or when someone comes back.
         let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998)).press(forDuration: 0.1, thenDragTo: phone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 1)
@@ -159,6 +155,27 @@ final class FullTest: XCTestCase {
         let typed = app.textFields["field.title"]
         see("Enter PIN"); XCTAssertTrue(typed.waitForNonExistence(timeout: 10)); save("locked-after-sheet")
         pin("2580"); see("My Cards")
+    }
+
+    /// Someone who comes back soon goes on where they were. Only what was revealed is hidden again.
+    func testAQuickReturnNeedsNoPIN() {
+        open(["-resetPIN"]); pin("2580"); pin("2580"); see("My Cards")
+        app.buttons["addButton"].tap(); write("field.title", "Half typed")
+        leaveTheApp(); app.activate()
+        XCTAssertTrue(app.textFields["field.title"].waitForExistence(timeout: 60)); XCTAssertEqual(app.textFields["field.title"].value as? String, "Half typed")
+        XCTAssertFalse(app.staticTexts["Enter PIN"].exists)
+        open(["-openFirst"]); pin("2580"); let reveal = app.buttons["revealButton"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 60)); tap(reveal); XCTAssertEqual(reveal.label, "Hide")
+        leaveTheApp(); app.activate()
+        XCTAssertTrue(reveal.waitForExistence(timeout: 60)); XCTAssertEqual(reveal.label, "Reveal"); XCTAssertFalse(app.staticTexts["Enter PIN"].exists)
+    }
+
+    private func leaveTheApp() {
+        for _ in 0..<3 where app.state == .runningForeground {   // slow computers take a while, and can miss it
+            XCUIDevice.shared.press(.home)
+            for _ in 0..<40 where app.state == .runningForeground { sleep(1) }
+        }
+        XCTAssertNotEqual(app.state, .runningForeground)
     }
 
     /// Random taps, swipes and typing. Nothing may crash.

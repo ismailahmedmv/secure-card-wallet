@@ -140,7 +140,7 @@ apple_pictures() {
 ios() {
   export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/iPhone-pictures"
   # shellcheck disable=SC2046
-  AGAIN="-retry-tests-on-failure -test-iterations 2" on_apple iPhone "$ROOT" $(ui ${1:-testCards testNotesAndSearch testSettings testLocksWithASheetOpen testRandomTaps})
+  AGAIN="-retry-tests-on-failure -test-iterations 2" on_apple iPhone "$ROOT" $(ui ${1:-testCards testNotesAndSearch testSettings testLocksWithASheetOpen testAQuickReturnNeedsNoPIN testRandomTaps})
 }
 ios_update() {
   local old; old="$(mktemp -d)/old"

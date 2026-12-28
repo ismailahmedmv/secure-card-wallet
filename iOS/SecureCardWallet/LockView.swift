@@ -87,7 +87,7 @@ struct LockView: View {
             }
             message = ""
         }
-        // The app locks when it goes to the background, where Face ID can't ask. So it asks once each time the app is in front again.
+        // Face ID can't ask in the background. So it asks once each time the app is in front again and locked.
         .onChange(of: phase, initial: true) {
             if phase == .background { asked = false }
             guard phase == .active, !asked else { return }

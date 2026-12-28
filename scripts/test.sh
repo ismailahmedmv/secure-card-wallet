@@ -58,12 +58,14 @@ sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Setting
 settle() {
   xcrun simctl bootstatus "$1" -b > /dev/null
   local limit=$((8 * $(sysctl -n hw.ncpu))) load _
-  for _ in $(seq 40); do   # 10 minutes at most
+  for _ in $(seq 100); do   # 25 minutes at most
     load="$(sysctl -n vm.loadavg | awk '{ print int($2) }')"
     [ "$load" -ge "$limit" ] || break
     sleep 15
   done
-  echo "Simulator is ready (load $load)."
+  if [ "$load" -lt "$limit" ]; then echo "Simulator is ready (load $load)."; return; fi
+  echo "The Mac is still busy (load $load), so tests may fail because the app starts too slowly. Busiest programs:"
+  ps -Aro %cpu=,comm= | sed -n 1,8p
 }
 
 # What each failed UI test did, with the time of every step.

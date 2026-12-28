@@ -95,7 +95,7 @@ final class SyncTests: XCTestCase {
             }
         }
         let vault = #"{"fields":{"salt":{"stringValue":"AAAA"},"check":{"stringValue":"c"}}}"#
-        let cases: [(reply: (Int, String)?, want: String)] = [((200, vault), "found c"), ((404, "{}"), "none"), ((200, #"{"fields":{}}"#), "none"),
+        let cases: [(reply: (Int, String)?, want: String)] = [((200, vault), "found c"), ((404, "{}"), "none"), ((200, #"{"fields":{}}"#), "failed"),   // damaged, not missing: a new wallet would lock the other devices out
                                                               ((503, ""), "failed"), ((401, "{}"), "failed"), (nil, "failed")]
         for c in cases { let got = await look(c.reply); XCTAssertEqual(got, c.want, "\(String(describing: c.reply))") }
         let off = await look(nil, disabled: true), signedOut = await look((200, vault), signedIn: false)

@@ -108,7 +108,9 @@ on_apple() {
   local log="$RESULTS/apple-${1//\//-}.log"
   (cd "$project/iOS" && xcodegen generate --quiet
     if [ -f Package.resolved ]; then mkdir -p SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm; cp Package.resolved SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/; fi
-    simulator="$("$ROOT/scripts/test.sh" simulator "$device")"
+    # The iPad mini has the least room for text, and is the quickest one to draw on GitHub's slow Macs.
+    simulator="$({ [ "$device" != iPad ] || "$ROOT/scripts/test.sh" simulator "iPad mini"; } 2>/dev/null || true)"
+    [ -n "$simulator" ] || simulator="$("$ROOT/scripts/test.sh" simulator "$device")"
     build=(-project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$simulator" -derivedDataPath "$RESULTS/derived-$(basename "$project")" DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
     for _ in 1 2 3; do xcodebuild -resolvePackageDependencies "${build[@]}" && break; sleep 60; done   # a download can fail once
     xcodebuild build-for-testing "${build[@]}" && "$ROOT/scripts/test.sh" settle "$simulator" &&

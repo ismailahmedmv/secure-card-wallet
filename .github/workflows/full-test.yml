@@ -200,8 +200,11 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 240   # the Intel Macs are slow
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { name: "iPad pictures, Refined Glass", part: ipad-pictures-refined }
-          - { name: "iPad pictures, Clear Glass", part: ipad-pictures-clear }
+          - { name: "iPad pictures, Refined Glass, light", part: ipad-pictures-refined-light }
+          - { name: "iPad pictures, Refined Glass, dark", part: ipad-pictures-refined-dark }
+          - { name: "iPad pictures, Clear Glass, light", part: ipad-pictures-clear-light }
+          - { name: "iPad pictures, Clear Glass, dark", part: ipad-pictures-clear-dark }
     steps: *apple-steps

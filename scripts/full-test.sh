@@ -53,7 +53,7 @@ android() {
   adb shell pm grant $APP android.permission.POST_NOTIFICATIONS 2>/dev/null || true
   # Each in its own process, so that one failure can't spoil the next.
   local only="${ONLY:-}"; only="${only#android:}"
-  for t in ${only:-everyScreenButtonAndSetting wrongPinsHaveToWait turningThePhoneKeepsYourWork screensPassTheAccessibilityChecks randomTaps}; do
+  for t in ${only:-everyScreenButtonAndSetting wrongPinsHaveToWait turningThePhoneKeepsYourWork aQuickReturnNeedsNoPin screensPassTheAccessibilityChecks randomTaps}; do
     echo "==> $t"; on_phone "$APP.AppTest#$t" || { failed=1; echo "FAILED: $t"; }
   done
   [ -z "$only" ] || return $failed

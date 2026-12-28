@@ -619,9 +619,9 @@ private class CardTurn(private val scope: kotlinx.coroutines.CoroutineScope) {
 
 /** A bank card that turns over when it is swiped left or right, or tapped. */
 @Composable
-private fun TurningCard(item: VaultItem, turn: CardTurn, showCode: Boolean) {
+private fun TurningCard(item: VaultItem, turn: CardTurn, showCode: Boolean, modifier: Modifier) {
     var width by remember { mutableIntStateOf(1) }
-    CardFace(item, Modifier.onSizeChanged { width = it.width }
+    CardFace(item, modifier.onSizeChanged { width = it.width }
         .draggable(rememberDraggableState { turn.drag(it * 180 / width) }, Orientation.Horizontal, onDragStopped = { turn.release(it * 180 / width) })
         .graphicsLayer { rotationY = turn.degrees + if (turn.back) 180 else 0; cameraDistance = 12 * density }   // the back is drawn the right way round
         .clickable(onClickLabel = if (turn.turned) "Show front" else "Show back") { turn.flip() }.testTag("card"), back = turn.back, showCode = showCode)
@@ -650,12 +650,13 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
         } }) { pad ->
             Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextThatFits(1.3f) { Text(item.title, Modifier.semantics { heading() }, fontSize = 24.sp, lineHeight = 1.25.em, fontWeight = FontWeight.Bold) }   // already large, and long words have to fit
+                val size = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp)   // on a wide window its text would be lost on it
                 when (item.kind) {
                     ItemKind.BANK_CARD -> {
-                        TurningCard(item, turn, "CVV/CVC" in shown)
+                        TurningCard(item, turn, "CVV/CVC" in shown, size)
                         SmallButton(if (turn.turned) "Show front" else "Show back", Modifier.align(Alignment.CenterHorizontally), Icons.Rounded.SwapHoriz) { turn.flip() }
                     }
-                    ItemKind.DISCOUNT_CARD -> { CardFace(item); if (item.number.isNotBlank()) BarcodePanel(item.number) }
+                    ItemKind.DISCOUNT_CARD -> { CardFace(item, size); if (item.number.isNotBlank()) BarcodePanel(item.number) }
                     else -> {
                         val page = if (item.kind == ItemKind.PASSWORD) webAddress(item.website) else null; val browser = LocalUriHandler.current
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -780,7 +781,7 @@ fun EditorScreen(initial: VaultItem, isNew: Boolean, onCancel: () -> Unit, onSav
         } }) { pad ->
             Column(Modifier.padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) {
-                    CardFace(item, preview = true)
+                    CardFace(item, Modifier.align(Alignment.CenterHorizontally).widthIn(max = 420.dp), preview = true)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         CardGradients.indices.forEach { i ->
                             val on = item.colorIndex == i

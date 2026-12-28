@@ -292,11 +292,11 @@ struct ItemDetailView: View {
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // already large, and long words have to fit
                 switch item.kind {
                 case .bankCard:
-                    TurningCard(item: item, turn: turn, showCode: shown.contains("CVV/CVC"))
+                    TurningCard(item: item, turn: turn, showCode: shown.contains("CVV/CVC")).frame(maxWidth: 420)   // on an iPad or a Mac its text would be lost on a wider one
                     Button { turn.flip() } label: { Label(turn.turned ? "Show front" : "Show back", systemImage: "arrow.left.arrow.right") }
                         .buttonStyle(.small).accessibilityIdentifier("turnButton")
                 case .discountCard:
-                    CardFace(item: item)
+                    CardFace(item: item).frame(maxWidth: 420)
                     if !item.number.isEmpty { BarcodeView(text: item.number).frame(height: 90).padding().background(.white, in: .panel) }
                 case .password, .note:
                     ViewThatFits(in: .horizontal) {
@@ -453,7 +453,7 @@ struct ItemEditor: View {
             Form {
                 if item.kind == .bankCard || item.kind == .discountCard {
                     Section {
-                        CardFace(item: item.normalized, preview: true).padding(.vertical, 6)
+                        CardFace(item: item.normalized, preview: true).frame(maxWidth: 420).frame(maxWidth: .infinity).padding(.vertical, 6)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 5) {
                                 ForEach(0..<Theme.gradients.count, id: \.self) { i in

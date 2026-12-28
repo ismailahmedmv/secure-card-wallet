@@ -182,7 +182,7 @@ class WholeAppTest {
     }
     @Test fun aPasswordIsHiddenWhileEditing() = phoneTest {
         val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
-        h.tap("Passwords"); h.tap("Netflix"); h.tap("Edit"); h.see("Edit Password")
+        h.tap("Passwords"); h.tap("Netflix"); h.tapIcon("Edit"); h.see("Edit Password")
         fun shown() = onNode(hasSetTextAction() and hasText("Password")).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
         org.junit.Assert.assertEquals("•".repeat(13), shown()); h.tapIcon("Show password"); org.junit.Assert.assertEquals("Popcorn-2026!", shown()); h.tapIcon("Hide password"); org.junit.Assert.assertEquals("•".repeat(13), shown())
     }

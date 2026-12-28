@@ -132,7 +132,8 @@ final class FullTest: XCTestCase {
         for s in ["theme.glass26", "theme.refined27"] { tap(app.descendants(matching: .any)[s].firstMatch) }
         for m in ["Light", "Dark", "Automatic"] { tap(app.buttons[m]) }
         open(["-skipLock", "-tab", "3"]); find(app.buttons["Erase all data"]); tap(app.buttons["Erase all data"]); tap(app.buttons["Erase everything"])
-        app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); see("0 items · AES-256-GCM encrypted")
+        for _ in 0..<8 where !app.staticTexts["0 items · AES-256-GCM encrypted"].exists { app.swipeDown(velocity: .fast) }
+        see("0 items · AES-256-GCM encrypted")
         find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"]); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 60))
     }
 
@@ -211,7 +212,9 @@ final class FullTest: XCTestCase {
     /// Types like a person who looks at the field: if the text isn't there, clears it and types again.
     /// GitHub's slow Macs lose the keyboard or a letter now and then. A field that never holds the text fails.
     private func write(_ field: String, _ text: String, line: UInt = #line) {
-        let f = app.textFields[field].firstMatch; tap(f)
+        let f = app.textFields[field].firstMatch
+        if f.waitForExistence(timeout: 60), !f.isHittable { app.swipeUp(velocity: .slow); sleep(1) }   // the keyboard can lie over the next field
+        tap(f)
         func typed() -> String { let v = f.value as? String ?? ""; return v == f.placeholderValue ? "" : v }
         func focus() -> Bool {
             for n in 0..<30 { if f.value(forKey: "hasKeyboardFocus") as? Bool == true { return true }; if n % 10 == 9 { f.tap() }; usleep(200_000) }

@@ -202,7 +202,9 @@ final class SecureCardWalletUITests: XCTestCase {
         let restore = app.buttons["restoreBackup"]
         reveal(restore, in: app); sleep(1); restore.tap()
         if !app.buttons["restore.Test storage"].waitForExistence(timeout: 20) { reveal(restore, in: app); sleep(1); restore.tap() }
-        let src = app.buttons["restore.Test storage"]; XCTAssertTrue(src.waitForExistence(timeout: 60)); src.tap()
+        let src = app.buttons["restore.Test storage"]
+        XCTAssertTrue(src.waitForExistence(timeout: 60), "no restore sheet. " + String("The button \(!restore.exists ? "is gone" : restore.isHittable ? "can be tapped" : "can't be tapped"). On screen: \(app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))".prefix(380)))
+        src.tap()
         let result = app.staticTexts["restoreMessage"]
         XCTAssertTrue(result.waitForExistence(timeout: 60), "no restore message shown")
         XCTAssertEqual(result.label, "Restored 0 items (0 new).", "restoring the backup just made must change nothing")

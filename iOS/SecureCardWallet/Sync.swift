@@ -377,16 +377,16 @@ struct SyncSection: View {
     var body: some View {
         Section {
             LabeledContent {
-                if sync.busy { ProgressView() } else { Text(sync.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet").foregroundStyle(.secondary) }
+                if sync.busy { ProgressView() } else { Text(sync.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet").foregroundStyle(.dim) }
             } label: { TileLabel("Sync across devices", systemImage: "arrow.triangle.2.circlepath.icloud.fill") }
             Button { Task { await sync.syncNow(store: store, account: account) } } label: { TileLabel("Sync now", systemImage: "arrow.clockwise") }
                 .disabled(sync.busy || sync.pausedRemotely).accessibilityIdentifier("syncNow")
-            if let note = sync.pausedNote(account) { Text(note).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("syncPausedNote") }
+            if let note = sync.pausedNote(account) { Text(note).font(.footnote).foregroundStyle(.dim).accessibilityIdentifier("syncPausedNote") }
             if sync.needsCode {
                 Button { enterCode = true } label: { TileLabel("Enter recovery code", systemImage: "key.fill") }
                     .sheet(isPresented: $enterCode) { SyncCodeSheet() }   // on its own button: SettingsExtras.swift says why
             }
-            if let s = sync.status { Text(s).font(.footnote).foregroundStyle(sync.needsCode ? .orange : .secondary) }
+            if let s = sync.status { Text(s).font(.footnote).foregroundStyle(sync.needsCode ? Ink.warning : Ink.secondary) }
         } header: { Text("Sync") } footer: {
             Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.")
         }
@@ -402,11 +402,11 @@ struct SyncPausedNote: View {
 
     var body: some View {
         if let note = sync.pausedNote(account) {
-            if inList { Section { label(note).themedRow() } } else { label(note).padding(14).appGlass(in: .rect(cornerRadius: 14)) }
+            if inList { Section { label(note).themedRow() } } else { label(note).padding(14).appGlass(in: .bigButton) }
         }
     }
     private func label(_ note: String) -> some View {
-        Label(note, systemImage: "pause.circle.fill").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        Label(note, systemImage: "pause.circle.fill").font(.footnote).foregroundStyle(.dim).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("syncPausedNote")
     }
 }
@@ -422,19 +422,18 @@ struct SyncCodeSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     TextField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $code).font(.body.monospaced())
                         .textInputAutocapitalization(.characters).autocorrectionDisabled().accessibilityIdentifier("syncCodeField")
                 } footer: { Text("Enter the recovery code from the device you set up first. This device will then use the same code.") }
-                if let error { Text(error).foregroundStyle(.orange) }
-            }
+                if let error { Text(error).foregroundStyle(.warning) }
+            }.themedRow() }
+            .themedForm()
             .navigationTitle("Recovery code").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Unlock") { Task { await unlock() } }.disabled(!RecoveryCode.isValid(code) || checking)
-                }
+                CancelItem { dismiss() }
+                DoneItem(title: "Unlock", disabled: !RecoveryCode.isValid(code) || checking) { Task { await unlock() } }
             }
         }
     }
@@ -461,18 +460,18 @@ struct RestoreFromSyncView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Image(systemName: "arrow.triangle.2.circlepath.icloud.fill").font(.system(size: 40)).foregroundStyle(.cyan)
+                Image(systemName: "arrow.triangle.2.circlepath.icloud.fill").font(.system(size: 40)).foregroundStyle(Ink.link)
                 Text("Welcome back").font(.title.bold())
-                Text("Your wallet is synced from another device. Enter your recovery code to unlock it here.").foregroundStyle(.secondary)
+                Text("Your wallet is synced from another device. Enter your recovery code to unlock it here.").foregroundStyle(.dim)
                 TextField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $code)
                     .font(.system(.body, design: .monospaced)).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    .padding(14).appGlass(in: .rect(cornerRadius: 14)).accessibilityIdentifier("restoreCodeField")
-                if let error { Text(error).foregroundStyle(.orange).font(.footnote) }
+                    .padding(14).appGlass(in: .fieldBox).accessibilityIdentifier("restoreCodeField")
+                if let error { Text(error).foregroundStyle(.warning).font(.footnote) }
                 Button {
                     guard sync.join(meta, code: code, account: account) else { error = "That code doesn't match your account."; return }
                     Task { await sync.syncNow(store: store, account: account) }
                 } label: { HStack { Spacer(); Text("Unlock").font(.headline); Spacer() }.frame(minHeight: 44) }
-                .buttonStyle(.glassProminent).disabled(!RecoveryCode.isValid(code))
+                .buttonStyle(.primary).disabled(!RecoveryCode.isValid(code))
                 Button("I lost my code — start fresh", role: .destructive) { confirmFresh = true }.font(.footnote)
             }
             .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
@@ -514,7 +513,7 @@ struct SignInMethodsSection: View {
                                 .confirmationDialog("Remove this sign-in method?", isPresented: Binding(get: { confirmRemove == p.id }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible) {
                                     Button("Remove", role: .destructive) { Task { await account.unlink(p.id) } }
                                 }
-                        } else { Text("Connected").foregroundStyle(.secondary) }
+                        } else { Text("Connected").foregroundStyle(.dim) }
                     } else if p.id == "apple.com" {
                         SignInWithAppleButton(.continue) { req in
                             nonce = AppleNonce.random(); req.requestedScopes = [.email]; req.nonce = AppleNonce.sha256(nonce)
@@ -527,7 +526,7 @@ struct SignInMethodsSection: View {
                     }
                 }
             }
-            if let m = account.linkMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
+            if let m = account.linkMessage { Text(m).font(.footnote).foregroundStyle(.dim) }
         } header: { Text("Sign-in methods") } footer: {
             Text("Connect more ways to sign in. They all open the same wallet, on any device. Android has no Apple sign-in and Windows uses email only, so add an email password before you move to one of those.")
         }
@@ -544,23 +543,22 @@ struct AddPasswordSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     TextField("Email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("New password", text: $password)
                     SecureField("Confirm password", text: $confirm)
                 } footer: { Text("At least 8 characters with letters and numbers.") }
-                if let e = account.errorMessage { Text(e).foregroundStyle(.orange) }
-            }
+                if let e = account.errorMessage { Text(e).foregroundStyle(.warning) }
+            }.themedRow() }
+            .themedForm()
             .navigationTitle("Email & password").navigationBarTitleDisplayMode(.inline)
             .onAppear { email = account.session?.email ?? ""; account.errorMessage = nil }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        guard password == confirm else { account.errorMessage = "Passwords don't match."; return }
-                        Task { if await account.linkPassword(email: email, password: password) { dismiss() } }
-                    }.disabled(password.isEmpty || account.busy)
+                CancelItem { dismiss() }
+                DoneItem(title: "Add", disabled: password.isEmpty || account.busy) {
+                    guard password == confirm else { account.errorMessage = "Passwords don't match."; return }
+                    Task { if await account.linkPassword(email: email, password: password) { dismiss() } }
                 }
             }
         }

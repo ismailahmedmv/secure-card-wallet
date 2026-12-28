@@ -30,8 +30,8 @@ struct AppIconPicker: View {
                         VStack(spacing: 8) {
                             Image("IconPreview-\(option.id)").resizable().scaledToFit()
                                 .frame(width: 76, height: 76)
-                                .clipShape(.rect(cornerRadius: 18))
-                                .overlay(RoundedRectangle(cornerRadius: 20).stroke(current == option.iconName ? Color.accentColor : .clear, lineWidth: 3).padding(-5))
+                                .clipShape(.panel)
+                                .overlay(RoundedRectangle(cornerRadius: 20).stroke(current == option.iconName ? Ink.link : .clear, lineWidth: 3).padding(-5))
                                 .shadow(color: option.colors[0].opacity(0.5), radius: 10, y: 6)
                             Text(option.id).font(.footnote.weight(current == option.iconName ? .semibold : .regular)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.5)
                         }
@@ -42,7 +42,7 @@ struct AppIconPicker: View {
                 }
             }
             .padding(24)
-            if let error { Text(error).font(.footnote).foregroundStyle(.orange).padding(.horizontal) }
+            if let error { Text(error).font(.footnote).foregroundStyle(.warning).padding(.horizontal) }
         }
         .background(AppBackground())
         .navigationTitle("App Icon")

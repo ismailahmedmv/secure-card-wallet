@@ -2,6 +2,7 @@ import SwiftUI
 import AuthenticationServices
 
 struct WelcomeView: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(AccountStore.self) private var account
     @State private var showEmail = false
     @State private var nonce = AppleNonce.random()
@@ -17,7 +18,7 @@ struct WelcomeView: View {
                 VStack(spacing: 8) {
                     Text("Secure Card Wallet").font(.largeTitle.bold()).multilineTextAlignment(.center)
                     Text("Your cards, passwords and notes —\nencrypted and backed up safely.")
-                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).foregroundStyle(.dim)
                 }
                 Spacer()
                 VStack(spacing: 12) {
@@ -28,8 +29,8 @@ struct WelcomeView: View {
                     } onCompletion: { result in
                         Task { await account.apple(result, rawNonce: nonce) }
                     }
-                    .signInWithAppleButtonStyle(.white)
-                    .frame(height: 54).clipShape(.capsule)
+                    .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
+                    .frame(height: 52).clipShape(.bigButton)
                     .accessibilityIdentifier("appleButton")
 
                     Button { Task { await account.google() } } label: {
@@ -38,21 +39,21 @@ struct WelcomeView: View {
                             Text("Continue with Google").font(.headline)
                         }.frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.glass).accessibilityIdentifier("googleButton")
+                    .buttonStyle(.panel).accessibilityIdentifier("googleButton")
 
                     Button { showEmail = true } label: {
                         Label("Continue with Email", systemImage: "envelope.fill").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.glass).accessibilityIdentifier("emailButton")
+                    .buttonStyle(.panel).accessibilityIdentifier("emailButton")
                 }
                 if account.busy { ProgressView() }
                 if let e = account.errorMessage, !showEmail {
-                    Text(e).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center)
+                    Text(e).font(.footnote).foregroundStyle(.warning).multilineTextAlignment(.center)
                 }
                 Text("Already use the app on another device? Sign in the same way here.")
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.footnote).foregroundStyle(.dim).multilineTextAlignment(.center)
                 Text("By continuing you agree to keep your recovery code safe. We can't read your data.")
-                    .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.caption2).foregroundStyle(.dim).multilineTextAlignment(.center)
             }
             .padding(28)
             .frame(maxWidth: 520)
@@ -87,8 +88,7 @@ struct EmailAuthView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker("", selection: $signUp) { Text("Create account").tag(true); Text("Sign in").tag(false) }
-                    .pickerStyle(.segmented).listRowBackground(Color.clear)
+                Segments(options: [("Create account", true), ("Sign in", false)], choice: $signUp).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 Section {
                     TextField("Email", text: $email).textContentType(LaunchArgs.uiTest ? nil : .username).keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("field.email")
@@ -97,9 +97,9 @@ struct EmailAuthView: View {
                         passwordField("Confirm password", text: $password2, content: .newPassword, id: "field.password2")
                     }
                 } footer: {
-                    if mismatch { Text("Passwords don't match.").foregroundStyle(.orange) }
+                    if mismatch { Text("Passwords don't match.").foregroundStyle(.warning) }
                     else if signUp { Text("At least 8 characters with letters and numbers.") }
-                }
+                }.themedRow()
                 Section {
                     Button {
                         Task { await account.email(signUp: signUp, email: email, password: password); if account.isSignedIn { dismiss() } }
@@ -111,13 +111,13 @@ struct EmailAuthView: View {
                     if !signUp {
                         Button("Forgot password?") { Task { if await account.resetPassword(email: email) { info = "Check your inbox for a reset link." } } }
                     }
-                }
-                if let e = account.errorMessage { Text(e).foregroundStyle(.orange).font(.footnote).accessibilityIdentifier("authError") }
-                if let info { Text(info).foregroundStyle(.green).font(.footnote) }
+                }.themedRow()
+                if let e = account.errorMessage { Text(e).foregroundStyle(.warning).font(.footnote).accessibilityIdentifier("authError").themedRow() }
+                if let info { Text(info).foregroundStyle(.good).font(.footnote).themedRow() }
             }
-            .scrollContentBackground(.hidden).background(AppBackground())
+            .themedForm()
             .navigationTitle(signUp ? "Create account" : "Sign in").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { CancelItem { dismiss() } }
             .onChange(of: signUp) { account.errorMessage = nil }
         }
     }
@@ -138,7 +138,7 @@ struct RecoveryFlowView: View {
             AppBackground()
             switch phase {
             case .checking:
-                VStack(spacing: 14) { ProgressView(); Text("Looking for your backup…").foregroundStyle(.secondary) }
+                VStack(spacing: 14) { ProgressView(); Text("Looking for your backup…").foregroundStyle(.dim) }
             case .unreachable:
                 VStack(spacing: 0) {
                     RetryView(symbol: "wifi.exclamationmark", title: "Couldn't reach the server",
@@ -181,36 +181,36 @@ struct RecoveryCreateView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Image(systemName: "key.horizontal.fill").font(.system(size: 40)).foregroundStyle(.yellow)
+                Image(systemName: "key.horizontal.fill").font(.system(size: 40)).foregroundStyle(.warning)
                 Text("Save your recovery code").font(.title.bold())
                 Text("Your backups are encrypted with this code. It's the only way to restore your cards on a new device — we can't reset it for you.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dim)
                 Text(code.split(separator: "-").enumerated().map { i, group in group + (i == 2 ? "-\n" : i == 5 ? "" : "-") }.joined())   // broken between its groups
                     .font(.system(.title2, design: .monospaced).weight(.semibold))
                     .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.3)
                     .accessibilityLabel(code)
                     .frame(maxWidth: .infinity).padding(.vertical, 20)
-                    .glassEffect(.regular.tint(.yellow.opacity(0.12)), in: .rect(cornerRadius: 20))
+                    .padding(.horizontal, 12).appGlass(in: .panel)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("recoveryCode").accessibilityValue(code)
                 HStack {
                     Button { UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: code]], options: [.expirationDate: Date().addingTimeInterval(120), .localOnly: true]); copied = true } label: {
                         Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    }.buttonStyle(.glass)
-                    ShareLink(item: "Secure Card Wallet recovery code: \(code)") { Label("Save…", systemImage: "square.and.arrow.up") }.buttonStyle(.glass)
+                    }.buttonStyle(.small)
+                    ShareLink(item: "Secure Card Wallet recovery code: \(code)") { Label("Save…", systemImage: "square.and.arrow.up") }.buttonStyle(.small)
                 }
-                Text("Write it down or save it in a password manager. Don't share it with anyone.").font(.footnote).foregroundStyle(.secondary)
+                Text("Write it down or save it in a password manager. Don't share it with anyone.").font(.footnote).foregroundStyle(.dim)
                 Toggle("I've saved my recovery code somewhere safe", isOn: $saved).accessibilityIdentifier("savedToggle")
                 if saved {
                     TextField("Type the last 4 characters to confirm", text: $verify)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        .padding(14).appGlass(in: .rect(cornerRadius: 14))
+                        .padding(14).appGlass(in: .fieldBox)
                         .accessibilityIdentifier("verifyField")
                 }
                 Button { account.storeRecoveryCode(code, confirmed: true) } label: {
                     Text("Continue").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.glassProminent).disabled(!(saved && verified))
+                .buttonStyle(.primary).disabled(!(saved && verified))
                 .accessibilityIdentifier("continueRecovery")
             }
             .padding(24).frame(maxWidth: 560)
@@ -235,19 +235,19 @@ struct RestoreFromBackupView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Image(systemName: "arrow.clockwise.icloud.fill").font(.system(size: 40)).foregroundStyle(.cyan)
+                Image(systemName: "arrow.clockwise.icloud.fill").font(.system(size: 40)).foregroundStyle(Ink.link)
                 Text("Restore your wallet").font(.title.bold())
                 Text("We found a backup in \(providerName) from \(date.formatted(date: .abbreviated, time: .shortened)) with \(count) items. Enter your recovery code to unlock it.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.dim)
                 TextField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $code)
                     .font(.system(.body, design: .monospaced)).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    .padding(14).appGlass(in: .rect(cornerRadius: 14))
+                    .padding(14).appGlass(in: .fieldBox)
                     .accessibilityIdentifier("restoreCodeField")
-                if let error { Text(error).foregroundStyle(.orange).font(.footnote) }
+                if let error { Text(error).foregroundStyle(.warning).font(.footnote) }
                 Button { Task { await restore() } } label: {
                     HStack { Spacer(); if backup.busy { ProgressView() } else { Text("Restore").font(.headline) }; Spacer() }.frame(minHeight: 44)
                 }
-                .buttonStyle(.glassProminent).disabled(!RecoveryCode.isValid(code) || backup.busy)
+                .buttonStyle(.primary).disabled(!RecoveryCode.isValid(code) || backup.busy)
                 Button("I lost my code — start fresh", role: .destructive) { confirmFresh = true }.font(.footnote)
             }
             .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)

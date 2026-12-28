@@ -26,13 +26,13 @@ final class AdaptiveLayoutTests: XCTestCase {
         let card = app.buttons["cardRow"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: patience))
         card.tap()
-        XCTAssertTrue(app.buttons["revealButton"].waitForExistence(timeout: patience), "detail column should show the card (card selected: \(card.isSelected))")
+        XCTAssertTrue(app.buttons["turnButton"].waitForExistence(timeout: patience), "detail column should show the card (card selected: \(card.isSelected))")
         XCTAssertTrue(card.exists, "list stays visible next to the detail")
     }
 
     func testOpenFirstSelectsInSplitView() {
         let app = launch(["-openFirst"])
-        XCTAssertTrue(app.buttons["revealButton"].waitForExistence(timeout: patience))
+        XCTAssertTrue(app.buttons["turnButton"].waitForExistence(timeout: patience))
         XCTAssertTrue(app.buttons["cardRow"].firstMatch.exists)
     }
 

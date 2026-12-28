@@ -24,17 +24,16 @@ struct LockView: View {
         VStack(spacing: small ? 12 : 24) {
             Spacer()
             if !small && !textSize.isAccessibilitySize {   // very large text needs the room
-                Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
-                    .frame(width: 96, height: 96).appGlass(in: .circle).accessibilityHidden(true)
+                ShieldTile(size: 84)
             }
             Text(title).font(.title2.bold()).foregroundStyle(.primary)
             Text(message.isEmpty ? (settingUp ? "Your PIN protects your encrypted vault" : " ") : message)
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .font(.footnote).foregroundStyle(.dim).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(minHeight: 18).padding(.horizontal, 24)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             HStack(spacing: 18) {
                 ForEach(0..<length, id: \.self) { i in
-                    Circle().fill(i < entry.count ? Color.primary : Color.primary.opacity(0.2)).frame(width: 14, height: 14)
+                    Circle().fill(i < entry.count ? Ink.link : Ink.text.opacity(0.2)).frame(width: 14, height: 14)
                 }
             }
             .accessibilityElement(children: .ignore).accessibilityLabel("\(entry.count) of \(length) digits entered")
@@ -101,7 +100,7 @@ struct LockView: View {
             Text(d).font(.system(size: 30, weight: .medium, design: .rounded)).frame(width: 76, height: 76).contentShape(Circle())
         }
         .buttonStyle(.plain).foregroundStyle(.primary)
-        .appGlass(in: .circle, interactive: true)
+        .appGlass(in: .circle)
         .keyboardShortcut(KeyEquivalent(Character(d)), modifiers: [])   // type the PIN on a Mac or iPad keyboard
         .accessibilityIdentifier("key.\(d)")
     }
@@ -176,21 +175,22 @@ struct ChangePINSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     SecureField("\(length) digits", text: $entry).keyboardType(.asciiCapableNumberPad).focused($focused).accessibilityIdentifier("changePINField")
                 } header: { Text(change.title) } footer: {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !change.message.isEmpty { Text(change.message).foregroundStyle(.orange) }
+                        if !change.message.isEmpty { Text(change.message).foregroundStyle(.warning) }
                         if change.step == .new {
                             Button(chosen == 4 ? "Use 6 digits instead" : "Use 4 digits instead") { chosen = chosen == 4 ? 6 : 4; entry = "" }.font(.footnote.weight(.semibold)).accessibilityIdentifier("pinLength")
                         }
                         if change.step == .current { Text("Forgot it? Sign out, then sign in again to set a new one.") }
                     }
                 }
-            }
+            }.themedRow() }
+            .themedForm()
             .navigationTitle("Change PIN").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { CancelItem { dismiss() } }
             .onAppear { focused = true; chosen = lock.pinLength }
             .onChange(of: entry) {
                 let full = length, pin = PINChange.digits(entry, most: full)

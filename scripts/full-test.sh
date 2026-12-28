@@ -10,7 +10,7 @@
 #   scripts/full-test.sh android-update  the live Android version, filled with cards, then updated to this one
 #   scripts/full-test.sh windows-update  the Windows version people have now, filled with cards, then opened by this one (on Windows)
 #   scripts/full-test.sh ios-pictures    pictures of every iPhone screen in every style ("ipad-pictures" for the iPad).
-#                                        "-refined" or "-clear" at the end does one of the two styles, and "-light" or "-dark" after that only half of it
+#                                        "-light" or "-dark" at the end does only Glass Light or Glass Dark
 #   scripts/full-test.sh ios             every iPhone button and setting, locking and random taps
 #   scripts/full-test.sh ios-update      the iPhone version people have now, filled with cards, then updated to this one
 #   scripts/full-test.sh ios-server      two iPhones and another person, with the real server rules on a local emulator
@@ -126,12 +126,11 @@ ui() { printf 'SecureCardWalletUITests/FullTest/%s\n' "$@"; }
 
 apple_pictures() {
   export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/$1-pictures"
-  local tests=() style mode
-  for style in Refined Clear; do for mode in Light Dark; do
-    case "$2" in *-refined*) [ $style = Refined ] || continue ;; *-clear*) [ $style = Clear ] || continue ;; esac
+  local tests=() mode
+  for mode in Light Dark; do
     case "$2" in *-light) [ $mode = Light ] || continue ;; *-dark) [ $mode = Dark ] || continue ;; esac
-    tests+=("test${style}Glass$mode")
-  done; done
+    tests+=("testGlass$mode")
+  done
   # A second try, because the simulator sometimes can't close the app on a busy computer. A real fault fails twice.
   # shellcheck disable=SC2046
   AGAIN="-retry-tests-on-failure -test-iterations 2" on_apple "$1" "$ROOT" $(ui "${tests[@]}")

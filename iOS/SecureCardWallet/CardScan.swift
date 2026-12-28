@@ -455,10 +455,10 @@ struct LiveScanSheet: View {
                 Text(mode == .card ? "Hold the front of your card inside the frame.\nNumbers are read on this device only."
                                    : "Point the camera at the card's barcode or QR code.")
                     .font(.callout).multilineTextAlignment(.center).padding(14)
-                    .appGlass(in: .rect(cornerRadius: 18)).padding(.bottom, 30).padding(.horizontal)
+                    .background(Ink.popup, in: .panel).padding(.bottom, 30).padding(.horizontal)
             }
             .navigationTitle(mode == .card ? "Scan Card" : "Scan Barcode").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { CancelItem { dismiss() } }
         }
     }
 }
@@ -521,10 +521,10 @@ struct ScanControls: View {
             }
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
-            if busy { HStack { ProgressView(); Text("Reading…").foregroundStyle(.secondary) } }
-            if let message { Label(message, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary) }
+            if busy { HStack { ProgressView(); Text("Reading…").foregroundStyle(.dim) }.themedRow() }
+            if let message { Label(message, systemImage: "info.circle").font(.footnote).foregroundStyle(.dim).themedRow() }
             if let hint = ScanControls.hardwareHint(kind: item.kind) {
-                Label(hint, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("scan.hint")
+                Label(hint, systemImage: "info.circle").font(.footnote).foregroundStyle(.dim).accessibilityIdentifier("scan.hint").themedRow()
             }
         } header: {
             Text(item.kind == .bankCard ? "Add faster" : "Scan")
@@ -588,6 +588,6 @@ struct ScanControls: View {
             Text(title).font(.caption.weight(.semibold))
         }
         .frame(maxWidth: .infinity, minHeight: 72)
-        .appGlass(in: .rect(cornerRadius: 18), interactive: true)
+        .foregroundStyle(Ink.link).appGlass(in: .bigButton).contentShape(.bigButton)
     }
 }

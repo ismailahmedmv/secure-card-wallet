@@ -88,7 +88,7 @@ private struct SigningOut: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(title, isPresented: $asking) {
-                Button("Sign out", role: .destructive) { Task { await saveAndLeave() } }.accessibilityIdentifier("confirmSignOut")
+                Button("Sign out", role: .destructive) { Task { await saveAndLeave() } }
                 Button("Cancel", role: .cancel) {}
             } message: { Text(message) }
             .alert("Your items aren't backed up", isPresented: $unsaved) {

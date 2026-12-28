@@ -116,14 +116,14 @@ final class SecureCardWalletUITests: XCTestCase {
         XCTAssertTrue(forgot.waitForExistence(timeout: 60)); forgot.tap()
         XCTAssertTrue(ask.waitForExistence(timeout: 60))
         XCTAssertTrue(ask.staticTexts.containing(NSPredicate(format: "label CONTAINS 'You need your recovery code'")).firstMatch.exists)
-        ask.buttons["Cancel"].tap()
+        ask.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 60))
         // UI tests have no sync and no backup, so it must ask again before it wipes anything.
         forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].firstMatch.tap()
-        XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Stay signed in"].tap()
+        XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Stay signed in"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 60)); XCTAssertFalse(app.navigationBars["My Cards"].exists)
         forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].firstMatch.tap()
-        XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Sign out anyway"].tap()
+        XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Sign out anyway"].firstMatch.tap()
         XCTAssertTrue(app.buttons["emailButton"].waitForExistence(timeout: 60))
     }
 

@@ -113,7 +113,7 @@ on_apple() {
     xcodebuild build-for-testing "${build[@]}" && "$ROOT/scripts/test.sh" settle "$simulator" &&
     xcodebuild test-without-building "${build[@]}" "${only[@]}" -parallel-testing-enabled NO \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 7200 -maximum-test-execution-time-allowance 7200 ${AGAIN:-}) 2>&1 | tee "$log" \
-    | { grep --line-buffered -E "^Simulator is ready|Test Case.*(passed|failed|skipped)|^AUDIT SERIOUS" || true; } || { grep -E "error:|Test Case.*(passed|failed|skipped)|^AUDIT|Testing failed" "$log" | grep -vE "^AUDIT note.*(Contrast|Dynamic Type)" | sort -u | sed -n 1,300p; tail -30 "$log"; return 1; }
+    | { grep --line-buffered -E "^Simulator is ready|^The Mac is still busy|Test Case.*(passed|failed|skipped)|^AUDIT SERIOUS" || true; } || { grep -E "error:|Test Case.*(passed|failed|skipped)|^AUDIT|Testing failed" "$log" | grep -vE "^AUDIT note.*(Contrast|Dynamic Type)" | sort -u | sed -n 1,300p; tail -30 "$log"; return 1; }
   grep -E "Test Case.*(passed|failed|skipped)|^AUDIT" "$log" | sort -u
   ! grep -q "Test Case.*skipped" "$log"
 }
@@ -135,7 +135,7 @@ apple_pictures() {
 ios() {
   export TEST_RUNNER_SCW_FULL_TEST=1 TEST_RUNNER_SCW_PICTURES="$RESULTS/iPhone-pictures"
   # shellcheck disable=SC2046
-  on_apple iPhone "$ROOT" $(ui testEveryButtonAndSetting testLocksWithASheetOpen testRandomTaps)
+  on_apple iPhone "$ROOT" $(ui ${1:-testEveryButtonAndSetting testLocksWithASheetOpen testRandomTaps})
 }
 ios_update() {
   local old; old="$(mktemp -d)/old"
@@ -162,6 +162,7 @@ case "${part#apple:}" in
   ios-pictures*)  apple_pictures iPhone "$part" ;;
   ipad-pictures*) apple_pictures iPad "$part" ;;
   ios)      ios ;;
+  ios-test*) ios "${part#*ios-}" ;;   # one of the three, after a fix
   ios-update) ios_update ;;
   ios-server) ios_server ;;
   ios-with-server) TEST_RUNNER_SCW_EMULATOR="$FIRESTORE_EMULATOR_HOST" on_apple iPhone "$ROOT" SecureCardWalletTests/TwoDevicesTests ;;

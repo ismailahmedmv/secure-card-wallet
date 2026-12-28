@@ -682,7 +682,7 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
                             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                 Text(f.label, fontSize = 12.sp, lineHeight = 1.4.em, color = Dim)
                                 Text(if (f.secret && !open) hidden(f.value) else f.value, fontSize = 16.sp, lineHeight = 1.4.em, fontWeight = FontWeight.Medium,
-                                    fontFamily = if (item.kind == ItemKind.PASSWORD && f.secret) FontFamily.Monospace else null, style = TextStyle(fontFeatureSettings = "tnum"))
+                                    fontFamily = if (item.kind == ItemKind.PASSWORD && f.secret) FontFamily.Monospace else null)
                             }
                             if (f.secret && bank) IconButton(onClick = { shown = if (open) shown - f.label else shown + f.label }) {
                                 Icon(if (open) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, (if (open) "Hide " else "Show ") + f.label, Modifier.size(22.dp), p.link)
@@ -745,7 +745,7 @@ private fun DigitsField(label: String, value: String, hint: String?, format: (St
         var at = 0; var passed = 0
         while (at < text.length && passed < before) { if (text[at].isDigit()) passed++; at++ }
         field = TextFieldValue(text, TextRange(at)); onChange(text)
-    }, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, textStyle = fieldStyle.copy(fontFeatureSettings = "tnum"), singleLine = true, cursorBrush = SolidColor(Accent),
+    }, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, textStyle = fieldStyle, singleLine = true, cursorBrush = SolidColor(Accent),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) { FormRow(label, hint, field.text.isEmpty(), focused, field = it) }
 }
 

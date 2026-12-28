@@ -192,10 +192,10 @@ struct SquareSwitchStyle: ToggleStyle {
                     RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white).frame(width: 24, height: 24).shadow(color: .black.opacity(0.25), radius: 1.5, y: 1).padding(3)
                 }
                 .animation(.easeInOut(duration: 0.18), value: configuration.isOn)
+                .opacity(enabled ? 1 : 0.4)
         }
         .contentShape(Rectangle())
         .onTapGesture { if enabled { configuration.isOn.toggle() } }
-        .opacity(enabled ? 1 : 0.4)
         .accessibilityRepresentation { Toggle(configuration).toggleStyle(.switch) }   // VoiceOver gets Apple's own switch
     }
 }

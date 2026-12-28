@@ -289,6 +289,7 @@ struct ItemDetailView: View {
         ScrollView {
             VStack(spacing: 14) {
                 Text(item.title).font(.title2.bold()).foregroundStyle(Ink.text).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // already large, and long words have to fit
                 switch item.kind {
                 case .bankCard:
                     TurningCard(item: item, turn: turn, showCode: shown.contains("CVV/CVC"))

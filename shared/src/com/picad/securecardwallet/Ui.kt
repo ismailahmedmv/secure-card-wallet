@@ -310,7 +310,7 @@ private fun BottomBar(tab: Int, onSelect: (Int) -> Unit) {
             Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(27.dp)).background(if (on) p.tab else Color.Transparent)
                 .clickable(role = Role.Tab) { onSelect(i) }.semantics { selected = on }, Arrangement.Center, Alignment.CenterHorizontally) {
                 Icon(icon, null, Modifier.size(24.dp), color)
-                TextThatFits(1.15f) { Text(label, color = color, fontSize = 11.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
+                TextThatFits(1.15f) { Box(Modifier.padding(horizontal = 7.dp)) { FittingText(label, 11, LocalTextStyle.current.merge(TextStyle(color, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))) } }
             }
         }
     }
@@ -399,7 +399,7 @@ private fun ItemRow(item: VaultItem, onClick: () -> Unit) {
         Spacer(Modifier.width(14.dp))
         Column {
             Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (item.kind == ItemKind.BANK_CARD && LISTS_SHOW_FULL_NUMBERS) FittingNumber(CardLogic.formatted(item.number), 16, TextStyle(Dim))
+            if (item.kind == ItemKind.BANK_CARD && LISTS_SHOW_FULL_NUMBERS) FittingText(CardLogic.formatted(item.number), 16, TextStyle(Dim))
             else Text(when (item.kind) {
                 ItemKind.BANK_CARD -> CardLogic.ending(item.number)
                 ItemKind.DISCOUNT_CARD -> item.number
@@ -505,8 +505,8 @@ fun TextThatFits(most: Float, content: @Composable () -> Unit) {
 
 /** One line of digits that gets smaller instead of losing its end: the last digits matter most. */
 @Composable
-private fun FittingNumber(number: String, size: Int, style: TextStyle) =
-    BasicText(number, maxLines = 1, softWrap = false, style = style, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = size.sp))
+private fun FittingText(text: String, size: Int, style: TextStyle) =
+    BasicText(text, maxLines = 1, softWrap = false, style = style, autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = size.sp))
 
 /** The picture of a card. In a list its name is on it; elsewhere the name stands above it. [preview] shows what is still missing. */
 @Composable
@@ -532,7 +532,7 @@ private fun BankFront(item: VaultItem, inList: Boolean, preview: Boolean) = Colu
     Chip()
     Spacer(Modifier.weight(1f))
     val number = if (inList && !LISTS_SHOW_FULL_NUMBERS) CardLogic.masked(item.number) else CardLogic.formatted(item.number)
-    FittingNumber(number.ifEmpty { if (preview) "•••• •••• •••• ••••" else "" }, 21, TextStyle(Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
+    FittingText(number.ifEmpty { if (preview) "•••• •••• •••• ••••" else "" }, 21, TextStyle(Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
         shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 3f)))   // raised, like on a real card
     Spacer(Modifier.weight(1f))
     Row(verticalAlignment = Alignment.Bottom) {
@@ -542,7 +542,7 @@ private fun BankFront(item: VaultItem, inList: Boolean, preview: Boolean) = Colu
                 Text(item.expiry.ifEmpty { "MM/YY" }, fontSize = 14.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold)
             }
             if (item.holder.isNotEmpty() || preview) Text(item.holder.ifEmpty { "Cardholder" }.uppercase(), fontSize = 13.sp, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!inList && (item.account.isNotEmpty() || preview)) FittingNumber(item.account.ifEmpty { "Account number" }, 13, TextStyle(Color.White, fontWeight = FontWeight.Medium))
+            if (!inList && (item.account.isNotEmpty() || preview)) FittingText(item.account.ifEmpty { "Account number" }, 13, TextStyle(Color.White, fontWeight = FontWeight.Medium))
         }
         Brand(item.number)
     }
@@ -565,7 +565,7 @@ private fun MemberFront(item: VaultItem) = Column(Modifier.fillMaxSize().padding
         Text("MEMBER", fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic)
     }
     Spacer(Modifier.weight(1f)); Icon(Icons.Rounded.QrCode2, null, Modifier.size(34.dp)); Spacer(Modifier.weight(1f))
-    FittingNumber(item.number, 19, TextStyle(Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold))
+    FittingText(item.number, 19, TextStyle(Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold))
     if (item.holder.isNotEmpty()) Text(item.holder.uppercase(), Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -575,7 +575,7 @@ private fun CardBack(item: VaultItem, showCode: Boolean) = Column(Modifier.fillM
     Spacer(Modifier.weight(1f))
     Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         @Composable fun Panel(label: String, modifier: Modifier, content: @Composable BoxScope.() -> Unit) = Column(modifier) {
-            Text(label, color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp, lineHeight = 1.4.em, maxLines = 1, softWrap = false); Spacer(Modifier.height(3.dp))
+            FittingText(label, 9, TextStyle(Color.White.copy(alpha = 0.85f), lineHeight = 1.4.em)); Spacer(Modifier.height(3.dp))
             Box(Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(6.dp)).background(Color.White), Alignment.Center, content = content)
         }
         Panel("SIGNATURE", Modifier.weight(1f)) {
@@ -649,7 +649,7 @@ fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, 
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = White))
         } }) { pad ->
             Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(item.title, Modifier.semantics { heading() }, fontSize = 24.sp, lineHeight = 1.25.em, fontWeight = FontWeight.Bold)
+                TextThatFits(1.3f) { Text(item.title, Modifier.semantics { heading() }, fontSize = 24.sp, lineHeight = 1.25.em, fontWeight = FontWeight.Bold) }   // already large, and long words have to fit
                 when (item.kind) {
                     ItemKind.BANK_CARD -> {
                         TurningCard(item, turn, "CVV/CVC" in shown)

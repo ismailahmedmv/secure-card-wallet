@@ -119,10 +119,10 @@ final class SecureCardWalletUITests: XCTestCase {
         ask.buttons["Cancel"].tap()
         XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 60))
         // UI tests have no sync and no backup, so it must ask again before it wipes anything.
-        forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].tap()
+        forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].firstMatch.tap()
         XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Stay signed in"].tap()
         XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 60)); XCTAssertFalse(app.navigationBars["My Cards"].exists)
-        forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].tap()
+        forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].firstMatch.tap()
         XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Sign out anyway"].tap()
         XCTAssertTrue(app.buttons["emailButton"].waitForExistence(timeout: 60))
     }

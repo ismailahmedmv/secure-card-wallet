@@ -34,8 +34,8 @@ private struct TwoSides<Front: View, Back: View>: View, Animatable {
     var body: some View {
         let away = CardTurn.showsBack(degrees)
         ZStack {
-            front.opacity(away ? 0 : 1).accessibilityHidden(away)
-            back.opacity(away ? 1 : 0).accessibilityHidden(!away).rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+            // Only the side that shows exists: a hidden one was still found by name, and every card in the list drew both.
+            if away { back.rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0)).transition(.identity) } else { front.transition(.identity) }
         }
         .rotation3DEffect(.degrees(degrees), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
     }

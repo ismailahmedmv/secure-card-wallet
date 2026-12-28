@@ -102,12 +102,11 @@ final class FullTest: XCTestCase {
 
         tap(app.buttons["Discount cards"]); app.buttons["addButton"].tap(); write("field.title", "Coffee Club"); write("field.number", "GYM004512"); app.buttons["saveButton"].tap()
         tap(app.staticTexts["Coffee Club"]); see("GYM004512"); find(app.buttons["Delete"]); tap(app.buttons["Delete"])
-        XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 4)); app.buttons.matching(identifier: "Delete").allElementsBoundByIndex.last?.tap()
-        see("No cards yet")
+        confirmDelete("Coffee Club"); see("No cards yet")
 
         app.tabBars.buttons["Notes"].tap(); app.buttons["addButton"].tap(); write("field.title", "Wi-Fi"); app.buttons["saveButton"].tap(); see("Wi-Fi")
         app.staticTexts["Wi-Fi"].swipeLeft(); tap(app.buttons["Delete"])
-        XCTAssertTrue(app.staticTexts["Delete \"Wi-Fi\"?"].waitForExistence(timeout: 4), "a swipe asks before it deletes"); app.buttons.matching(identifier: "Delete").allElementsBoundByIndex.last?.tap(); see("No notes")
+        confirmDelete("Wi-Fi"); see("No notes")
 
         app.tabBars.buttons["Cards"].tap(); tap(app.buttons["Bank cards"])
         app.swipeDown(); let search = app.searchFields.firstMatch; tap(search); search.typeText("zzz"); XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "zzz")).firstMatch.waitForExistence(timeout: 8), "says that nothing matches")
@@ -129,8 +128,10 @@ final class FullTest: XCTestCase {
     func testLocksWithASheetOpen() {
         open(["-resetPIN"]); pin("2580"); pin("2580"); see("My Cards")
         app.buttons["addButton"].tap(); write("field.title", "Half typed")
-        XCUIDevice.shared.press(.home)
-        for _ in 0..<60 where app.state == .runningForeground { sleep(1) }   // slow computers take a while
+        for _ in 0..<3 where app.state == .runningForeground {   // slow computers take a while, and can miss it
+            XCUIDevice.shared.press(.home)
+            for _ in 0..<40 where app.state == .runningForeground { sleep(1) }
+        }
         XCTAssertNotEqual(app.state, .runningForeground); sleep(5)
         // Look at these two pictures: nothing of the card may show in the app switcher or when someone comes back.
         let phone = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -171,7 +172,16 @@ final class FullTest: XCTestCase {
         app = XCUIApplication(); app.launchArguments = ["-uitest"] + args; app.launch()
         _ = app.wait(for: .runningForeground, timeout: 10); usleep(500_000)
     }
-    private func see(_ text: String, line: UInt = #line) { XCTAssertTrue(app.staticTexts[text].firstMatch.waitForExistence(timeout: 8) || app.navigationBars[text].exists, "not on screen: \(text)", line: line) }
+    private func see(_ text: String, line: UInt = #line) {
+        if app.staticTexts[text].firstMatch.waitForExistence(timeout: 12) || app.navigationBars[text].exists { return }
+        save("missing-\(line)"); XCTFail("not on screen: \(text)", line: line)
+    }
+    /// The question has a button with the same name as the one that asked it.
+    private func confirmDelete(_ title: String, line: UInt = #line) {
+        XCTAssertTrue(app.staticTexts["Delete \"\(title)\"?"].waitForExistence(timeout: 12), "asks before it deletes", line: line); sleep(1)
+        guard let yes = app.buttons.matching(identifier: "Delete").allElementsBoundByIndex.last(where: { $0.isHittable }) else { save("no-delete-\(line)"); XCTFail("no Delete in the question", line: line); return }
+        yes.tap()
+    }
     private func tap(_ e: XCUIElement, line: UInt = #line) {
         guard e.firstMatch.waitForExistence(timeout: 6) else { XCTFail("nothing to tap: \(e)", line: line); return }
         for _ in 0..<20 where !e.firstMatch.isHittable { usleep(200_000) }   // a screen may still be sliding in. What stays covered fails below.
@@ -186,13 +196,15 @@ final class FullTest: XCTestCase {
     private func find(_ e: XCUIElement) { for _ in 0..<14 where !(e.firstMatch.exists && e.firstMatch.isHittable) { app.swipeUp(velocity: .slow) } }
     private func cancel() { tap(app.buttons["Cancel"]); usleep(500_000) }
     private func pin(_ digits: String) { for d in digits { tap(app.buttons["key.\(d)"]) } }
-    private func write(_ field: String, _ text: String) {
+    private func write(_ field: String, _ text: String, line: UInt = #line) {
         let f = app.textFields[field].firstMatch; tap(f)
         // The keyboard can move the field away from under the tap on a slow computer. Tap again, like a person would.
         for n in 1...30 where f.value(forKey: "hasKeyboardFocus") as? Bool != true { usleep(200_000); if n % 10 == 0 { f.tap() } }
         let old = f.value as? String ?? ""
         if !old.isEmpty, old != f.placeholderValue { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count)) }
         f.typeText(text)
+        let typed = f.value as? String
+        if typed != text { save("typed-\(line)"); XCTFail("typed \(text), but \(field) says \(typed ?? "nothing")", line: line) }
     }
     private func save(_ name: String) {
         guard let folder = env["SCW_PICTURES"] else { return }

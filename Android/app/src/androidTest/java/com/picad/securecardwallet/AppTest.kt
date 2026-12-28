@@ -21,6 +21,7 @@ import com.google.android.apps.common.testing.accessibility.framework.integratio
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.not
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -62,6 +63,19 @@ class AppTest {
         for (way in listOf(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)) {
             runOnUiThread { activity!!.requestedOrientation = way }; Thread.sleep(2500); waitForIdle(); see("Half typed"); see("New Bank Card")
         }
+    } } }
+
+    /** Someone who comes back soon goes on where they were, without the PIN. Only what was revealed is hidden again. */
+    @Test fun aQuickReturnNeedsNoPin() { seed(); app { hands().run {
+        fun leaveAndComeBack() {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+            repeat(30) { if (activity!!.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) Thread.sleep(500) }
+            assertFalse("the app left the screen", activity!!.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+            ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            repeat(60) { if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) Thread.sleep(500) }; waitForIdle()
+        }
+        pin("2580"); tap("Everyday Visa"); tapIcon("Show CVV/CVC"); tapIcon("Show PIN"); see("4821"); leaveAndComeBack(); seeIcon("Show PIN"); seeIcon("Show CVV/CVC"); assertFalse(sees("4821")); assertFalse(sees("Enter PIN")); back()
+        tapTag("addButton"); type("Card name", "Half typed"); leaveAndComeBack(); see("Half typed"); assertFalse(sees("Enter PIN"))
     } } }
 
     /** Which part of the screen a result is about. The library keeps it one or two steps away, under names that differ between versions. */

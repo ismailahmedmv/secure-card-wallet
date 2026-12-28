@@ -1,5 +1,6 @@
 package com.picad.securecardwallet
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,8 +104,11 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
     }
 }
 
+/** [LockManager.timesLeft], for the screens that hide what was revealed when the app is left. */
+val LocalTimesLeft = compositionLocalOf { 0 }
+
 /** [uptime]: milliseconds since the device started, including sleep. */
-class LockManager(private val prefs: Prefs, uptime: () -> Long) {
+class LockManager(private val prefs: Prefs, private val uptime: () -> Long) {
     var unlocked by mutableStateOf(false)
     /** "Change PIN" is open. The old PIN keeps working until the new one is confirmed. */
     var changingPin by mutableStateOf(false)
@@ -139,4 +143,17 @@ class LockManager(private val prefs: Prefs, uptime: () -> Long) {
     }
     fun resetPin() { prefs.edit().remove("pin.salt").remove("pin.hash").remove("pin.length").apply() }
     fun lock() { unlocked = false; changingPin = false }
+
+    private var leftAt: Long? = null
+    /** Goes up each time the app leaves the screen, so that what was revealed is hidden again. */
+    var timesLeft by mutableIntStateOf(0); private set
+    /** The app left the screen. It stays open for people who come back soon. */
+    fun leave() { leftAt = uptime(); timesLeft++ }
+    /** The app is on screen again. Locks it after [AWAY_LIMIT_MS], and returns whether it did. */
+    fun comeBack(): Boolean {
+        val left = leftAt ?: return false
+        leftAt = null
+        return (uptime() - left >= AWAY_LIMIT_MS).also { if (it) lock() }
+    }
+    companion object { const val AWAY_LIMIT_MS = 5 * 60_000L }
 }

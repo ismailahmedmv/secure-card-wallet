@@ -104,6 +104,18 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertTrue(l.verify("2468")); XCTAssertEqual(l.failedAttempts, 0)
         l.resetPIN(); XCTAssertFalse(l.hasPIN)
     }
+    func testAQuickReturnNeedsNoScan() {
+        let l = LockManager(), limit = LockManager.awayLimit
+        XCTAssertEqual(limit, 300)
+        l.isUnlocked = true; l.comeBack(uptime: 9_000); XCTAssertTrue(l.isUnlocked, "nothing to come back from")
+        l.leave(uptime: 1_000); l.comeBack(uptime: 1_000 + limit - 1); XCTAssertTrue(l.isUnlocked)
+        l.comeBack(uptime: 9_000); XCTAssertTrue(l.isUnlocked, "time inside the app doesn't count")
+        l.leave(uptime: 1_300); l.comeBack(uptime: 1_300 + limit - 1); XCTAssertTrue(l.isUnlocked, "each visit elsewhere counts by itself")
+        XCTAssertEqual(l.timesLeft, 2, "what was revealed is hidden each time")
+        l.leave(uptime: 2_000); l.comeBack(uptime: 2_000 + limit); XCTAssertFalse(l.isUnlocked)
+        l.isUnlocked = true; l.lock(); l.leave(uptime: 3_000); l.comeBack(uptime: 3_001); XCTAssertFalse(l.isUnlocked, "\"Lock now\" stays locked")
+        XCTAssertFalse(LockManager().isUnlocked, "a fresh start is locked")
+    }
     func testStoreCRUD() {
         let s = VaultStore(inMemory: true, seed: false)
         XCTAssertTrue(s.items.isEmpty)

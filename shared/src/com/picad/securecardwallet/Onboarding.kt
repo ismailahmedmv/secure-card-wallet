@@ -277,7 +277,7 @@ fun BackupSettings(account: AccountStore, backup: BackupManager, store: VaultSto
                     row: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, Color, (@Composable () -> Unit), (() -> Unit)?) -> Unit,
                     section: @Composable (String, @Composable ColumnScope.() -> Unit) -> Unit) {
     val scope = rememberCoroutineScope(); val platform = LocalPlatform.current
-    var showCode by remember { mutableStateOf(false) }; var restoreMsg by remember { mutableStateOf<String?>(null) }
+    var showCode by remember(LocalTimesLeft.current) { mutableStateOf(false) }; var restoreMsg by remember { mutableStateOf<String?>(null) }
     section(if (google.available) "Encrypted backup" else "Recovery") {
         if (google.available) {
             row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { NamedSwitch("Google Drive", backup.driveOn, Modifier.testTag("toggle.drive")) { on ->

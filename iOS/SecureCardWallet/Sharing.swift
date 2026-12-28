@@ -428,6 +428,7 @@ struct SentView: View {
 }
 
 struct ReceivedShareView: View {
+    @Environment(LockManager.self) private var lock
     @Environment(ShareCenter.self) private var shares
     @Environment(AccountStore.self) private var account
     @Environment(VaultStore.self) private var store
@@ -472,6 +473,7 @@ struct ReceivedShareView: View {
                 Text("From \(share.fromEmail)").font(.footnote).foregroundStyle(.secondary)
             }.padding()
         }
+        .onChange(of: lock.timesLeft) { reveal = false }
         .background(AppBackground())
         .navigationTitle(share.once ? "One-time view" : "Shared with you").navigationBarTitleDisplayMode(.inline)
         .task {

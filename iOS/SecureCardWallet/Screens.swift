@@ -252,6 +252,7 @@ struct ItemRow: View {
 struct Field: Identifiable { let label: String; let value: String; let secret: Bool; var id: String { label } }
 
 struct ItemDetailView: View {
+    @Environment(LockManager.self) private var lock
     @Environment(VaultStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -274,6 +275,7 @@ struct ItemDetailView: View {
                 ContentUnavailableView("Item deleted", systemImage: "trash")
             }
         }
+        .onChange(of: lock.timesLeft) { reveal = false }
         .background(AppBackground())
         .overlay(alignment: .bottom) {
             if let toast {

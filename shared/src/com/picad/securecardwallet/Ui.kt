@@ -100,7 +100,7 @@ fun cardBrush(i: Int) = Brush.linearGradient(CardGradients[Math.floorMod(i, Card
 fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup: BackupManager, google: GoogleAuthorizer, sync: SyncManager, shares: ShareCenter, theme: ThemeSettings, onBiometric: () -> Unit) {
     val palette = rememberPalette(theme)
     LocalPlatform.current.WindowChrome(palette)
-    CompositionLocalProvider(LocalPalette provides palette, LocalThemeSettings provides theme) {
+    CompositionLocalProvider(LocalPalette provides palette, LocalThemeSettings provides theme, LocalTimesLeft provides lock.timesLeft) {
     MaterialTheme(colorScheme = palette.scheme, shapes = ThemeShapes) {
         CompositionLocalProvider(LocalContentColor provides palette.ink) {
             val platform = LocalPlatform.current
@@ -630,8 +630,8 @@ private fun TurningCard(item: VaultItem, turn: CardTurn, showCode: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
-    var reveal by remember { mutableStateOf(false) }   // a password or a note
-    var shown by remember { mutableStateOf(emptySet<String>()) }   // the CVV and the PIN of a card, each on its own
+    var reveal by remember(LocalTimesLeft.current) { mutableStateOf(false) }   // a password or a note
+    var shown by remember(LocalTimesLeft.current) { mutableStateOf(emptySet<String>()) }   // the CVV and the PIN of a card, each on its own
     var confirm by remember { mutableStateOf(false) }
     val platform = LocalPlatform.current; val p = LocalPalette.current
     val snack = remember { SnackbarHostState() }

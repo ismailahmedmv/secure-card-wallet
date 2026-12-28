@@ -624,7 +624,8 @@ private fun TurningCard(item: VaultItem, turn: CardTurn, showCode: Boolean, modi
     CardFace(item, modifier.onSizeChanged { width = it.width }
         .draggable(rememberDraggableState { turn.drag(it * 180 / width) }, Orientation.Horizontal, onDragStopped = { turn.release(it * 180 / width) })
         .graphicsLayer { rotationY = turn.degrees + if (turn.back) 180 else 0; cameraDistance = 12 * density }   // the back is drawn the right way round
-        .clickable(onClickLabel = if (turn.turned) "Show front" else "Show back") { turn.flip() }.testTag("card"), back = turn.back, showCode = showCode)
+        .clickable(null, null, onClickLabel = if (turn.turned) "Show front" else "Show back") { turn.flip() }   // no highlight: it would have square corners
+        .testTag("card"), back = turn.back, showCode = showCode)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

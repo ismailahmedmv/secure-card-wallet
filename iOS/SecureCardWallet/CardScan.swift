@@ -510,6 +510,7 @@ struct ScanControls: View {
                 if LiveCardScanner.isAvailable {
                     scanButton(mode == .card ? "Camera" : "Barcode", mode == .card ? "camera.viewfinder" : "barcode.viewfinder") { live = true }
                         .accessibilityIdentifier("scan.camera")
+                        .sheet(isPresented: $live) { LiveScanSheet(mode: mode) { apply($0) } }
                 }
                 PhotosPicker(selection: $photo, matching: .images) {
                     tile("Photo", "photo.on.rectangle")
@@ -531,7 +532,6 @@ struct ScanControls: View {
             Text(item.kind == .bankCard ? "Scanning happens on this device. CVV and PIN are never read — add them yourself if you want them stored."
                                         : "Scan the barcode or take a photo of the card.")
         }
-        .sheet(isPresented: $live) { LiveScanSheet(mode: mode) { apply($0) } }
         .onChange(of: photo) { _, new in
             guard let new else { return }
             busy = true; message = nil

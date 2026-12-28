@@ -108,14 +108,15 @@ struct BackupSection: View {
                 Task { await backup.backupNow(items: store.items, uid: s.uid, code: code) }
             } label: { HStack { TileLabel("Back up now", systemImage: "arrow.up.circle.fill"); Spacer(); if backup.busy { ProgressView() } } }
                 .disabled(backup.busy).accessibilityIdentifier("backupNow")
+            // Each opens from its own button, for the reason given at "Sign out".
             Button { showRestore = true } label: { TileLabel("Restore from backup", systemImage: "arrow.down.circle.fill") }.accessibilityIdentifier("restoreBackup")
-            Button { Task { if await Self.authenticate() { showCode = true } } } label: { TileLabel("View recovery code", systemImage: "key.horizontal.fill") }
+                .sheet(isPresented: $showRestore) { RestoreSheet() }
+            Button { Task { if await Self.authenticate() { showCode = true } } } label: { TileLabel("View recovery code", systemImage: "key.horizontal.fill") }.accessibilityIdentifier("viewRecoveryCode")
+                .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
             if let status = backup.status { Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("backupStatus") }
         } header: { Text("Encrypted backup") } footer: {
             Text(backup.lastBackup.map { "Last backup \($0.formatted(.relative(presentation: .named))). " } ?? "" ) + Text("Backups are end-to-end encrypted with your recovery code and update automatically when you make changes.")
         }
-        .sheet(isPresented: $showRestore) { RestoreSheet() }
-        .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
         .disabled(account.deleting)
     }
 

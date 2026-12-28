@@ -376,12 +376,12 @@ struct SyncSection: View {
             if let note = sync.pausedNote(account) { Text(note).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("syncPausedNote") }
             if sync.needsCode {
                 Button { enterCode = true } label: { TileLabel("Enter recovery code", systemImage: "key.fill") }
+                    .sheet(isPresented: $enterCode) { SyncCodeSheet() }   // on its own button: SettingsExtras.swift says why
             }
             if let s = sync.status { Text(s).font(.footnote).foregroundStyle(sync.needsCode ? .orange : .secondary) }
         } header: { Text("Sync") } footer: {
             Text("Your cards sync end-to-end encrypted between all your devices signed in to this account. Only your recovery code can unlock them.")
         }
-        .sheet(isPresented: $enterCode) { SyncCodeSheet() }
     }
 }
 
@@ -503,6 +503,9 @@ struct SignInMethodsSection: View {
                     if linked {
                         if account.providers.count > 1 {
                             Button("Remove", role: .destructive) { confirmRemove = p.id }.buttonStyle(.borderless).font(.callout)
+                                .confirmationDialog("Remove this sign-in method?", isPresented: Binding(get: { confirmRemove == p.id }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible) {
+                                    Button("Remove", role: .destructive) { Task { await account.unlink(p.id) } }
+                                }
                         } else { Text("Connected").foregroundStyle(.secondary) }
                     } else if p.id == "apple.com" {
                         SignInWithAppleButton(.continue) { req in
@@ -512,6 +515,7 @@ struct SignInMethodsSection: View {
                     } else {
                         Button("Add") { if p.id == "google.com" { Task { await account.linkGoogle() } } else { addPassword = true } }
                             .buttonStyle(.borderless).accessibilityIdentifier("link.\(p.id)")
+                            .sheet(isPresented: Binding(get: { addPassword && p.id == "password" }, set: { addPassword = $0 })) { AddPasswordSheet() }
                     }
                 }
             }
@@ -520,10 +524,6 @@ struct SignInMethodsSection: View {
             Text("Connect more ways to sign in. They all open the same wallet, on any device.")
         }
         .task { await account.refreshProviders() }
-        .sheet(isPresented: $addPassword) { AddPasswordSheet() }
-        .confirmationDialog("Remove this sign-in method?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { if let id = confirmRemove { Task { await account.unlink(id) } } }
-        }
     }
 }
 

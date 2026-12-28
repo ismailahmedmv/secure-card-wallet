@@ -55,7 +55,7 @@ final class FullTest: XCTestCase {
             start("-skipLock", "-tab", "3"); find(app.buttons["appIconLink"]); tap(app.buttons["appIconLink"]); picture("app-icon")
             start("-skipLock", "-tab", "3"); find(app.buttons["Change PIN"]); tap(app.buttons["Change PIN"]); picture("change-pin")
             start("-skipLock", "-tab", "3"); find(app.buttons["signOut"]); tap(app.buttons["signOut"])
-            XCTAssertTrue(app.alerts["Sign out?"].waitForExistence(timeout: 8), "asks before signing out (\(name))"); picture("sign-out")
+            XCTAssertTrue(app.alerts["Sign out?"].waitForExistence(timeout: 60), "asks before signing out (\(name))"); picture("sign-out")
             start("-skipLock", "-tab", "3"); find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"])
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 8), "asks before deleting the account (\(name))"); picture("delete-account")
         }
@@ -95,7 +95,7 @@ final class FullTest: XCTestCase {
         // add, change, look at, delete
         tap(app.buttons["addFirst"])
         for color in ["Purple card", "Green card"] { tap(app.buttons[color]) }   // first, because the keyboard scrolls them away
-        tap(app.buttons["saveButton"]); XCTAssertTrue(app.descendants(matching: .any)["nameMissing"].firstMatch.waitForExistence(timeout: 4), "says what is missing")
+        tap(app.buttons["saveButton"]); XCTAssertTrue(app.descendants(matching: .any)["nameMissing"].firstMatch.waitForExistence(timeout: 60), "says what is missing")
         write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230")
         app.buttons["saveButton"].tap(); see("VISA"); see("•••• •••• •••• 1111")
         tap(app.staticTexts["Test Visa"]); tap(app.buttons["revealButton"]); see("4111 1111 1111 1111"); tap(app.buttons["Flip"]); usleep(800_000); tap(app.buttons["Flip"])

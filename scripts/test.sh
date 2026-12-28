@@ -56,12 +56,14 @@ sys.exit("No " + sys.argv[1] + " simulator found. Install one in Xcode > Setting
 settle() {
   xcrun simctl bootstatus "$1" -b > /dev/null
   local limit=$((8 * $(sysctl -n hw.ncpu))) load _
-  for _ in $(seq 40); do   # 10 minutes at most
+  for _ in $(seq 100); do   # 25 minutes at most
     load="$(sysctl -n vm.loadavg | awk '{ print int($2) }')"
     [ "$load" -ge "$limit" ] || break
     sleep 15
   done
-  echo "Simulator is ready (load $load)."
+  if [ "$load" -lt "$limit" ]; then echo "Simulator is ready (load $load)."; return; fi
+  echo "The Mac is still busy (load $load), so tests may fail because the app starts too slowly. Busiest programs:"
+  ps -Aro %cpu=,comm= | sed -n 1,8p
 }
 
 # What each failed UI test did, with the time of every step.
@@ -72,13 +74,15 @@ failed_steps() {
   grep -E -A3 "^(Testing failed|Failing tests):|Restarting after|exceeded execution time|: error: " "$1" | cut -c1-500 | head -40 || true
 }
 
-# ios_tests <iPhone|iPad> <unit|ui|layout|all>
+# ios_tests <iPhone|iPad> <unit|ui|layout|unit-layout|all>
 ios_tests() {
   local device="$1" suite="$2" only=()
   case "$suite" in
     unit)   only=(-only-testing:SecureCardWalletTests) ;;
     ui)     only=(-only-testing:SecureCardWalletUITests) ;;
     layout) only=(-only-testing:SecureCardWalletUITests/AdaptiveLayoutTests) ;;
+    # In one go, because a second build beside a running simulator is very slow on GitHub's Macs.
+    unit-layout) only=(-only-testing:SecureCardWalletTests -only-testing:SecureCardWalletUITests/AdaptiveLayoutTests) ;;
   esac
   [ "$(uname)" = Darwin ] || { echo "iOS tests need a Mac; skipping."; return 0; }
   echo "==> $device tests: $suite"
@@ -129,11 +133,11 @@ case "$what" in
   ios)         ios_tests iPhone all ;;
   ios-unit)    ios_tests iPhone unit ;;
   ios-ui)      ios_tests iPhone ui ;;
-  ipad)        ios_tests iPad unit; ios_tests iPad layout ;;
+  ipad)        ios_tests iPad unit-layout ;;
   ipad-unit)   ios_tests iPad unit ;;
   ipad-layout) ios_tests iPad layout ;;
   mac)         mac_build ;;
-  all)         android; ios_tests iPhone all; ios_tests iPad unit; ios_tests iPad layout; mac_build ;;
+  all)         android; ios_tests iPhone all; ios_tests iPad unit-layout; mac_build ;;
   *) echo "Usage: $0 [all|android|ios|ios-unit|ios-ui|ipad|ipad-unit|ipad-layout|mac]" >&2; exit 2 ;;
 esac
 echo "==> All requested tests passed"

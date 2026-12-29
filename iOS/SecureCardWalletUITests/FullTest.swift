@@ -65,7 +65,9 @@ final class FullTest: XCTestCase {
         if [.searchField, .textField, .secureTextField].contains(element.elementType) || element.label == "Cancel" { return true }
         return ["App Icon", "Options", "Enter your current PIN", "Forgot it? Sign out, then sign in again to set a new one.", "This device can't scan live. Choose a photo of the card instead.",
                 // whole in the pictures of 2026-12-29: a row of Settings, the welcome screen, the generator's button and the PIN screens
-                "Restore from backup", "Secure Card Wallet", "Use",
+                "Restore from backup", "Expiring / expired cards", "Secure Card Wallet", "Use",
+                // the dots of a hidden value, and an address on two lines
+                "Hidden", "alex@example.com",
                 "Create a PIN", "Your PIN protects your encrypted vault", "Use 6 digits instead", "Enter PIN", "Forgot PIN?",
                 // one line on purpose: the whole text is on the next screen
                 "Network: Home-5G", "No. A1234567 · Expires 2031-04-30",

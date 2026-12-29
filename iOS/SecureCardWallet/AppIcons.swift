@@ -20,7 +20,8 @@ struct AppIconOption: Identifiable, Hashable {
 struct AppIconPicker: View {
     @State private var current: String? = UIApplication.shared.alternateIconName
     @State private var error: String?
-    private let columns = [GridItem(.adaptive(minimum: 84), spacing: 18)]
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var columns: [GridItem] { [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 100 : 84), spacing: 18)] }   // room for the names in large text
 
     var body: some View {
         ScrollView {

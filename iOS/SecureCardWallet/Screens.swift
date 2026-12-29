@@ -211,15 +211,18 @@ struct SplitDetail: View {
     let kind: ItemKind
 
     var body: some View {
-        if let itemID {
-            ItemDetailView(itemID: itemID).id(itemID)
-        } else {
-            ContentUnavailableView("Nothing selected", systemImage: kind.symbol,
-                                   description: Text("Choose an item from the list to see its details."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppBackground())
-                .accessibilityIdentifier("splitPlaceholder")
+        Group {
+            if let itemID {
+                ItemDetailView(itemID: itemID).id(itemID)
+            } else {
+                ContentUnavailableView("Nothing selected", systemImage: kind.symbol,
+                                       description: Text("Choose an item from the list to see its details."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppBackground())
+                    .accessibilityIdentifier("splitPlaceholder")
+            }
         }
+        .containerBackground(for: .navigationSplitView) { AppBackground() }   // behind both columns, or a white or black strip stays at the top of the screen
     }
 }
 

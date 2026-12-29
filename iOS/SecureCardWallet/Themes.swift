@@ -125,7 +125,7 @@ struct PrimaryButtonStyle: ButtonStyle {
 struct PanelButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).multilineTextAlignment(.center)
+        configuration.label.font(.headline).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)   // large text goes on a second line, also when the screen is full
             .foregroundStyle(configuration.role == .destructive ? Ink.danger : Ink.text)
             .padding(.horizontal, 20).padding(.vertical, 4).frame(minHeight: 50)
             .appGlass(in: .bigButton).contentShape(.bigButton)

@@ -20,6 +20,7 @@ android {
         // scripts/release.sh sets both for builds that leave this computer. 3 is the release of December 2026.
         versionCode = providers.environmentVariable("BUILD_NUMBER").orNull?.toInt() ?: 3
         versionName = providers.environmentVariable("APP_VERSION").orNull?.ifBlank { null } ?: "1.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Sentry DSN for crash reports (send-only, safe to commit). Empty = reporting off.
         buildConfigField("String", "SENTRY_DSN", "\"https://0e25efb749c6c089f066fd34ba7e510e@o4512606591647744.ingest.us.sentry.io/4512606595252224\"")
     }
@@ -56,6 +57,7 @@ android {
     sourceSets {
         getByName("main").java.srcDir("../../shared/src")
         getByName("test").java.srcDir("../../shared/test")
+        getByName("androidTest").java.srcDir("../../shared/uitest")
     }
     // Android Lint (run by scripts/check.sh). Old findings live in lint-baseline.xml,
     // so only new problems fail; accessibility and security checks are errors.
@@ -87,4 +89,10 @@ dependencies {
     implementation("io.sentry:sentry-android-core:8.68.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213")
+    // The whole app on an emulator (scripts/full-test.sh android)
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.06.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.espresso:espresso-intents:3.6.1")
+    androidTestImplementation("com.google.android.apps.common.testing.accessibility.framework:accessibility-test-framework:4.1.1")
 }

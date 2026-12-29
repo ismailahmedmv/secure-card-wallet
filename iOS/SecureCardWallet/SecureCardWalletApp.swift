@@ -36,6 +36,7 @@ struct SecureCardWalletApp: App {
         _shares = State(initialValue: ShareCenter(disabled: ui))
         if !ui { GoogleAuth.configure(); Task { await RemoteSwitches.refresh(); sync.switchesRead() } }
         let l = LockManager()
+        PrivacyCover.shared.start()
         if LaunchArgs.all.contains("-resetPIN") { l.resetPIN() }
         if LaunchArgs.all.contains("-skipLock") { l.isUnlocked = true }
         _lock = State(initialValue: l)
@@ -47,7 +48,9 @@ struct SecureCardWalletApp: App {
                 .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
         }
         .onChange(of: phase) { _, p in
-            if p == .background && !LaunchArgs.all.contains("-skipLock") { lock.lock() }
+            guard p == .background, !LaunchArgs.all.contains("-skipLock") else { return }
+            var atOnce = Transaction(); atOnce.disablesAnimations = true   // an open card must not still be fading out when someone comes back
+            withTransaction(atOnce) { lock.lock() }
         }
     }
 }
@@ -60,7 +63,6 @@ struct RootView: View {
     @Environment(SyncManager.self) private var sync
     @Environment(ShareCenter.self) private var shares
     @Environment(\.scenePhase) private var phase
-    @AppStorage("hideOnSwitch") private var privacyBlur = true
     @Environment(\.colorScheme) private var systemScheme
     private var effectiveScheme: ColorScheme { ThemeSettings.shared.mode.scheme ?? systemScheme }
 
@@ -76,9 +78,6 @@ struct RootView: View {
             else if !account.isSignedIn { WelcomeView().transition(.opacity) }
             else if !account.recoveryReady { RecoveryFlowView().transition(.opacity) }
             else if lock.isUnlocked { MainTabs().transition(.opacity) } else { LockView().transition(.opacity) }
-            if privacyBlur && phase == .background {
-                AppBackground().overlay(Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(.tint))
-            }
         }
         .animation(.easeInOut(duration: 0.25), value: lock.isUnlocked)
         .animation(.easeInOut(duration: 0.25), value: account.isSignedIn)
@@ -87,7 +86,7 @@ struct RootView: View {
         .onChange(of: phase, initial: true) { retry() }
         .onChange(of: store.items) {
             backup.scheduleAutoBackup(store: store, account: account, sync: sync)
-            sync.schedule(store: store, account: account)
+            if store.items != sync.settled { sync.schedule(store: store, account: account) }   // not again for what sync itself brought
         }
         .task(id: "\(phase == .active)-\(account.recoveryReady)-\(account.session?.uid ?? "")") {
             // Pull changes from other devices when the app is opened, then every 5 minutes. Each sync reads every item,
@@ -109,6 +108,35 @@ struct RootView: View {
         store.retryLoad()
         if !store.unavailable { account.reload() }
     }
+}
+
+/// Covers the app, with any open sheet, before iOS takes the picture for the app switcher. A view inside the app would stay behind its sheets.
+@MainActor final class PrivacyCover: NSObject {
+    static let shared = PrivacyCover()
+    private(set) var covers: [ObjectIdentifier: UIWindow] = [:]
+    static var isOn: Bool { UserDefaults.standard.object(forKey: "hideOnSwitch") as? Bool ?? true }
+
+    func start() {
+        NotificationCenter.default.addObserver(self, selector: #selector(left), name: UIScene.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(returned), name: UIScene.didActivateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(returned), name: UIScene.didDisconnectNotification, object: nil)
+    }
+
+    @objc private func left(_ n: Notification) { if let scene = n.object as? UIWindowScene { cover(scene) } }
+    @objc private func returned(_ n: Notification) { if let scene = n.object as? UIScene { uncover(scene) } }
+
+    func cover(_ scene: UIWindowScene) {
+        guard Self.isOn, covers[ObjectIdentifier(scene)] == nil else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.rootViewController = UIHostingController(rootView:
+            AppBackground().overlay(Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(.tint))
+                .preferredColorScheme(ThemeSettings.shared.mode.scheme))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        covers[ObjectIdentifier(scene)] = window
+    }
+    func uncover(_ scene: UIScene) { covers.removeValue(forKey: ObjectIdentifier(scene))?.isHidden = true }
 }
 
 /// A short message with a "Try again" button.

@@ -19,29 +19,31 @@ struct AccountSection: View {
             LabeledContent { Text(account.session?.providerName ?? "") } label: {
                 TileLabel(account.session?.email.isEmpty == false ? account.session!.email : "Signed in", systemImage: "person.crop.circle.fill")
             }
+            // Each question belongs to its own button. On another row it doesn't open while that row is scrolled out of sight, and the button seems dead.
             Button { confirmSignOut = true } label: { HStack { TileLabel("Sign out", systemImage: "rectangle.portrait.and.arrow.right"); Spacer(); if signingOut { ProgressView() } } }
-                .accessibilityIdentifier("signOut")
+                .accessibilityIdentifier("signOut").disabled(busy)
+                .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                    Button("Back up & sign out", role: .destructive) { Task { await signOut() } }
+                } message: { Text("Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.") }
+                .alert("Your items aren't backed up", isPresented: $confirmUnsaved) {
+                    Button("Sign out anyway", role: .destructive) { wipeAndSignOut() }
+                    Button("Stay signed in", role: .cancel) {}
+                } message: { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") }
             Button(role: .destructive) { confirmDelete = true } label: {
                 HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark"); Spacer(); if account.deleting { ProgressView() } }
-            }.accessibilityIdentifier("deleteAccount")
+            }.accessibilityIdentifier("deleteAccount").disabled(busy)
+                .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
+                }
+                .sheet(isPresented: Binding(get: { account.needsReauth }, set: { if !$0 { account.needsReauth = false } })) {
+                    ReauthSheet { Task { await deleteAccount() } }
+                }
             if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
-        }.disabled(signingOut || account.deleting)
+        }
         SignInMethodsSection().disabled(account.deleting)
         SyncSection()
-        .confirmationDialog("Sign out? Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Back up & sign out", role: .destructive) { Task { await signOut() } }
-        }
-        .alert("Your items aren't backed up", isPresented: $confirmUnsaved) {
-            Button("Sign out anyway", role: .destructive) { wipeAndSignOut() }
-            Button("Stay signed in", role: .cancel) {}
-        } message: { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") }
-        .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
-        }
-        .sheet(isPresented: Binding(get: { account.needsReauth }, set: { if !$0 { account.needsReauth = false } })) {
-            ReauthSheet { Task { await deleteAccount() } }
-        }
     }
+    private var busy: Bool { signingOut || account.deleting }
 
     @MainActor private func deleteAccount() async {
         await Self.delete(account: account, sync: sync, shares: shares, backup: backup) { [store, lock, sync] in store.eraseAll(); sync.leave(); lock.resetPIN(); lock.lock() }
@@ -99,24 +101,22 @@ struct BackupSection: View {
                 if on { Task { do { _ = try await GoogleAuth.driveAccessToken(interactive: true); backup.driveOn = true } catch { backup.status = (error as? LocalizedError)?.errorDescription ?? "Couldn't connect Google Drive." } } }
                 else { backup.driveOn = false }
             })) {
-                VStack(alignment: .leading) {
-                    TileLabel("Google Drive", systemImage: "externaldrive.fill.badge.icloud")
-                    if backup.driveOn, let e = GoogleAuth.connectedEmail { Text(e).font(.caption).foregroundStyle(.secondary) }
-                }
+                TileLabel("Google Drive", systemImage: "externaldrive.fill.badge.icloud", detail: backup.driveOn ? GoogleAuth.connectedEmail : nil)
             }.accessibilityIdentifier("toggle.drive")
             Button {
                 guard let s = account.session, let code = account.recoveryCode else { return }
                 Task { await backup.backupNow(items: store.items, uid: s.uid, code: code) }
             } label: { HStack { TileLabel("Back up now", systemImage: "arrow.up.circle.fill"); Spacer(); if backup.busy { ProgressView() } } }
                 .disabled(backup.busy).accessibilityIdentifier("backupNow")
+            // Each opens from its own button, for the reason given at "Sign out".
             Button { showRestore = true } label: { TileLabel("Restore from backup", systemImage: "arrow.down.circle.fill") }.accessibilityIdentifier("restoreBackup")
-            Button { Task { if await Self.authenticate() { showCode = true } } } label: { TileLabel("View recovery code", systemImage: "key.horizontal.fill") }
+                .sheet(isPresented: $showRestore) { RestoreSheet() }
+            Button { Task { if await Self.authenticate() { showCode = true } } } label: { TileLabel("View recovery code", systemImage: "key.horizontal.fill") }.accessibilityIdentifier("viewRecoveryCode")
+                .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
             if let status = backup.status { Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("backupStatus") }
         } header: { Text("Encrypted backup") } footer: {
             Text(backup.lastBackup.map { "Last backup \($0.formatted(.relative(presentation: .named))). " } ?? "" ) + Text("Backups are end-to-end encrypted with your recovery code and update automatically when you make changes.")
         }
-        .sheet(isPresented: $showRestore) { RestoreSheet() }
-        .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
         .disabled(account.deleting)
     }
 

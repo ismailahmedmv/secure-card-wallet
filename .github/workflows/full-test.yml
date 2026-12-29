@@ -1,0 +1,210 @@
+# The full test before a release (RELEASE-CHECKS.md). Started by hand from the Tests workflow: Actions, Tests, Run workflow,
+# "full". Free: standard machines, and skipped while the repository is private.
+name: Full test
+
+on:
+  workflow_call:
+    inputs:
+      part:
+        type: string
+        default: full
+      test:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    name: ${{ matrix.name }}
+    if: ${{ !github.event.repository.private && contains(fromJSON('["full", "full-screens"]'), inputs.part) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Every screen and button, part: screens }
+          - { name: Pictures in every style, part: pictures }
+          - { name: "Two devices, real server rules", part: server }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        run: scripts/full-test.sh ${{ matrix.part }}
+      - name: Show the pictures in the log
+        if: ${{ !cancelled() && matrix.part == 'pictures' }}
+        run: scripts/full-test.sh show Windows/build/pictures
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.part == 'pictures' }}
+        with:
+          name: pictures
+          path: Windows/build/pictures
+          if-no-files-found: ignore
+          retention-days: 30
+
+  one-test:
+    name: One test again
+    if: ${{ !github.event.repository.private && inputs.part == 'full-one-test' && !startsWith(inputs.test, 'android:') && !startsWith(inputs.test, 'apple:') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        env:
+          TESTS: ${{ inputs.test }}
+        run: |
+          set -f   # a * in a name is not a file
+          scripts/full-test.sh one-test $TESTS
+
+  windows-update:
+    name: Windows update
+    needs: android   # phones first
+    if: ${{ !cancelled() && !github.event.repository.private && contains(fromJSON('["full", "full-screens"]'), inputs.part) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # it builds the old version too
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test
+        shell: bash
+        run: scripts/full-test.sh windows-update
+
+  android:
+    name: Android ${{ matrix.api }} emulator
+    if: ${{ !github.event.repository.private && (contains(fromJSON('["full", "full-android"]'), inputs.part) || (inputs.part == 'full-one-test' && startsWith(inputs.test, 'android:'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 36]   # the oldest and the newest Android the app supports
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the update test builds the old version too
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Let the emulator use the machine's own virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Build
+        run: scripts/full-test.sh android-build
+      - name: Test on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ONLY: ${{ inputs.test }}   # empty: all of it
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: scripts/full-test.sh android; a=$?; [ -n "$ONLY" ] || scripts/full-test.sh android-update; b=$?; exit $((a + b))
+      - name: Show the pictures in the log
+        if: ${{ !cancelled() }}
+        run: pip install --quiet --break-system-packages pillow && scripts/full-test.sh show build/full-test/android-pictures
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: android-${{ matrix.api }}-results
+          path: build/full-test
+          if-no-files-found: ignore
+          retention-days: 30
+
+  apple:
+    name: ${{ matrix.name }}
+    if: ${{ !github.event.repository.private && (contains(fromJSON('["full", "full-apple"]'), inputs.part) || (inputs.part == 'full-one-test' && startsWith(inputs.test, 'apple:'))) }}
+    runs-on: macos-26-intel   # ci.yml says why
+    timeout-minutes: 240   # the Intel Macs are slow
+    strategy:
+      fail-fast: false
+      matrix:
+        # All, or the one named in full-one-test ("apple:ios"), because free Macs are scarce.
+        include: >-
+          ${{ fromJSON(inputs.part == 'full-one-test' && format('[{{"name": {0}, "part": {0}, "also": "{1}"}}]', toJSON(inputs.test), inputs.test == 'apple:ios-update' && 'ios-server' || '') || '[
+            {"name": "iPhone pictures, Refined Glass", "part": "ios-pictures-refined"},
+            {"name": "iPhone pictures, Clear Glass", "part": "ios-pictures-clear"},
+            {"name": "iPhone buttons, locking and random taps", "part": "ios"},
+            {"name": "iPhone update and two devices", "part": "ios-update", "also": "ios-server"}]') }}
+    steps: &apple-steps
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the update test builds the old version too
+      - uses: actions/setup-java@v6
+        if: ${{ matrix.also }}
+        with:
+          distribution: temurin
+          java-version: '21'
+      # The project's own download, pinned to one version and checked. Homebrew takes 8 minutes to build it on Intel Macs.
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Test
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/full-test.sh "$PART"
+      - name: Test with the server rules
+        if: ${{ !cancelled() && matrix.also }}
+        run: scripts/full-test.sh ${{ matrix.also }}
+      - name: Show the pictures in the log
+        if: ${{ !cancelled() && !matrix.also }}
+        run: |
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet pillow
+          PATH="/tmp/venv/bin:$PATH" scripts/full-test.sh show "$(ls -d build/full-test/*-pictures | head -1)"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ github.job }}-results-${{ strategy.job-index }}
+          path: |
+            build/full-test/*.log
+            build/full-test/*-pictures
+          if-no-files-found: ignore
+          retention-days: 30
+
+  ipad:
+    name: ${{ matrix.name }}
+    needs: apple   # phones first
+    if: ${{ !cancelled() && !github.event.repository.private && contains(fromJSON('["full", "full-apple"]'), inputs.part) }}
+    runs-on: macos-26-intel
+    timeout-minutes: 240   # the Intel Macs are slow
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "iPad pictures, Refined Glass, light", part: ipad-pictures-refined-light }
+          - { name: "iPad pictures, Refined Glass, dark", part: ipad-pictures-refined-dark }
+          - { name: "iPad pictures, Clear Glass, light", part: ipad-pictures-clear-light }
+          - { name: "iPad pictures, Clear Glass, dark", part: ipad-pictures-clear-dark }
+    steps: *apple-steps

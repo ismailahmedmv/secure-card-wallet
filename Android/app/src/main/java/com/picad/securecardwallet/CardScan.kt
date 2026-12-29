@@ -130,7 +130,7 @@ fun CameraAndNfcControls(item: VaultItem, onChange: (VaultItem) -> Unit) {
 
     DisposableEffect(Unit) { onDispose { activity?.let(NfcCardReader::stop) } }
 
-    Text(if (bank) "ADD FASTER" else "SCAN", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    Text(if (bank) "ADD FASTER" else "SCAN", color = LocalContentColor.current.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (bank) ScanTile("Camera", Icons.Rounded.PhotoCamera, Modifier.weight(1f).testTag("scan.camera")) {
             val f = scanFolder(ctx).apply { mkdirs() }.let { File(it, "card.jpg") }
@@ -163,16 +163,16 @@ fun CameraAndNfcControls(item: VaultItem, onChange: (VaultItem) -> Unit) {
             } }
         }
     }
-    if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Reading…", color = Color.White.copy(alpha = 0.7f)) }
-    message?.let { Text(it, color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp) }
+    if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Reading…", color = LocalContentColor.current.copy(alpha = 0.7f)) }
+    message?.let { Text(it, color = LocalContentColor.current.copy(alpha = 0.75f), fontSize = 13.sp) }
     Text(if (bank) "Scanning happens on this device. CVV and PIN are never read — add them yourself if you want them stored."
-         else "Scan the barcode or pick a photo of the card.", color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
+         else "Scan the barcode or pick a photo of the card.", color = LocalContentColor.current.copy(alpha = 0.5f), fontSize = 12.sp)
 }
 
 @Composable
 private fun ScanTile(title: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
     Surface(onClick = onClick, modifier = modifier.heightIn(min = 72.dp), shape = RoundedCornerShape(18.dp),
-        color = Color.White.copy(alpha = 0.10f), contentColor = Color.White) {
+        color = LocalContentColor.current.copy(alpha = 0.10f), contentColor = LocalContentColor.current) {
         Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(icon, null); Spacer(Modifier.height(6.dp)); Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }

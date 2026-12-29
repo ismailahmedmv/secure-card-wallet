@@ -9,12 +9,13 @@ struct WelcomeView: View {
     var body: some View {
         ZStack {
             AppBackground()
+            GeometryReader { screen in ScrollView {   // scrolls when very large text needs more than one screen
             VStack(spacing: 22) {
                 Spacer()
                 Image("IconPreview-Midnight").resizable().scaledToFit().frame(width: 112, height: 112)
                     .clipShape(.rect(cornerRadius: 26)).shadow(color: .blue.opacity(0.45), radius: 24, y: 10)
                 VStack(spacing: 8) {
-                    Text("Secure Card Wallet").font(.largeTitle.bold())
+                    Text("Secure Card Wallet").font(.largeTitle.bold()).multilineTextAlignment(.center)
                     Text("Your cards, passwords and notes —\nencrypted and backed up safely.")
                         .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }
@@ -53,6 +54,8 @@ struct WelcomeView: View {
             }
             .padding(28)
             .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity, minHeight: screen.size.height)
+            }.scrollBounceBehavior(.basedOnSize) }
         }
         .sheet(isPresented: $showEmail) { EmailAuthView() }
     }
@@ -180,8 +183,10 @@ struct RecoveryCreateView: View {
                 Text("Save your recovery code").font(.title.bold())
                 Text("Your backups are encrypted with this code. It's the only way to restore your cards on a new device — we can't reset it for you.")
                     .foregroundStyle(.secondary)
-                Text(code)
+                Text(code.split(separator: "-").enumerated().map { i, group in group + (i == 2 ? "-\n" : i == 5 ? "" : "-") }.joined())   // broken between its groups
                     .font(.system(.title2, design: .monospaced).weight(.semibold))
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.3)
+                    .accessibilityLabel(code)
                     .frame(maxWidth: .infinity).padding(.vertical, 20)
                     .glassEffect(.regular.tint(.yellow.opacity(0.12)), in: .rect(cornerRadius: 20))
                     .textSelection(.enabled)

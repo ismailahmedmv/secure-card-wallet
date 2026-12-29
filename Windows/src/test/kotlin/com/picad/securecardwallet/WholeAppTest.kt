@@ -1,0 +1,156 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package com.picad.securecardwallet
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import kotlin.random.Random
+
+/** The whole app with its real files in a temporary folder and [cloud] instead of the internet. */
+class TestApp(val cloud: FakeFirebase = FakeFirebase().use(), val phone: Boolean = false) {
+    private val dir: File = Files.createTempDirectory("scw").toFile()
+    private object Plain : KeyProtector { override fun protect(data: ByteArray) = data; override fun unprotect(data: ByteArray) = data }
+    @Volatile var clock = 1_000_000L
+    var vault = open(); private set
+    private fun open() = Vault(dir, Plain, java.util.Properties(), { clock }) {}.also { RemoteSwitches.init(it.prefs) }
+    /** Closes the app and opens it again. */
+    fun restart() { vault = open() }
+
+    val windows = WindowsPlatform("test") { {} }
+    val platform: Platform = if (!phone) windows else object : Platform by windows {
+        // The phone's sizes and extra settings, so the pictures also stand for Android.
+        override val hasBiometrics = true
+        override val biometricsReady = true
+        override val canShareText = true
+        override val canReportCrashes = true
+        override val maxContentWidth = androidx.compose.ui.unit.Dp.Unspecified
+        override val pinKeySize = 76.dp
+        override val cardShadow = 16.dp
+        override val keyStorage = "held in the Android Keystore"
+        override val icons = listOf("Midnight", "Ocean", "Emerald", "Sunset", "Rose", "Graphite", "Aurora", "Gold").map { IconChoice(it, it) { windows.icon } }
+    }
+    private val phoneGoogle = object : GoogleAuthorizer { override suspend fun accessToken(interactive: Boolean): String? = null; override fun signOut() {} }
+
+    @Composable fun Content() = CompositionLocalProvider(LocalPlatform provides platform) {
+        with(vault) { VaultApp(store, lock, account, backup, if (phone) phoneGoogle else google, sync, shares, theme, onBiometric = {}) }
+    }
+    fun back() { windows.goBack() }
+
+    /** Signed in as [email], with a wallet full of made-up items, unlocked unless [locked]. */
+    fun seeded(email: String = "alex@example.com", items: List<VaultItem> = DemoData.items, locked: Boolean = false): TestApp = apply {
+        val a = FakeFirebase.Account("uid-alex", email, OtherDevice.PASSWORD, confirmed = true).also { cloud.accounts += it }
+        kotlinx.coroutines.runBlocking { vault.account.saveSession(FirebaseAuthRest.signIn(a.email, a.password)) }
+        vault.account.storeRecoveryCode("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE", true)
+        vault.store.applySync(items, emptySet()); vault.lock.setPin("2580"); vault.lock.unlocked = !locked
+    }
+}
+
+fun phoneTest(size: Size = Size(780f, 1688f), density: Density = Density(2f), test: SkikoComposeUiTest.() -> Unit) = runSkikoComposeUiTest(size, density, block = test)
+
+class WholeAppTest {
+    @After fun tearDown() = RemoteSwitches.init(MemoryPrefs())
+
+    private fun walk(phone: Boolean, steps: Walkthrough.(TestApp) -> Unit) = phoneTest {
+        val app = TestApp(phone = phone); setContent { app.Content() }
+        Walkthrough(Hands(this), app.cloud, hasBiometrics = phone, back = { runOnUiThread { app.back() }; waitForIdle() }).steps(app)
+    }
+
+    @Test fun everyScreenButtonAndSetting() = walk(phone = false) { signUp(); addEditDelete(); everySetting(); syncBetweenTwoDevices(); noNetwork(); sharing(); signOutAndBackIn(); eraseAndDeleteAccount() }
+    @Test fun everyScreenButtonAndSettingWithThePhonesOptions() = walk(phone = true) { signUp(); addEditDelete(); everySetting() }
+    @Test fun wrongPinsHaveToWait() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
+        Walkthrough(h, app.cloud, hasBiometrics = false, back = {}).wrongPins()
+        app.clock += 10_000; mainClock.advanceTimeBy(2000); h.see("Too many attempts. Try again in 20 s.")
+        app.clock += 21_000; mainClock.advanceTimeBy(2000); h.gone("Too many attempts", part = true); h.pin("2580"); h.see("My Cards")
+    }
+
+    @Test fun digitsLandWhereTheyAreTyped() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this); h.tapTag("addButton")
+        fun field(label: String) = onNode(hasSetTextAction() and hasText(label))
+        fun typed(label: String) = field(label).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        "5123456789012346".forEach { field("Card number").performTextInput("$it"); waitForIdle() }; org.junit.Assert.assertEquals("5123 4567 8901 2346", typed("Card number"))
+        "1234".forEach { field("Expiry (MM/YY)").performTextInput("$it"); waitForIdle() }; org.junit.Assert.assertEquals("12/34", typed("Expiry (MM/YY)"))
+        field("Card number").performTextInputSelection(androidx.compose.ui.text.TextRange(2)); field("Card number").performTextInput("9"); waitForIdle()
+        org.junit.Assert.assertEquals("a digit in the middle", "5192 3456 7890 1234 6", typed("Card number"))
+        field("Card number").performTextInput("8"); waitForIdle(); org.junit.Assert.assertEquals("5198 2345 6789 0123 46", typed("Card number"))
+    }
+    /** Leaving the app doesn't give a second look. */
+    @Test fun aOneTimeShareOpensOnce() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this); app.cloud.account("alex@example.com")!!.confirmed = true
+        val friend = OtherDevice().apply { signUp("sam@example.com"); newWallet(); app.cloud.account("sam@example.com")!!.confirmed = true }
+        kotlinx.coroutines.runBlocking { app.vault.account.freshToken(renew = true); app.vault.shares.refresh(app.vault.account); friend.account.freshToken(renew = true)
+            assertTrue(friend.shares.message, friend.shares.send(friend.add(ItemKind.NOTE, "Look once"), "alex@example.com", true, friend.account)); app.vault.shares.refresh(app.vault.account) }
+        h.tap("Settings"); h.tap("Shared with me"); h.tap("Secure Note from sam@example.com"); h.see("Look once")
+        runOnUiThread { app.vault.lock.lock() }; h.see("Enter PIN"); h.pin("2580"); h.tap("Cards"); h.see("My Cards")
+        h.until("the share is gone") { app.cloud.docs.keys.none { it.startsWith("shares/") } }
+        kotlinx.coroutines.runBlocking { app.vault.shares.refresh(app.vault.account) }; assertTrue(app.vault.shares.inbox.isEmpty())
+    }
+    /** The rules on the server refuse very long items. That mustn't stop the others. */
+    @Test fun aVeryLongNoteDoesNotStopSync() = phoneTest {
+        val app = TestApp().seeded(items = emptyList()); setContent { app.Content() }; val h = Hands(this)
+        app.vault.store.upsert(VaultItem(kind = ItemKind.NOTE, title = "Whole book", notes = "word ".repeat(12_000))); app.vault.store.upsert(VaultItem(kind = ItemKind.NOTE, title = "Short"))
+        h.tap("Settings"); h.tap("Sync now"); h.see("\"Whole book\" is too long to sync", part = true)
+        org.junit.Assert.assertEquals(1, app.cloud.docs.keys.count { "/items/" in it })
+    }
+
+    @Test fun aListIsWhereYouLeftIt() = phoneTest {
+        val app = TestApp().seeded(items = (10..60).map { VaultItem(kind = ItemKind.BANK_CARD, title = "Card $it", number = "4111 1111 1111 1111") }); setContent { app.Content() }
+        val h = Hands(this); val list = { onAllNodes(hasScrollToNodeAction()).onFirst() }
+        list().performScrollToNode(hasText("Card 45")); h.tap("Card 45"); h.see("Card number"); h.tapIcon("Back")
+        onNodeWithText("Card 45").assertIsDisplayed()
+        h.typeTag("searchField", "Card 2"); list().performScrollToNode(hasText("Card 25")); h.tap("Card 25"); h.see("Card number"); h.tapIcon("Back")
+        onNodeWithText("Card 25").assertExists(); assertTrue("still searching", onAllNodesWithText("Card 45").fetchSemanticsNodes().isEmpty())
+    }
+    @Test fun whatSyncBringsIsNotSentAgain() = phoneTest {
+        val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
+        fun reads() = synchronized(app.cloud) { app.cloud.requests.count { it.method == "GET" && "/items" in it.url } }
+        waitUntil("the first sync", 20_000) { !app.vault.sync.busy && app.vault.sync.lastSync > 0 }; mainClock.advanceTimeBy(5000); waitForIdle()
+        OtherDevice().apply { signIn("alex@example.com"); assertTrue(join("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE") == null); add(ItemKind.BANK_CARD, "From the other phone"); assertTrue(sync()) }
+        val before = reads(); app.vault.lock.unlocked = true
+        runOnIdle { kotlinx.coroutines.runBlocking { app.vault.sync.syncNow(app.vault.store, app.vault.account) } }
+        h.see("From the other phone"); mainClock.advanceTimeBy(10_000); waitForIdle(); Thread.sleep(500); waitForIdle()
+        org.junit.Assert.assertEquals("one sync reads the items once", before + 1, reads())
+        app.vault.store.upsert(app.vault.store.items.first().copy(title = "Changed here")); mainClock.advanceTimeBy(5000)
+        waitUntil("a change here still syncs", 10_000) { reads() == before + 2 }
+    }
+
+    /** Thousands of taps, swipes, typing and Esc in random places. Nothing may crash, and the app must still work afterwards. */
+    @Test fun randomTaps() = repeat(4) { round ->
+        val seed = 20261227 + round; val random = Random(seed)
+        phoneTest {
+            val app = TestApp(phone = round % 2 == 0).seeded(); setContent { app.Content() }
+            repeat(700) { step ->
+                val roots = onAllNodes(isRoot()).fetchSemanticsNodes().size
+                try {
+                    val root = onAllNodes(isRoot())[random.nextInt(roots)]
+                    val spot = Offset(random.nextInt(780).toFloat(), random.nextInt(1688).toFloat())
+                    when (random.nextInt(12)) {
+                        0 -> root.performTouchInput { swipe(spot, Offset(spot.x, random.nextInt(1688).toFloat()), 120) }
+                        1 -> onAllNodes(hasSetTextAction()).let { f -> val n = f.fetchSemanticsNodes().size; if (n > 0) f[random.nextInt(n)].performTextInput(ODD_TEXTS.random(random)) }
+                        2 -> runOnUiThread { app.back() }
+                        3, 4, 5, 6 -> onAllNodes(hasClickAction()).let { b -> val n = b.fetchSemanticsNodes().size
+                            if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } }
+                        else -> root.performTouchInput { click(spot) }
+                    }
+                    waitForIdle()
+                    if (!app.vault.lock.unlocked && app.vault.lock.hasPin && step % 10 == 0) runOnUiThread { app.vault.lock.unlockedByBiometrics() }
+                } catch (e: AssertionError) { if (e.message.orEmpty().let { "could not find" !in it && "Failed to" !in it }) throw AssertionError("seed $seed, step $step", e) }
+                catch (e: Throwable) { throw AssertionError("seed $seed, step $step: $e", e) }
+            }
+            assertTrue("something is on screen", onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    private companion object { val ODD_TEXTS = listOf("Card", "0000", "🏝️ ރާއްޖެ", "a".repeat(300), "\n\n", "%s \\ \" ' <b>", "٤١١١", " ") }
+}

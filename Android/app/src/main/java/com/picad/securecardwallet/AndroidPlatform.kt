@@ -16,6 +16,8 @@ import android.os.PersistableBundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.text.format.DateUtils
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.painter.Painter
@@ -28,7 +30,9 @@ import javax.crypto.SecretKey
 
 /** The Android side of [Platform]. */
 class AndroidPlatform(private val ctx: Context) : Platform {
-    override val hasBiometrics = true
+    /** False on phones without a fingerprint or face sensor. */
+    override val hasBiometrics = BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+    override val biometricsReady get() = BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
     override val canShareText = true
     override val keyStorage = "held in the Android Keystore"
     override val appVersion: String = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""

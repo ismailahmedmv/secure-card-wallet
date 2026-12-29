@@ -12,10 +12,33 @@ enum Theme {
         [Color(hex: 0x11998E), Color(hex: 0x1F7A4D)], [Color(hex: 0x3A3D44), Color(hex: 0x15161A)],
         [Color(hex: 0xDA4453), Color(hex: 0x89216B)], [Color(hex: 0x00B4DB), Color(hex: 0x005C97)]
     ]
+    /// What VoiceOver calls each gradient.
+    static let colorNames = ["Blue", "Dark teal", "Purple", "Orange", "Green", "Graphite", "Red", "Light blue"]
     static func gradient(_ i: Int) -> LinearGradient {
         let n = gradients.count
         return LinearGradient(colors: gradients[((i % n) + n) % n], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
+}
+
+/// Turns around like a real card: the side facing away is never visible, also halfway through.
+private struct TwoSides<Front: View, Back: View>: View, Animatable {
+    var degrees: Double
+    let front: Front
+    let back: Back
+    var animatableData: Double { get { degrees } set { degrees = newValue } }
+
+    var body: some View {
+        ZStack {
+            front.opacity(degrees > 90 ? 0 : 1)
+            back.opacity(degrees > 90 ? 1 : 0).rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+        }
+        .rotation3DEffect(.degrees(degrees), axis: (x: 0, y: 1, z: 0))
+    }
+}
+
+extension Animation {
+    /// Turning a card over. With "Reduce Motion" on, the other side simply appears.
+    @MainActor static var cardFlip: Animation? { UIAccessibility.isReduceMotionEnabled ? nil : .spring(duration: 0.6) }
 }
 
 struct CardFace: View {
@@ -25,19 +48,17 @@ struct CardFace: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
 
     var body: some View {
-        ZStack {
-            front.opacity(flipped ? 0 : 1)
-            back.opacity(flipped ? 1 : 0).rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
-        }
-        .rotation3DEffect(.degrees(flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+        TwoSides(degrees: flipped ? 180 : 0, front: front, back: back)
         .aspectRatio(1.586, contentMode: .fit)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)   // a card keeps its shape, so its text can't keep growing. The same details are below it at full size.
         .accessibilityElement(children: .combine)
+        .contentShape([.interaction, .accessibility], shape)   // without it, the circle that is cut off below still takes taps meant for what is above the card
     }
 
     private var base: some View {
         shape.fill(Theme.gradient(item.colorIndex))
             .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.30), .clear, .white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(Circle().fill(.white.opacity(0.10)).frame(width: 280).offset(x: 150, y: -100))
+            .overlay(Circle().fill(.white.opacity(0.10)).frame(width: 280).offset(x: 150, y: -100).allowsHitTesting(false).accessibilityHidden(true))
             .clipShape(shape)
             .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.05), .white.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .shadow(color: .black.opacity(0.35), radius: 16, y: 10)
@@ -51,18 +72,21 @@ struct CardFace: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(item.title.isEmpty ? "New card" : item.title).font(.headline).lineLimit(1)
-                    if status == .soon || status == .expired {
-                        Text(status == .expired ? "EXPIRED" : "EXPIRES SOON").font(.caption2.bold())
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(.orange.opacity(0.9), in: .capsule)
-                    }
                     Spacer()
                     Text(isBank ? CardLogic.brand(for: item.number).rawValue : "MEMBER")
                         .font(.system(.headline, design: .rounded).weight(.heavy)).italic()
                 }
                 Spacer()
                 if isBank {
-                    RoundedRectangle(cornerRadius: 6).fill(LinearGradient(colors: [Color(hex: 0xF5D37A), Color(hex: 0xBF9532)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 44, height: 32)
+                    HStack {
+                        RoundedRectangle(cornerRadius: 6).fill(LinearGradient(colors: [Color(hex: 0xF5D37A), Color(hex: 0xBF9532)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 44, height: 32)
+                        Spacer()
+                        if status == .soon || status == .expired {   // not beside the name, which needs the room
+                            Text(status == .expired ? "EXPIRED" : "EXPIRES SOON").font(.caption2.bold()).lineLimit(1)
+                                .padding(.horizontal, 8).padding(.vertical, 3).background(.orange.opacity(0.9), in: .capsule)
+                        }
+                    }
                 } else {
                     Image(systemName: "barcode").font(.system(size: 34))
                 }
@@ -109,7 +133,7 @@ struct CardFace: View {
 struct BarcodeView: View {
     let text: String
     var body: some View {
-        if let img = Self.make(text) { Image(uiImage: img).interpolation(.none).resizable() } else { Text(text) }
+        if let img = Self.make(text) { Image(uiImage: img).interpolation(.none).resizable().accessibilityLabel("Barcode") } else { Text(text) }
     }
     static func make(_ s: String) -> UIImage? {
         let f = CIFilter.code128BarcodeGenerator()
@@ -125,8 +149,8 @@ struct StrengthBar: View {
         let s = PasswordGenerator.strength(password)
         let color: Color = [.red, .red, .orange, .yellow, .green][s]
         HStack(spacing: 6) {
-            ForEach(0..<4, id: \.self) { i in Capsule().fill(i < s ? color : Color.white.opacity(0.15)).frame(height: 6) }
-            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).frame(width: 80, alignment: .trailing)
+            ForEach(0..<4, id: \.self) { i in Capsule().fill(i < s ? color : Color.primary.opacity(0.15)).frame(height: 6) }
+            Text(["Very weak", "Weak", "Fair", "Strong", "Very strong"][s]).font(.caption).foregroundStyle(.secondary).frame(minWidth: 80, alignment: .trailing).fixedSize()
         }
     }
 }

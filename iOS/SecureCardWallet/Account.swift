@@ -93,8 +93,8 @@ struct FirebaseAuthREST {
     }
     private struct ErrorBody: Decodable { struct E: Decodable { let message: String }; let error: E }
 
-    private func post<T: Decodable>(_ path: String, _ body: [String: Any], host: String = "https://identitytoolkit.googleapis.com/v1/") async throws -> T {
-        var req = URLRequest(url: URL(string: "\(host)\(path)?key=\(apiKey)")!)
+    private func post<T: Decodable>(_ path: String, _ body: [String: Any], host: String = "https://identitytoolkit.googleapis.com/v1/", timeout: TimeInterval = 60) async throws -> T {
+        var req = URLRequest(url: URL(string: "\(host)\(path)?key=\(apiKey)")!, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
@@ -164,14 +164,14 @@ struct FirebaseAuthREST {
         struct R: Decodable { let kind: String? }
         let _: R = try await post("accounts:delete", ["idToken": idToken])
     }
-    /// Ends this app's "Sign in with Apple" link for the person, as Apple asks when an account is deleted.
-    /// To be called while deleting an account that has Apple as a sign-in method: after the person confirmed with Apple again, which gives the code
-    /// (it works once, for 5 minutes), and before `deleteAccount`, while the account that the ID token belongs to still exists.
-    /// Firebase does this with the Services ID, team ID, key ID and private key entered in its console under Sign-in method → Apple.
+    /// Ends this app's "Sign in with Apple" link for the person, as Apple asks when an account is deleted (see `AccountStore.endAppleLink`).
+    /// Apple gives the code each time the person signs in or confirms. It works once, for 5 minutes, and only while the account that the ID token belongs to exists.
+    /// Firebase does this with the Services ID, team ID, key ID and private key entered in its console under Sign-in method → Apple, and refuses without them.
+    /// The time limit is short, because the rest of the deletion waits for the answer.
     func revokeApple(idToken: String, authorizationCode: String) async throws {
         struct R: Decodable {}
         let _: R = try await post("accounts:revokeToken", ["providerId": "apple.com", "tokenType": "CODE", "token": authorizationCode, "idToken": idToken],
-                                  host: "https://identitytoolkit.googleapis.com/v2/")
+                                  host: "https://identitytoolkit.googleapis.com/v2/", timeout: 10)
     }
     func refresh(_ s: AuthSession) async throws -> AuthSession {
         var req = URLRequest(url: URL(string: "https://securetoken.googleapis.com/v1/token?key=\(apiKey)")!)
@@ -279,6 +279,7 @@ extension ASAuthorizationAppleIDCredential {
     private(set) var recoveryReady: Bool
     private let mock: Bool
     private let persist: Bool
+    private let api: FirebaseAuthREST?
 
     var isSignedIn: Bool { session != nil }
     var recoveryCode: String? { persist ? Keychain.get("recovery.code").flatMap { String(data: $0, encoding: .utf8) } : mockCode }
@@ -287,6 +288,7 @@ extension ASAuthorizationAppleIDCredential {
     init(mock: Bool = false, signedIn: Bool = false) {
         self.mock = mock
         self.persist = !mock
+        api = AppConfig.firebaseAPIKey.map { FirebaseAuthREST(apiKey: $0) }
         if mock {
             session = signedIn ? AuthSession(uid: "uitest", email: "tester@example.com", provider: "password", idToken: "t", refreshToken: "r", expiresAt: .distantFuture) : nil
             mockCode = signedIn ? "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01" : nil
@@ -296,6 +298,11 @@ extension ASAuthorizationAppleIDCredential {
             reload()
         }
     }
+    /// For tests: signed in, with the given server, and nothing is saved.
+    init(session: AuthSession, api: FirebaseAuthREST) {
+        mock = false; persist = false; recoveryReady = false
+        self.api = api; self.session = session
+    }
 
     /// Reads the saved sign-in. Called again when it couldn't be read at launch, because the device was locked.
     func reload() {
@@ -303,8 +310,6 @@ extension ASAuthorizationAppleIDCredential {
         session = Keychain.get("auth.session").flatMap { try? JSONDecoder().decode(AuthSession.self, from: $0) }
         recoveryReady = Keychain.get("recovery.code") != nil && UserDefaults.standard.bool(forKey: "recovery.confirmed")
     }
-
-    private var api: FirebaseAuthREST? { AppConfig.firebaseAPIKey.map { FirebaseAuthREST(apiKey: $0) } }
 
     @MainActor private func run(_ work: () async throws -> AuthSession) async {
         busy = true; errorMessage = nil
@@ -349,7 +354,12 @@ extension ASAuthorizationAppleIDCredential {
                 errorMessage = "Apple didn't return an identity token."; return
             }
             guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return }
-            await run { try await api.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce) }
+            let received = Date()
+            await run {
+                let s = try await api.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce)
+                keep(appleCode: cred.authorizationCodeText, received: received)
+                return s
+            }
         }
     }
 
@@ -421,7 +431,9 @@ extension ASAuthorizationAppleIDCredential {
     @MainActor func link(apple result: Result<ASAuthorization, Error>, rawNonce: String) async {
         guard case .success(let auth) = result, let cred = auth.credential as? ASAuthorizationAppleIDCredential,
               let d = cred.identityToken, let token = String(data: d, encoding: .utf8) else { return }
-        _ = await linking("Apple") { t, api in try await api.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce, linkTo: t) }
+        let received = Date()
+        let linked = await linking("Apple") { t, api in try await api.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce, linkTo: t) }
+        if linked { keep(appleCode: cred.authorizationCodeText, received: received) }
     }
 
     @MainActor func linkPassword(email: String, password: String) async -> Bool {
@@ -459,16 +471,41 @@ extension ASAuthorizationAppleIDCredential {
         GoogleAuth.signOut()
         clearRecovery()
         set(nil)
+        providers = []; appleCode = nil; appleDone = false
     }
 
-    /// Set when Firebase refuses a sensitive change because the last sign-in is too old (over about 5 minutes).
+    // MARK: Ending the "Sign in with Apple" link
+    /// The newest code from Apple and when it came. Deleting the account uses it to end the link. Kept in memory only.
+    private var appleCode: (text: String, received: Date)?
+    /// Apple's limit is 5 minutes. The last one is kept for sending the code.
+    private var usableAppleCode: String? { appleCode.flatMap { $0.received.timeIntervalSinceNow > -4 * 60 ? $0.text : nil } }
+    /// The person confirmed it's them, Apple couldn't help, or the code was used: the deletion no longer waits for a code.
+    private var appleDone = false
+    var usesApple: Bool { providers.contains("apple.com") || session?.provider == "apple.com" }
+
+    /// Holds on to the code that came with a sign-in or a confirmation, once Firebase has accepted that for this account.
+    func keep(appleCode code: String?, received: Date = Date()) { if let code { appleCode = (code, received) } }
+
+    /// Takes this app off the person's "Sign in with Apple" list, if there is a code for that. The deletion goes on whatever comes of it.
+    @MainActor func endAppleLink(_ access: AccountDeletion.Access) async {
+        guard usesApple, let code = usableAppleCode else { return }
+        appleCode = nil; appleDone = true   // it works only once
+        guard !mock, let api else { return }
+        try? await api.revokeApple(idToken: access.token, authorizationCode: code)
+    }
+
+    // MARK: Confirming it's you
+    /// Set when the person has to confirm it's them before their account is deleted (see `deletionAccess`).
     var needsReauth = false
+    /// Whether they are asked to do that with Apple if they can, because that gives a code. Any other method works too.
+    private(set) var appleFirst = false
+    func askToConfirm() { appleFirst = usesApple && usableAppleCode == nil; needsReauth = true }
 
     /// Confirms the signed-in person again (Firebase asks for this before deleting an account).
     /// Only succeeds for the same account; nothing on this device changes otherwise.
     @MainActor private func reauthenticate(_ work: (FirebaseAuthREST) async throws -> AuthSession) async -> Bool {
         guard let old = session else { return false }
-        if mock { needsReauth = false; return true }
+        if mock { needsReauth = false; appleDone = true; return true }
         guard let api else { errorMessage = AuthError.notConfigured.errorDescription; return false }
         busy = true; errorMessage = nil
         defer { busy = false }
@@ -479,7 +516,7 @@ extension ASAuthorizationAppleIDCredential {
                 return false
             }
             n.provider = old.provider; if n.email.isEmpty { n.email = old.email }
-            set(n); needsReauth = false
+            set(n); needsReauth = false; appleDone = true
             return true
         } catch AuthError.cancelled { return false }
         catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription; return false }
@@ -495,15 +532,23 @@ extension ASAuthorizationAppleIDCredential {
         }
     }
     @MainActor func reauthenticate(apple result: Result<ASAuthorization, Error>, rawNonce: String) async -> Bool {
+        if case .failure(let e) = result, (e as? ASAuthorizationError)?.code != .canceled { appleDone = true }   // Apple can't help now, so the next try goes on without it
         guard case .success(let auth) = result, let cred = auth.credential as? ASAuthorizationAppleIDCredential,
               let d = cred.identityToken, let token = String(data: d, encoding: .utf8) else { return false }
-        return await reauthenticate { try await $0.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce) }
+        return await reauthenticate(appleToken: token, code: cred.authorizationCodeText, rawNonce: rawNonce)
+    }
+    @MainActor func reauthenticate(appleToken token: String, code: String?, rawNonce: String) async -> Bool {
+        let received = Date()
+        guard await reauthenticate({ try await $0.signInWithIdp(provider: "apple.com", idToken: token, nonce: rawNonce) }) else { return false }
+        keep(appleCode: code, received: received)
+        return true
     }
 
     /// Whether this account is being deleted right now (see `AccountSection.delete`).
     var deleting = false
 
-    /// A new token for deleting this account. Throws, with nothing deleted, when the sign-in is too old for Firebase to allow it.
+    /// A new token for deleting this account. Throws, with nothing deleted, when the person has to confirm it's them first:
+    /// the last sign-in is too old for Firebase to allow it (over about 5 minutes), or there is no code yet to end the "Sign in with Apple" link.
     @MainActor func deletionAccess() async throws -> AccountDeletion.Access {
         guard var s = session else { throw AuthError.notConfigured }
         if !mock {
@@ -511,6 +556,7 @@ extension ASAuthorizationAppleIDCredential {
             s = try await api.refresh(s); set(s)
             guard AccountDeletion.recentSignIn(s.idToken) else { throw AuthError.server("CREDENTIAL_TOO_OLD_LOGIN_AGAIN") }
         }
+        guard !usesApple || usableAppleCode != nil || appleDone else { throw AuthError.server("CREDENTIAL_TOO_OLD_LOGIN_AGAIN") }
         return AccountDeletion.Access(uid: s.uid, email: s.email, token: s.idToken)
     }
     /// Deletes the Firebase account and signs out.

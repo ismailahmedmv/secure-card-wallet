@@ -47,6 +47,7 @@ struct AccountSection: View {
         account.deleting = true; account.errorMessage = nil; defer { account.deleting = false }
         let outcome = await sync.paused { await shares.paused { await backup.paused {
             await AccountDeletion.run(prepare: { try await account.deletionAccess() }, removeData: { access in
+                await account.endAppleLink(access)   // first, because Apple's code only works for a few minutes
                 try await shares.deleteAll(uid: access.uid, email: access.email, token: access.token)
                 try await sync.deleteRemote(uid: access.uid, token: access.token)
                 await backup.deleteAll(uid: access.uid)
@@ -54,7 +55,7 @@ struct AccountSection: View {
         } } }
         switch outcome {
         case .done: break
-        case .needsReauth: account.needsReauth = true
+        case .needsReauth: account.askToConfirm()
         case .failed(let message): account.errorMessage = message
         }
     }
@@ -202,9 +203,15 @@ struct ReauthSheet: View {
         NavigationStack {
             Form { Group {
                 Section {
-                    Text("For your security, confirm it's you to delete \(account.session?.email.isEmpty == false ? account.session!.email : "this account"). Your account hasn't been deleted yet.")
-                        .font(.callout)
+                    if account.appleFirst && account.usesApple {
+                        Text("Confirm with Apple to delete your Secure Card Wallet account. Your account hasn't been deleted yet.")
+                            .font(.callout)
+                    } else {
+                        Text("For your security, confirm it's you to delete \(account.session?.email.isEmpty == false ? account.session!.email : "this account"). Your account hasn't been deleted yet.")
+                            .font(.callout)
+                    }
                 }
+                if account.appleFirst { apple }
                 if account.providers.contains("password") || account.providers.isEmpty && account.session?.provider == "password" {
                     Section("Password") {
                         SecureField("Password", text: $password).textContentType(.password).accessibilityIdentifier("reauthPassword")
@@ -215,14 +222,7 @@ struct ReauthSheet: View {
                 if account.providers.contains("google.com") || account.session?.provider == "google.com" {
                     Section { Button { Task { if await account.reauthenticateGoogle() { done() } } } label: { TileLabel("Confirm with Google", systemImage: "g.circle.fill") } }
                 }
-                if account.providers.contains("apple.com") || account.session?.provider == "apple.com" {
-                    Section {
-                        SignInWithAppleButton(.continue) { req in
-                            nonce = AppleNonce.random(); req.requestedScopes = []; req.nonce = AppleNonce.sha256(nonce)
-                        } onCompletion: { r in Task { if await account.reauthenticate(apple: r, rawNonce: nonce) { done() } } }
-                        .frame(height: 44)
-                    }
-                }
+                if !account.appleFirst { apple }
                 if account.busy { ProgressView() }
                 if let e = account.errorMessage { Text(e).foregroundStyle(.warning).accessibilityIdentifier("reauthError") }
             }.themedRow() }
@@ -230,6 +230,16 @@ struct ReauthSheet: View {
             .navigationTitle("Confirm it's you").navigationBarTitleDisplayMode(.inline)
             .toolbar { CancelItem { dismiss() } }
             .task { account.errorMessage = nil; await account.refreshProviders() }
+        }
+    }
+    @ViewBuilder private var apple: some View {
+        if account.usesApple {
+            Section {
+                SignInWithAppleButton(.continue) { req in
+                    nonce = AppleNonce.random(); req.requestedScopes = []; req.nonce = AppleNonce.sha256(nonce)
+                } onCompletion: { r in Task { if await account.reauthenticate(apple: r, rawNonce: nonce) { done() } } }
+                .frame(height: 44)
+            }
         }
     }
     private func done() { dismiss(); onConfirmed() }

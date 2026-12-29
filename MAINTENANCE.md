@@ -16,7 +16,7 @@ Secure Card Wallet is built to need about one short session a year. This page sa
 | When | What | Why |
 |---|---|---|
 | Before the membership date | Renew the Apple Developer Program (USD 99/year) | If it lapses, the iOS and Mac app leave the App Store. |
-| Each spring (Apple's deadline was 28 April in 2026) | Move `runs-on` in `ci.yml` and `testflight.yml` to GitHub's newest Xcode machine, then run the TestFlight workflow | Apple only accepts uploads built with the latest SDK. |
+| Each spring (Apple's deadline was 28 April in 2026) | Move `runs-on` in `ci.yml` and `testflight.yml` to GitHub's newest Xcode machine, then run the Release workflow for `apple` | Apple only accepts uploads built with the latest SDK. |
 | Before 31 August | Raise `compileSdk`/`targetSdk` by one in `Android/app/build.gradle.kts`, update Android tooling, run `scripts/release.sh android` | Play hides apps that target an old Android version from new users. (API 36 was due in 2026; expect 37 in 2027.) |
 | Any time a store emails | Answer policy, Data safety or App Privacy questions | Unanswered notices can get the app pulled. |
 | Once a year | Sign in to Play Console, App Store Connect and Firebase console | Google can close Play accounts that look abandoned. Check that nothing is waiting. |
@@ -38,7 +38,9 @@ Doing the Android and iOS updates together, once a year (for example in March), 
 
 The TestFlight workflow (`.github/workflows/testflight.yml`) tests the app, then signs it with Apple's cloud certificate and uploads it. If a test fails, nothing is uploaded. The build goes to TestFlight only. It is not sent for review or released.
 
-To run it: Actions, TestFlight, Run workflow (branch `main`). It needs no approval, so start it only when a build should go to TestFlight. For a new version use the Release workflow, which runs this one. Builds are numbered by the minutes since 1 December 2026, so a newer build always has a higher number.
+The Release workflow runs it: Actions, Release, platform `apple`, or `scripts/release.sh start 1.2.0 apple`. It needs no approval, so start it only when a build should go to TestFlight.
+
+The builds of each version are counted: 1.2.0 (1), 1.2.0 (2), then 1.3.0 (1). Apple allows starting again at 1 for iPhone and iPad apps, and the Mac runs the iPad app. A separate Mac app, such as a Mac Catalyst one, would need a number that keeps going up across versions. Version 1.1.0 can't be used again: its last build is 40611.
 
 Set-up, once, in the repository's Settings, Environments, New environment, named `testflight`:
 
@@ -54,7 +56,7 @@ The key is an App Store Connect **team** key with the **Admin** role, which clou
 
 The Google Play testing workflow (`.github/workflows/play-testing.yml`) tests the app, builds the release bundle, then signs it with the upload key and puts it on the **internal testing** track. If a test fails, nothing is uploaded. It can't release to everyone: the script only names the internal track, and its Google account may only release to testing tracks.
 
-To run it: Actions, Google Play testing, Run workflow (branch `main`). For a new version use the Release workflow, which runs this one. Builds are numbered by the minutes since 1 December 2026, because Google Play only takes a higher number than every earlier one. So don't upload one by hand with a higher number than that. If a store review is under way, the upload stops instead of cancelling it.
+To run it: Actions, Google Play testing, Run workflow (branch `main`). For a new version use the Release workflow, which runs this one. People see the same number as on the iPhone, such as 1.2.0 (1), in the app's settings. Google Play also has a number of its own, the minutes since 1 December 2026, because it only takes a higher one than every earlier one, across all versions. So don't upload one by hand with a higher number than that. If a store review is under way, the upload stops instead of cancelling it.
 
 No Google key is stored. GitHub vouches for each run and Google gives it a 10-minute pass, but only for this repository, branch `main` and the environment `play-testing`.
 

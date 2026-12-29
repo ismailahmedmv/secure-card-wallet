@@ -21,16 +21,21 @@ on:
       platform:
         type: string
         required: true
-      # From the Release workflow. Empty: the version in the project files, and a build number made on the spot.
+      # From the Release workflow. Empty: what is in the project files, and a number for Google Play made on the spot.
       version:
         type: string
         default: ''
       build_number:
         type: string
         default: ''
+      version_code:
+        type: string
+        default: ''
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}-${{ github.event.inputs.test }}
+  # A new test run replaces the older one of the same branch. A TestFlight build or release that calls these tests is
+  # never cancelled by the next one: it has waited hours for GitHub's Macs.
+  group: tests-${{ github.workflow == 'Tests' && github.ref || github.run_id }}-${{ inputs.platform }}-${{ github.event.inputs.test }}
   cancel-in-progress: true
 
 permissions:
@@ -57,6 +62,7 @@ jobs:
         env:
           APP_VERSION: ${{ inputs.version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
+          VERSION_CODE: ${{ inputs.version_code }}
         run: scripts/release.sh android-bundle
       - uses: actions/upload-artifact@v7
         with:

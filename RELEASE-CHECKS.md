@@ -4,7 +4,7 @@ Every release that people outside the team can get, however small, goes through 
 
 ## How to release
 
-1. **To our own testers:** Actions, Release, Run workflow, and type the version. Or run `scripts/release.sh start 1.2.0`. It needs nobody after that. It tests every app, uploads to TestFlight and Google Play's internal testing, and makes the signed Windows copy (in the run's artifacts, for 90 days). It sets the version and build number itself, so no file has to change first. For a version that should go to the stores, also tick "Also run the full test afterwards" (`FULL_TEST=true scripts/release.sh start 1.2.0`). That starts a run of its own, "Full test of a release", on exactly the commit testers got. The Apple part takes many hours on GitHub's Macs, so leave it off for quick test builds. If a part of it fails for no fault of the app, choose "Re-run failed jobs" there.
+1. **To our own testers:** Actions, Release, Run workflow, and type the version. Or run `scripts/release.sh start 1.2.0`. It needs nobody after that. It tests every app, uploads to TestFlight and Google Play's internal testing, and makes the signed Windows copy (in the run's artifacts, for 90 days). It sets the version and build number itself, so no file has to change first. Builds are counted for each version: 1.2.0 (1), 1.2.0 (2), then 1.3.0 (1). For a version that should go to the stores, also tick "Also run the full test afterwards" (`FULL_TEST=true scripts/release.sh start 1.2.0`). That starts a run of its own, "Full test of a release", on exactly the commit testers got. The Apple part takes many hours on GitHub's Macs, so leave it off for quick test builds. If a part of it fails for no fault of the app, choose "Re-run failed jobs" there.
 2. **Before the stores:** when the security review has answered, Actions, Stores, "Check that it is ready". It passes only if testers have the build and the security scans, the full test and the review passed for exactly that commit.
 3. **To everyone:** Actions, Stores, "Release to everyone", with what's new in a sentence or two. The run then waits. The owner opens it on GitHub, sees which builds would go out, and chooses Review deployments, Approve. That one yes releases on Google Play and sends the App Store build to Apple's review, which releases it when it is approved. Without the yes, nothing happens. "Practice the release" does the same and changes nothing.
 4. **Once people can get it:** Actions, Stores, "Mark it as released". That tag is where the next security review starts.
@@ -15,7 +15,9 @@ If a part fails, choose "Re-run failed jobs" in the same run. It keeps its build
 
 | Tag | Means |
 |---|---|
-| `test-android-1.2.0-38000` | Build 38000 of this commit went to our testers. For Windows, the signed copy was made |
+| `build-1.2.0-1` | This commit is 1.2.0 (1), on every platform. No other commit can get that number |
+| `test-apple-1.2.0-1` | 1.2.0 (1) went to our testers. For Windows, the signed copy was made |
+| `test-android-1.2.0-38000` | The same for Android, with Google Play's own number |
 | `full-test-android-<commit>` | The full test passed for this commit |
 | `ready-android-1.2.0-38000` | This build may be released, once the owner says yes |
 | `android-1.2.0` | Released |

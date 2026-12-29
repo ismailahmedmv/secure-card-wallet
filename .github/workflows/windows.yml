@@ -30,6 +30,10 @@ on:
         required: false
         type: string
         default: ''
+      build_number:
+        required: false
+        type: string
+        default: ''
       signed_copy:
         required: false
         type: boolean
@@ -49,6 +53,7 @@ jobs:
     timeout-minutes: 30
     env:
       APP_VERSION: ${{ inputs.version }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
     defaults:
       run:
         shell: pwsh

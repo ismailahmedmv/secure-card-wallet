@@ -214,7 +214,10 @@ final class FullTest: XCTestCase {
     /// GitHub's slow Macs lose the keyboard or a letter now and then. A field that never holds the text fails.
     private func write(_ field: String, _ text: String, line: UInt = #line) {
         let f = app.textFields[field].firstMatch
-        if f.waitForExistence(timeout: 60), !f.isHittable { app.swipeUp(velocity: .slow); sleep(1) }   // the keyboard can lie over the next field
+        if f.waitForExistence(timeout: 60), !f.isHittable {   // the keyboard can lie over the next field
+            app.swipeUp(velocity: .slow); sleep(1)
+            if !f.isHittable { app.swipeDown(velocity: .slow); sleep(1) }   // that was too far
+        }
         tap(f)
         func typed() -> String { let v = f.value as? String ?? ""; return v == f.placeholderValue ? "" : v }
         func focus() -> Bool {

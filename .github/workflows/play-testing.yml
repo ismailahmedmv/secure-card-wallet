@@ -16,6 +16,10 @@ on:
       build_number:
         type: string
         required: true
+      version_code:
+        description: Google Play's own number
+        type: string
+        required: true
       dry_run:
         description: Do everything except the upload
         type: boolean
@@ -36,12 +40,35 @@ jobs:
       platform: android
       version: ${{ inputs.version }}
       build_number: ${{ inputs.build_number }}
+      version_code: ${{ inputs.version_code }}
+
+  # Keeps the number for this commit before anything is sent, so that two different builds can never have the same one.
+  number:
+    name: Keep the build number
+    needs: test
+    if: ${{ inputs.version && !inputs.dry_run && !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: write   # adds a tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: python3 -I scripts/release-steps.py number
 
   # Keep this job small. It has the upload key, so it builds and installs nothing and its actions are pinned to exact commits.
   upload:
     name: Sign and upload to internal testing
-    needs: test
-    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    needs: [test, number]
+    if: >-
+      ${{ !cancelled() && needs.test.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.number.result)
+      && !github.event.repository.private && github.ref == 'refs/heads/main' }}
     environment: play-testing
     permissions:
       contents: read
@@ -68,7 +95,7 @@ jobs:
       - name: Upload to internal testing
         id: upload
         env:
-          BUILD_NUMBER: ${{ inputs.build_number }}
+          VERSION_CODE: ${{ inputs.version_code }}
           DRY_RUN: ${{ inputs.dry_run }}
           PLAY_IDENTITY_PROVIDER: ${{ secrets.PLAY_IDENTITY_PROVIDER }}
           PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT }}

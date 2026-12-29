@@ -2,6 +2,7 @@
 """Decides what a release run does, and keeps the record of releases as tags. Used by the Release and Stores workflows.
 
   release-steps.py plan   what to build and upload for VERSION, leaving out what testers already have
+  release-steps.py number keeps BUILD_NUMBER of VERSION for this commit, just before its first upload
   release-steps.py mark   tags what reached testers and which full tests passed (never moves a tag). With FULL_TEST=true
                           it also starts the full test of what just reached testers
   release-steps.py check  is everything done that has to be done before the stores? If so, tags it as ready
@@ -9,8 +10,13 @@
   release-steps.py live   tags a ready version as released, once people can get it
   release-steps.py test   tests the rules above, without a network
 
-The tags, for example for Android 1.2.0:
-  test-android-1.2.0-38000       build 38000 of this commit went to our own testers (Windows: the signed copy was made)
+People see 1.2.0 (1), then 1.2.0 (2), and 1.3.0 starts at (1) again. A commit has the same number on every platform.
+Google Play also needs a number that never goes down, not even for a new version. Only the store sees that one.
+
+The tags, for example for 1.2.0:
+  build-1.2.0-1                  this commit is 1.2.0 (1). No other commit can get that number
+  test-apple-1.2.0-1             1.2.0 (1) went to our own testers (Windows: the signed copy was made)
+  test-android-1.2.0-38000       the same for Android, with Google Play's number
   full-test-android-<commit>     the full test passed for this commit
   ready-android-1.2.0-38000      this build passed everything in RELEASE-CHECKS.md that comes before the owner's yes
   android-1.2.0                  released. The next security review starts here
@@ -29,8 +35,8 @@ FULL = {"android": ("screens", "android"), "apple": ("apple",), "windows": ("scr
 START = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
 
 
-def build_number(now=None):
-    """Minutes since 1 December 2026. Higher than every earlier build, whichever workflow or computer makes it."""
+def version_code(now=None):
+    """Google Play's number: minutes since 1 December 2026, so higher than every earlier one, whichever computer makes it."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     return int((now - START).total_seconds() // 60)
 
@@ -61,6 +67,14 @@ def newest_build(tags, kind, platform, version):
     return max(((int(match[1]), sha) for tag, sha in tags.items() if (match := re.fullmatch(pattern, tag))), default=None)
 
 
+def build_number(tags, version, sha):
+    """The number people see: 1 for the first build of a version, then 2, 3. Trying the same commit again keeps its number."""
+    found = [(int(match[1]), tagged) for tag, tagged in tags.items()
+             if (match := re.fullmatch(rf"(?:build|test-apple|test-windows)-{re.escape(version)}-(\d+)", tag))]
+    highest = max((number for number, _ in found), default=0)
+    return highest if (highest, sha) in found else highest + 1
+
+
 def full_tag(platform, sha):
     return f"full-test-{platform}-{sha[:12]}"
 
@@ -74,6 +88,8 @@ def plan(tags, version, platforms, sha, dry_run, on_main):
         live = last_live(tags, platform)
         if live and numbers(version) <= numbers(live):
             sys.exit(f"{platform} {live} is already released, so {version} is too low. Nothing was started.")
+        if platform == "apple" and numbers(version) <= (1, 1, 0):
+            sys.exit("TestFlight has 1.1.0 with much higher build numbers, so Apple would refuse this. Use a higher version.")
         had = newest_build(tags, "test", platform, version)
         if had and had[1] == sha and not dry_run:
             notes.append(f"{platform}: testers already have this ({version}, build {had[0]}), so it isn't sent again")
@@ -137,13 +153,16 @@ def read_tags():
 
 
 def add_tag(tags, name, sha):
-    """True if the tag is new."""
+    """True if the tag is new. Stops if it marks another commit."""
     if tags.get(name) == sha:
         say(f"- `{name}` was already there")
         return False
     if name in tags:
         sys.exit(f"{name} already marks another commit. Tags are never moved.")
     answer = gh("-X", "POST", f"repos/{repo()}/git/refs", "-f", f"ref=refs/tags/{name}", "-f", f"sha={sha}")
+    if answer.returncode and read_tags().get(name) == sha:   # another job of this run was just before
+        say(f"- `{name}` was already there")
+        return False
     if answer.returncode:
         sys.exit(f"Couldn't add the tag {name}. Choose 'Re-run failed jobs' to try again. {answer.stderr.strip()}")
     say(f"- Tagged `{name}`")
@@ -187,17 +206,25 @@ def run_plan():
     version, sha, dry_run = env["VERSION"], env["GITHUB_SHA"], env["DRY_RUN"] == "true"
     numbers(version)
     build, parts, notes = plan(tags, version, env["PLATFORMS"], sha, dry_run, env["GITHUB_REF"] == "refs/heads/main")
-    number = build_number()
-    say(f"## {'Dry run of ' if dry_run else ''}Secure Card Wallet {version}, build {number}\n")
+    number, code = build_number(tags, version, sha), version_code()
+    say(f"## {'Dry run of ' if dry_run else ''}Secure Card Wallet {version} ({number})\n")
     say(f"- Commit: `{sha}`")
     say(f"- Build{'' if dry_run else ' and send to our testers'}: {', '.join(build) or 'nothing'}")
     if not dry_run:
         say(f"- Parts of the full test that haven't passed for this commit: {', '.join(parts) or 'none'}")
+    if "android" in build:
+        say(f"- Google Play's own number for it: {code}")
     for note in notes:
         say(f"- {note}")
     say("\nNothing is uploaded or tagged." if dry_run else
         "\nThis run can't reach the stores. If a part fails, choose **Re-run failed jobs**: what is done isn't done again.")
-    output(build_number=number, build=json.dumps(build), full=json.dumps(parts), dry_run=str(dry_run).lower())
+    output(build_number=number, version_code=code, build=json.dumps(build), full=json.dumps(parts), dry_run=str(dry_run).lower())
+
+
+def run_number():
+    version, number = os.environ["VERSION"], int(os.environ["BUILD_NUMBER"])
+    numbers(version)
+    add_tag(read_tags(), f"build-{version}-{number}", os.environ["GITHUB_SHA"])
 
 
 def run_mark():
@@ -209,14 +236,18 @@ def run_mark():
         for platform in passed:
             add_tag(tags, full_tag(platform, sha), sha)
         return
-    version, number = env["VERSION"], env["BUILD_NUMBER"]
+    version = env["VERSION"]
     numbers(version)
-    say(f"## Done for {version}\n")
+
+    def tag(platform):
+        return f"test-{platform}-{version}-{int(env['VERSION_CODE' if platform == 'android' else 'BUILD_NUMBER'])}"
+
+    say(f"## Done for {version} ({int(env['BUILD_NUMBER'])})\n")
     new = [platform for platform in json.loads(env.get("SENT", "[]"))
-           if platform in platforms and add_tag(tags, f"test-{platform}-{version}-{int(number)}", sha)]
+           if platform in platforms and add_tag(tags, tag(platform), sha)]
     # Only for new tags, so that a job started again doesn't start the same hours of tests twice.
     if new and env.get("FULL_TEST") == "true":
-        start_full_test(f"test-{new[0]}-{version}-{int(number)}", " ".join(new))
+        start_full_test(tag(new[0]), " ".join(new))
     say("\nNext, before the stores:")
     for platform in platforms:
         start = last_live(tags, platform)
@@ -307,8 +338,18 @@ def test():
     for wrong in ("1.2", "v1.2.0", "0.1.0", "1.02.0", "1.2.0; ls", "1.2.0\n", ""):
         assert refused(numbers, wrong), wrong
     assert last_live({"android-1.9.0": a, "android-1.10.0": a, "test-android-2.0.0-5": a, "apple-3.0.0": a}, "android") == "1.10.0"
-    assert build_number(START + datetime.timedelta(days=1)) == 1440
-    assert build_number(datetime.datetime(2100, 1, 1, tzinfo=datetime.timezone.utc)) < 2_100_000_000   # Google Play's limit
+    assert version_code(START + datetime.timedelta(days=1)) == 1440
+    assert version_code(datetime.datetime(2100, 1, 1, tzinfo=datetime.timezone.utc)) < 2_100_000_000   # Google Play's limit
+
+    # The number people see starts at 1 for each version. Google Play's numbers and other versions don't count.
+    assert build_number({}, "1.2.0", a) == 1
+    used = {"build-1.2.0-1": a, "test-android-1.2.0-41000": a, "build-1.2.0-9": a, "test-apple-1.2.0-10": b, "build-1x2.0-50": a}
+    assert build_number(used, "1.2.0", b) == 10    # the same commit again keeps its number
+    assert build_number(used, "1.2.0", a) == 11    # 9 is its own too, but testers already have a higher one
+    assert build_number(used, "1.2.1", a) == build_number(used, "1.3.0", b) == 1
+    assert build_number({"test-windows-1.2.0-1": a}, "1.2.0", b) == 2
+    assert refused(add_tag, used, "build-1.2.0-1", b)   # a number never moves to another commit
+    assert refused(plan, {}, "1.1.0", "apple", b, False, True)
 
     # A new version builds everything. The same or a lower one than people have is refused, and so is another branch.
     assert plan(released, "1.2.0", "all", b, False, True) == (list(PLATFORMS), ["android", "apple", "screens"], [])
@@ -348,8 +389,8 @@ def test():
 
 
 if __name__ == "__main__":
-    commands = {"plan": run_plan, "mark": run_mark, "check": run_check, "send": run_send, "live": run_live, "test": test,
-                "build-number": lambda: print(build_number())}
+    commands = {"plan": run_plan, "number": run_number, "mark": run_mark, "check": run_check, "send": run_send, "live": run_live, "test": test,
+                "version-code": lambda: print(version_code())}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]]()

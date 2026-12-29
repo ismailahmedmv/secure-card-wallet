@@ -43,6 +43,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       build_number: ${{ steps.plan.outputs.build_number }}   # made once, so every platform and every new try has the same
+      version_code: ${{ steps.plan.outputs.version_code }}   # Google Play's own number
       build: ${{ steps.plan.outputs.build }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
     steps:
@@ -65,12 +66,13 @@ jobs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.build), 'android') }}
     permissions:
-      contents: read
+      contents: write   # for the job that tags the build number
       id-token: write   # for the upload job's sign-in to Google
     uses: ./.github/workflows/play-testing.yml
     with:
       version: ${{ inputs.version }}
       build_number: ${{ needs.plan.outputs.build_number }}
+      version_code: ${{ needs.plan.outputs.version_code }}
       dry_run: ${{ inputs.dry_run }}
     secrets: inherit   # needed for the upload job to read its own environment's secrets. The repository itself has none
 
@@ -78,6 +80,8 @@ jobs:
     name: Apple
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.build), 'apple') }}
+    permissions:
+      contents: write   # for the job that tags the build number
     uses: ./.github/workflows/testflight.yml
     with:
       version: ${{ inputs.version }}
@@ -93,6 +97,7 @@ jobs:
     uses: ./.github/workflows/windows.yml
     with:
       version: ${{ inputs.version }}
+      build_number: ${{ needs.plan.outputs.build_number }}
 
   # It can write tags, so it runs nothing but the script. It also runs when another platform failed.
   mark-sent:
@@ -114,6 +119,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           PLATFORMS: ${{ inputs.platforms }}
           BUILD_NUMBER: ${{ needs.plan.outputs.build_number }}
+          VERSION_CODE: ${{ needs.plan.outputs.version_code }}
           FULL_TEST: ${{ inputs.full_test }}
           SENT: >-
             [${{ needs.android.outputs.uploaded == 'true' && '"android",' || '' }}

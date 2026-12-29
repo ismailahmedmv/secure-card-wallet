@@ -1,11 +1,10 @@
-# Tests the iPhone and iPad app, then signs it and uploads it to TestFlight. Started by hand only, from main.
+# Tests the iPhone and iPad app, then signs it and uploads it to TestFlight. The Release workflow starts it: that one counts
+# the builds, and Apple never takes a lower number again within a version.
 # It uploads by itself once every test passes. The Apple key is in the "testflight" environment, which GitHub opens only
 # to runs from main. Set-up: MAINTENANCE.md. Skipped while the repository is private.
 name: TestFlight
 
 on:
-  workflow_dispatch:
-
   # From the Release workflow, which passes secrets on. Only the upload job can read them, because they are in its environment.
   workflow_call:
     inputs:
@@ -36,11 +35,33 @@ jobs:
       version: ${{ inputs.version }}
       build_number: ${{ inputs.build_number }}
 
+  # Keeps the number for this commit before anything is sent, so that two different builds can never have the same one.
+  number:
+    name: Keep the build number
+    needs: test
+    if: ${{ !inputs.dry_run && !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: write   # adds a tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: python3 -I scripts/release-steps.py number
+
   # Keep this job small. It has the Apple key, so it installs nothing and its actions are pinned to exact commits.
   upload:
     name: Sign and upload to TestFlight
-    needs: test
-    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
+    needs: [test, number]
+    if: >-
+      ${{ !cancelled() && needs.test.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.number.result)
+      && !github.event.repository.private && github.ref == 'refs/heads/main' }}
     environment: testflight
     runs-on: xcode-27
     timeout-minutes: 45

@@ -8,25 +8,25 @@ import SwiftUI
 struct SharePayload: Codable, Equatable {
     var v = 1
     var kind: String
-    var title = "", number = "", holder = "", expiry = "", cvv = "", pin = "", login = "", secret = "", website = "", notes = ""
+    var title = "", number = "", holder = "", expiry = "", cvv = "", pin = "", login = "", secret = "", website = "", notes = "", account = ""
     var colorIndex = 0
 
     init(_ i: VaultItem) {
         kind = i.kind.rawValue; title = i.title; number = i.number; holder = i.holder; expiry = i.expiry; cvv = i.cvv; pin = i.pin
-        login = i.login; secret = i.secret; website = i.website; notes = i.notes; colorIndex = i.colorIndex
+        login = i.login; secret = i.secret; website = i.website; notes = i.notes; account = i.account; colorIndex = i.colorIndex
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         func s(_ k: CodingKeys) -> String { (try? c.decodeIfPresent(String.self, forKey: k)) ?? "" }
         v = (try? c.decodeIfPresent(Int.self, forKey: .v)) ?? 1
         kind = s(.kind); title = s(.title); number = s(.number); holder = s(.holder); expiry = s(.expiry); cvv = s(.cvv); pin = s(.pin)
-        login = s(.login); secret = s(.secret); website = s(.website); notes = s(.notes)
+        login = s(.login); secret = s(.secret); website = s(.website); notes = s(.notes); account = s(.account)
         colorIndex = (try? c.decodeIfPresent(Int.self, forKey: .colorIndex)) ?? 0
     }
     /// A brand-new vault item (own id) built from the shared data.
     var vaultItem: VaultItem? {
         guard let k = ItemKind(rawValue: kind) else { return nil }
-        return VaultItem(kind: k, title: title, number: number, holder: holder, expiry: expiry, cvv: cvv, pin: pin, login: login,
+        return VaultItem(kind: k, title: title, number: number, holder: holder, account: account, expiry: expiry, cvv: cvv, pin: pin, login: login,
                          secret: secret, website: website, notes: notes, colorIndex: colorIndex)
     }
 }
@@ -321,31 +321,28 @@ struct ShareItemSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     TextField("Their email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("shareEmail")
                 } footer: { Text("They need Secure Card Wallet and an account with this email.") }
                 Section {
-                    Picker("Access", selection: $once) {
-                        Text("One-time view").tag(true)
-                        Text("Permanent copy").tag(false)
-                    }.pickerStyle(.segmented)
+                    Segments(options: [("One-time view", true), ("Permanent copy", false)], choice: $once).listRowInsets(EdgeInsets())
                 } footer: {
                     Text(once ? "They can open it once and can't save it to their wallet. It disappears when they close it, or after 24 hours."
                               : "They can save their own copy to their wallet. Unopened shares expire after 30 days.")
                 }
                 if shares.needsConfirmation { Section { ConfirmEmailNote() } }
-                if let m = shares.message { Text(m).foregroundStyle(.secondary) }
-            }
+                if let m = shares.message { Text(m).foregroundStyle(.dim) }
+            }.themedRow() }
+            .themedForm()
             .navigationTitle("Share \(item.kind.title)").navigationBarTitleDisplayMode(.inline)
             .onAppear { shares.message = nil }
             .task { await shares.refresh(account: account) }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") { Task { if await shares.send(item, to: email, once: once, account: account) { dismiss() } } }
-                        .disabled(!Validation.email(email.trimmingCharacters(in: .whitespaces)) || shares.busy || shares.needsConfirmation)
+                CancelItem { dismiss() }
+                DoneItem(title: "Send", disabled: !Validation.email(email.trimmingCharacters(in: .whitespaces)) || shares.busy || shares.needsConfirmation) {
+                    Task { if await shares.send(item, to: email, once: once, account: account) { dismiss() } }
                 }
             }
         }
@@ -360,11 +357,11 @@ struct SharingSection: View {
         Section {
             if shares.needsConfirmation {
                 ConfirmEmailNote()
-                if let m = shares.message { Text(m).font(.footnote).foregroundStyle(.secondary) }
+                if let m = shares.message { Text(m).font(.footnote).foregroundStyle(.dim) }
             }
             NavigationLink { InboxView() } label: {
                 HStack { TileLabel("Shared with me", systemImage: "tray.and.arrow.down.fill"); Spacer()
-                    if !shares.inbox.isEmpty { Text("\(shares.inbox.count)").font(.callout.bold()).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2).background(.red, in: .capsule) } }
+                    if !shares.inbox.isEmpty { Text("\(shares.inbox.count)").font(.callout.bold()).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2).background(Color(hex: 0xCE2C31), in: .capsule) } }
             }
             NavigationLink { SentView() } label: { TileLabel("Sent", systemImage: "paperplane.fill") }
         } header: { Text("Sharing") } footer: {
@@ -387,14 +384,14 @@ struct InboxView: View {
                         IconTile(symbol: s.itemKind.symbol, color: TileLabel.color(for: s.itemKind.symbol), size: 36)
                         VStack(alignment: .leading) {
                             Text("\(s.itemKind.title) from \(s.fromEmail.isEmpty ? "someone" : s.fromEmail)").lineLimit(1)
-                            Text(s.once ? "One-time view" : "Permanent copy").font(.caption).foregroundStyle(.secondary)
+                            Text(s.once ? "One-time view" : "Permanent copy").font(.caption).foregroundStyle(.dim)
                         }
                     }
                 }
                 .themedRow()
             }
         }
-        .scrollContentBackground(.hidden).background(AppBackground())
+        .themedForm()
         .navigationTitle("Shared with me")
         .refreshable { await shares.refresh(account: account) }
         .task { await shares.refresh(account: account) }
@@ -413,7 +410,7 @@ struct SentView: View {
                     IconTile(symbol: s.itemKind.symbol, color: TileLabel.color(for: s.itemKind.symbol), size: 36)
                     VStack(alignment: .leading) {
                         Text("\(s.itemKind.title) to \(s.toEmail)").lineLimit(1)
-                        Text((s.once ? "One-time view" : "Permanent copy") + " · not opened yet").font(.caption).foregroundStyle(.secondary)
+                        Text((s.once ? "One-time view" : "Permanent copy") + " · not opened yet").font(.caption).foregroundStyle(.dim)
                     }
                     Spacer()
                     Button("Revoke", role: .destructive) { Task { await shares.remove(s, account: account) } }.buttonStyle(.borderless)
@@ -421,7 +418,7 @@ struct SentView: View {
                 .themedRow()
             }
         }
-        .scrollContentBackground(.hidden).background(AppBackground())
+        .themedForm()
         .navigationTitle("Sent")
         .refreshable { await shares.refresh(account: account) }
     }
@@ -437,40 +434,40 @@ struct ReceivedShareView: View {
     @State private var payload: SharePayload?
     @State private var error: String?
     @State private var reveal = false
-    @State private var flipped = false
+    @State private var turn = CardTurn()
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
                 if let p = payload, let item = p.vaultItem {
-                    if item.kind == .bankCard || item.kind == .discountCard {
-                        CardFace(item: item, flipped: flipped, reveal: reveal)
-                            .onTapGesture { if item.kind == .bankCard { withAnimation(Animation.cardFlip) { flipped.toggle() } } }
-                    } else { IconTile(symbol: item.kind.symbol, color: TileLabel.color(for: item.kind.symbol), size: 80) }
+                    if item.kind == .bankCard {
+                        TurningCard(item: item, turn: turn, showCode: reveal)
+                        Button { turn.flip() } label: { Label(turn.turned ? "Show front" : "Show back", systemImage: "arrow.left.arrow.right") }.buttonStyle(.small)
+                    } else if item.kind == .discountCard { CardFace(item: item) } else { IconTile(symbol: item.kind.symbol, color: TileLabel.color(for: item.kind.symbol), size: 80) }
                     Text(item.title).font(.title2.bold())
-                    if item.kind != .discountCard {   // a discount card hides nothing
-                        Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }.buttonStyle(.glass)
+                    if rows(item).contains(where: { $0.2 }) {   // something is hidden
+                        Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }.buttonStyle(.small)
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(rows(item), id: \.0) { r in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(r.0).font(.caption).foregroundStyle(.secondary)
-                                Text(r.2 && !reveal ? String(repeating: "•", count: min(max(r.1.count, 4), 16)) : r.1).font(.body.monospaced())
+                                Text(r.0).font(.caption).foregroundStyle(.dim)
+                                Text(r.2 && !reveal ? dots(r.1) : r.1).font(.body.weight(.medium).monospacedDigit())
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
                         }
-                    }.padding(.horizontal, 18).appGlass(in: .rect(cornerRadius: 22))
+                    }.padding(.horizontal, 18).appGlass(in: .panel)
                     if share.once {
-                        Label("One-time view — this disappears when you close it.", systemImage: "eye.trianglebadge.exclamationmark").font(.footnote).foregroundStyle(.secondary)
+                        Label("One-time view — this disappears when you close it.", systemImage: "eye.trianglebadge.exclamationmark").font(.footnote).foregroundStyle(.dim)
                     } else {
                         Button {
                             store.upsert(item); Task { await shares.remove(share, account: account) }; dismiss()
                         } label: { Label("Save to my wallet", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity, minHeight: 36) }
-                            .buttonStyle(.glassProminent).accessibilityIdentifier("saveShare")
+                            .buttonStyle(.primary).accessibilityIdentifier("saveShare")
                     }
                 } else if let error {
                     ContentUnavailableView("Can't open", systemImage: "exclamationmark.lock", description: Text(error))
                 } else { ProgressView().padding(40) }
-                Text("From \(share.fromEmail)").font(.footnote).foregroundStyle(.secondary)
+                Text("From \(share.fromEmail)").font(.footnote).foregroundStyle(.dim)
             }.padding()
         }
         .onChange(of: lock.timesLeft) { reveal = false }
@@ -484,7 +481,7 @@ struct ReceivedShareView: View {
     }
 
     private func rows(_ i: VaultItem) -> [(String, String, Bool)] {
-        [("Card number", i.kind == .bankCard ? CardLogic.formatted(i.number) : i.number, i.kind == .bankCard), ("Cardholder", i.holder, false), ("Expiry", i.expiry, false),
+        [("Card number", i.kind == .bankCard ? CardLogic.formatted(i.number) : i.number, false), ("Cardholder", i.holder, false), ("Account number", i.account, false), ("Expiry", i.expiry, false),
          ("CVV/CVC", i.cvv, true), ("PIN", i.pin, true), ("Login", i.login, false), ("Password", i.secret, true), ("Website", i.website, false),
          (i.kind == .note ? "Note" : "Notes", i.notes, i.kind == .note)].filter { !$0.1.isEmpty }
     }

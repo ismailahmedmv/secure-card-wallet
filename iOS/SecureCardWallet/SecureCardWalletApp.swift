@@ -63,8 +63,6 @@ struct RootView: View {
     @Environment(SyncManager.self) private var sync
     @Environment(ShareCenter.self) private var shares
     @Environment(\.scenePhase) private var phase
-    @Environment(\.colorScheme) private var systemScheme
-    private var effectiveScheme: ColorScheme { ThemeSettings.shared.mode.scheme ?? systemScheme }
 
     var body: some View {
         ZStack {
@@ -100,7 +98,7 @@ struct RootView: View {
             }
         }
         .preferredColorScheme(ThemeSettings.shared.mode.scheme)
-        .tint(ThemeSettings.shared.accent(effectiveScheme))
+        .tint(Ink.link).toggleStyle(SquareSwitchStyle())
     }
 
     /// iOS can start the app while the device is locked. The wallet and the saved sign-in are then read again once the app is opened.
@@ -131,7 +129,7 @@ struct RootView: View {
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.rootViewController = UIHostingController(rootView:
-            AppBackground().overlay(Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(.tint))
+            AppBackground().overlay(ShieldTile(size: 84))
                 .preferredColorScheme(ThemeSettings.shared.mode.scheme))
         window.isHidden = false
         window.layoutIfNeeded()
@@ -151,9 +149,9 @@ struct RetryView: View {
         VStack(spacing: 18) {
             Image(systemName: symbol).font(.system(size: 40)).foregroundStyle(.tint)
             Text(title).font(.title2.bold())
-            Text(message).foregroundStyle(.secondary)
+            Text(message).foregroundStyle(.dim)
             Button { retry() } label: { Text("Try again").font(.headline).frame(maxWidth: .infinity, minHeight: 44) }
-                .buttonStyle(.glassProminent).accessibilityIdentifier("tryAgain")
+                .buttonStyle(.primary).accessibilityIdentifier("tryAgain")
         }
         .multilineTextAlignment(.center).padding(28).frame(maxWidth: 520)
     }

@@ -20,7 +20,7 @@ import XCTest
         XCTAssertEqual(Keychain.get("recovery.code"), Data("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE".utf8))
         XCTAssertEqual(try JSONDecoder().decode(AuthSession.self, from: XCTUnwrap(Keychain.get("test.session"))).email, "alex@example.com")
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "recovery.confirmed"))
-        XCTAssertEqual(ThemeSettings().style, .glass26); XCTAssertEqual(ThemeSettings().mode, .dark)
+        XCTAssertEqual(ThemeSettings().mode, .dark, "Clear Glass in dark becomes Glass Dark")
         XCTAssertEqual(UserDefaults.standard.object(forKey: "bio") as? Bool, false); XCTAssertFalse(PrivacyCover.isOn)
         let backup = BackupManager(); XCTAssertFalse(backup.iCloudOn); XCTAssertTrue(backup.driveOn)
 

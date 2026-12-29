@@ -13,15 +13,13 @@ final class FullTest: XCTestCase {
 
     // MARK: Pictures of every screen, checked for cut-off text and for buttons VoiceOver can't name
 
-    func testRefinedGlassLight() { everyScreen("refined27", "light") }
-    func testRefinedGlassDark() { everyScreen("refined27", "dark") }
-    func testClearGlassLight() { everyScreen("glass26", "light") }
-    func testClearGlassDark() { everyScreen("glass26", "dark") }
+    func testGlassLight() { everyScreen("light") }
+    func testGlassDark() { everyScreen("dark") }
 
-    private func everyScreen(_ style: String, _ mode: String) {
+    private func everyScreen(_ mode: String) {
         for size in ["L", "AccessibilityXL"] {
-            let look = ["-themeStyle", style, "-themeMode", mode, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"]
-            let name = "\(style)-\(mode)-\(size == "L" ? "normal" : "large")"
+            let look = ["-themeMode", mode, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"]
+            let name = "\(mode)-\(size == "L" ? "normal" : "large")"
             var n = 0
             func start(_ args: String...) { open(look + args) }
             func picture(_ screen: String, check: Bool = true) {
@@ -38,8 +36,8 @@ final class FullTest: XCTestCase {
             start("-skipLock"); picture("cards")
             app.buttons["addButton"].tap(); picture("new-bank-card"); app.swipeUp(); picture("new-bank-card-end"); cancel()
             start("-skipLock", "-openFirst"); picture("bank-card")
-            tap(app.buttons["revealButton"]); picture("bank-card-shown"); tap(app.buttons["Flip"]); usleep(600_000); picture("bank-card-back")
-            app.swipeUp(); picture("bank-card-end")
+            tap(app.buttons["turnButton"]); usleep(600_000); picture("bank-card-back")
+            for name in ["CVV/CVC", "PIN"] { find(app.buttons["Show \(name)"]); tap(app.buttons["Show \(name)"]) }; picture("bank-card-shown"); app.swipeUp(); picture("bank-card-end")
             tap(app.buttons["shareButton"]); picture("share"); cancel()
             start("-skipLock", "-segment", "discount"); picture("discount-cards")
             start("-skipLock", "-segment", "discount", "-openFirst"); picture("discount-card")
@@ -66,13 +64,15 @@ final class FullTest: XCTestCase {
         guard let element else { return true }
         if [.searchField, .textField, .secureTextField].contains(element.elementType) || element.label == "Cancel" { return true }
         return ["App Icon", "Options", "Enter your current PIN", "Forgot it? Sign out, then sign in again to set a new one.", "This device can't scan live. Choose a photo of the card instead.",
-                // whole in the pictures of 2026-12-29: a row of Settings and the PIN screens
-                "Restore from backup",
+                // whole in the pictures of 2026-12-29: a row of Settings, the welcome screen, the generator's button and the PIN screens
+                "Restore from backup", "Expiring / expired cards", "Secure Card Wallet", "Use",
+                // the dots of a hidden value, and an address on two lines
+                "Hidden", "alex@example.com",
                 "Create a PIN", "Your PIN protects your encrypted vault", "Use 6 digits instead", "Enter PIN", "Forgot PIN?",
                 // one line on purpose: the whole text is on the next screen
                 "Network: Home-5G", "No. A1234567 · Expires 2031-04-30",
                 // on a card, which keeps its shape
-                "New card", "Everyday Visa", "Gold Amex", "City Gym", "Coffee Club", "ALEX MORGAN", "CARDHOLDER", "EXPIRES", "MEMBER"].contains(element.label)
+                "New card", "Everyday Visa", "Gold Amex", "City Gym", "Coffee Club", "ALEX MORGAN", "Alex Morgan", "VALID THRU", "SIGNATURE", "SECURITY CODE", "MEMBER"].contains(element.label)
     }
     private func audit(_ screen: String) {
         do {
@@ -101,10 +101,11 @@ final class FullTest: XCTestCase {
         tap(app.buttons["addFirst"])
         for color in ["Purple card", "Green card"] { tap(app.buttons[color]) }   // first, because the keyboard scrolls them away
         tap(app.buttons["saveButton"]); XCTAssertTrue(app.descendants(matching: .any)["nameMissing"].firstMatch.waitForExistence(timeout: 60), "says what is missing")
-        write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230")
-        app.buttons["saveButton"].tap(); see("VISA"); see("•••• •••• •••• 1111")
-        tap(app.staticTexts["Test Visa"]); tap(app.buttons["revealButton"]); see("4111 1111 1111 1111"); tap(app.buttons["Flip"]); usleep(800_000); tap(app.buttons["Flip"])
-        for label in ["Copy Card number", "Copy Expiry"] { find(app.buttons[label]); tap(app.buttons[label]) }
+        write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230"); write("field.cvv", "123"); write("field.account", "7730 0001")
+        app.buttons["saveButton"].tap(); see("VISA"); see("4111 1111 1111 1111")
+        tap(app.staticTexts["Test Visa"]); see("4111 1111 1111 1111"); see("7730 0001"); see("Hidden"); XCTAssertFalse(app.staticTexts["123"].exists, "the CVV starts hidden")
+        find(app.buttons["Show CVV/CVC"]); tap(app.buttons["Show CVV/CVC"]); see("123"); tap(app.buttons["Hide CVV/CVC"]); XCTAssertTrue(app.buttons["Show CVV/CVC"].waitForExistence(timeout: 10))
+        for label in ["Copy Card number", "Copy Expiry date", "Copy Account number"] { find(app.buttons[label]); tap(app.buttons[label]) }
         tap(app.buttons["Edit"]); write("field.title", "Main Visa"); find(app.switches["Favorite"]); flip(app.switches["Favorite"]); app.buttons["saveButton"].tap(); see("Main Visa")
         tap(app.buttons["Edit"]); write("field.title", "Not kept"); cancel(); XCTAssertFalse(app.staticTexts["Not kept"].exists)
         tap(app.navigationBars.buttons["My Cards"]); see("Main Visa")
@@ -112,6 +113,31 @@ final class FullTest: XCTestCase {
         tap(app.buttons["Discount cards"]); app.buttons["addButton"].tap(); write("field.title", "Coffee Club"); write("field.number", "GYM004512"); app.buttons["saveButton"].tap()
         tap(app.staticTexts["Coffee Club"]); see("GYM004512"); find(app.buttons["Delete"]); tap(app.buttons["Delete"])
         confirmDelete("Coffee Club"); see("No cards yet")
+    }
+
+    /// The card turns over with the button, a swipe either way and a tap. A short pull falls back.
+    func testCardTurns() {
+        open(["-skipLock"]); tap(app.staticTexts["Everyday Visa"])
+        let turn = app.buttons["turnButton"], card = app.descendants(matching: .any)["turningCard"].firstMatch
+        XCTAssertTrue(turn.waitForExistence(timeout: 60))
+        var side = "Show back"
+        /// Does it, and checks whether the card shows its other side. A busy Mac can draw it late.
+        func check(_ what: String, turns: Bool = true, _ act: () -> Void) {
+            if turns { side = side == "Show back" ? "Show front" : "Show back" }
+            act(); if !turns { sleep(3) }
+            for _ in 0..<40 where turn.label != side { usleep(500_000) }
+            XCTAssertEqual(turn.label, side, "\(what), card at \(card.frame)"); side = turn.label
+        }
+        func drag(_ from: Double, _ to: Double, _ speed: XCUIGestureVelocity = .slow) {
+            card.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5)).press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)), withVelocity: speed, thenHoldForDuration: 0.2)
+        }
+        check("the button") { turn.tap() }
+        check("a swipe to the left") { drag(0.7, 0.3) }
+        check("a swipe to the right") { drag(0.3, 0.7) }
+        check("a quick swipe to the left") { drag(0.7, 0.3, .fast) }
+        check("a quick swipe to the right") { drag(0.3, 0.7, .fast) }
+        check("a short pull", turns: false) { drag(0.45, 0.55) }
+        check("a tap") { card.tap() }
     }
 
     func testNotesAndSearch() {
@@ -139,8 +165,7 @@ final class FullTest: XCTestCase {
             tap(b); tap(app.buttons[done])
         }
         open(["-skipLock", "-tab", "3"]); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"])
-        for s in ["theme.glass26", "theme.refined27"] { tap(app.descendants(matching: .any)[s].firstMatch) }
-        for m in ["Light", "Dark", "Automatic"] { tap(app.buttons[m]) }
+        for m in ["light", "dark", "system"] { tap(app.descendants(matching: .any)["theme.\(m)"].firstMatch) }
         open(["-skipLock", "-tab", "3"]); find(app.buttons["Erase all data"]); tap(app.buttons["Erase all data"]); tap(app.buttons["Erase everything"])
         for _ in 0..<8 where !app.staticTexts["0 items · encrypted on this device"].exists { app.swipeDown(velocity: .fast) }
         see("0 items · encrypted on this device")
@@ -169,10 +194,11 @@ final class FullTest: XCTestCase {
         leaveTheApp(); app.activate()
         XCTAssertTrue(app.textFields["field.title"].waitForExistence(timeout: 60)); XCTAssertEqual(app.textFields["field.title"].value as? String, "Half typed")
         XCTAssertFalse(app.staticTexts["Enter PIN"].exists)
-        open(["-openFirst"]); pin("2580"); let reveal = app.buttons["revealButton"]
-        XCTAssertTrue(reveal.waitForExistence(timeout: 60)); tap(reveal); XCTAssertEqual(reveal.label, "Hide")
+        open(["-openFirst"]); pin("2580"); XCTAssertTrue(app.buttons["turnButton"].waitForExistence(timeout: 60))
+        for name in ["CVV/CVC", "PIN"] { find(app.buttons["Show \(name)"]); tap(app.buttons["Show \(name)"]); XCTAssertTrue(app.buttons["Hide \(name)"].waitForExistence(timeout: 10)) }
         leaveTheApp(); app.activate()
-        XCTAssertTrue(reveal.waitForExistence(timeout: 60)); XCTAssertEqual(reveal.label, "Reveal"); XCTAssertFalse(app.staticTexts["Enter PIN"].exists)
+        for name in ["CVV/CVC", "PIN"] { XCTAssertTrue(app.buttons["Show \(name)"].waitForExistence(timeout: 60), "\(name) is hidden again"); XCTAssertFalse(app.buttons["Hide \(name)"].exists) }
+        XCTAssertFalse(app.staticTexts["Enter PIN"].exists)
     }
 
     private func leaveTheApp() {

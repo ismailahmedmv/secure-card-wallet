@@ -74,12 +74,12 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
         val now = System.currentTimeMillis()
         tombstones = tombstones + items.associate { it.id to now }; items = emptyList(); saveTombs(); setRestored(emptySet()); deleteOldCopies(); save()
     }
-    /** Merge restored items by id; the newest `updated` wins. Returns (added, updated). */
+    /** Merge restored items by id; the newest `updated` wins. A backup from an older version has no account numbers, so ours stay. Returns (added, updated). */
     fun merge(incoming: List<VaultItem>): Pair<Int, Int> {
         var added = 0; var updated = 0; val back = mutableSetOf<String>()
         val map = items.associateBy { it.id }.toMutableMap()
         incoming.forEach { n -> val o = map[n.id]
-            if (o == null) { map[n.id] = n; added++; back += n.id } else if (n.updated > o.updated) { map[n.id] = n; updated++ } }
+            if (o == null) { map[n.id] = n; added++; back += n.id } else if (n.updated > o.updated) { map[n.id] = n.copy(account = n.account.ifEmpty { o.account }); updated++ } }
         items = map.values.toList(); tombstones = tombstones - back; saveTombs(); setRestored(restored + back); save(); return added to updated
     }
 

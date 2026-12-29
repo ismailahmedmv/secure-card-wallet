@@ -12,7 +12,7 @@ Backend: Cloud Firestore (default) in asia-south1, project card-wallet-c992e. Ac
 ## Share
 - Needs a confirmed email. Google and Apple sign-in emails arrive confirmed; email/password accounts get a link from Settings → Sharing or the share screen (`accounts:sendOobCode`, `VERIFY_EMAIL`), then renew their token.
 - The rules only accept a share whose `fromEmail` is the sender's own confirmed email, and only the fields listed below.
-- Plain payload JSON (platform neutral): {"v":1,"kind":"bankCard|discountCard|password|note","title","number","holder","expiry","cvv","pin","login","secret","website","notes","colorIndex"}
+- Plain payload JSON (platform neutral): {"v":1,"kind":"bankCard|discountCard|password|note","title","number","holder","expiry","cvv","pin","login","secret","website","notes","account","colorIndex"} ("account" is the account number of a bank card; older versions leave it out)
 - Sender: ephemeral P-256 key e; z = ECDH(e.priv, recipient.pub); salt = 16 random; k = HKDF-SHA256(z, salt, info = "securecardwallet-share-v1" || e.pub(65) || recipient.pub(65), 32); box = AES-GCM(k, payload).
 - `/shares/{auto}` = { from: uid, fromEmail, to: recipientUid, toEmail (shown in sender's Sent list), mode: "once"|"keep", kind, epk: b64(e.pub), salt, box, createdAt ms, expiresAt ms }
   - once: view-only, hidden numbers revealed on tap, no copy/save; deleted by recipient on close if it opened, and never shown again on that device; expires 24 h.

@@ -21,7 +21,7 @@ import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
 
 /**
- * Pictures of every screen in both styles, light and dark, with normal and with very large text, on a small phone.
+ * Pictures of every screen in Glass Light and Glass Dark, with normal and with very large text, on a small phone.
  * It fails when words are cut off, broken, hidden or on top of each other, or when a button has no name for a screen
  * reader. The pictures are in build/pictures, for a person to look at.
  */
@@ -34,7 +34,7 @@ class PictureTest {
         VaultItem(kind = ItemKind.PASSWORD, title = "The long name of a government service", login = "alexandra.montgomery-fitzgerald@example.com", secret = "a-made-up-and-rather-long-passphrase", website = "https://services.example.com/sign-in"),
         VaultItem(kind = ItemKind.NOTE, title = "What to tell the house sitter about the boiler", notes = "Turn the left valve first. ".repeat(12)))
     private fun wallet(items: List<VaultItem> = busy): TestApp.() -> Unit = { seeded(items = items) }
-    private fun open(tab: String, item: String? = null): Hands.() -> Unit = { tap(tab); if (item != null) { typeTag("searchField", item); ui.onAllNodes(hasClickAction() and !hasSetTextAction() and hasText(item)).onFirst().performClick(); see("Edit") } }
+    private fun open(tab: String, item: String? = null): Hands.() -> Unit = { tap(tab); if (item != null) { typeTag("searchField", item); ui.onAllNodes(hasClickAction() and !hasSetTextAction() and hasText(item)).onFirst().performClick(); see("Information") } }
     private fun setting(row: String, then: String): Hands.(TestApp) -> Unit = { tap("Settings"); tap(row); see(then) }
     private fun friend(app: TestApp, send: OtherDevice.() -> Unit) {
         app.cloud.account("sam@example.com") ?: OtherDevice().run { signUp("sam@example.com"); newWallet(); app.cloud.account("sam@example.com")!!.confirmed = true
@@ -65,10 +65,10 @@ class PictureTest {
         Screen("Passwords", wallet()) { tap("Passwords"); see("GitHub") },
         Screen("Notes", wallet()) { tap("Notes"); see("Passport") },
         Screen("Bank card", wallet()) { open("Cards", "Everyday Visa")() },
-        Screen("Bank card, shown", wallet()) { open("Cards", "Everyday Visa")(); tap("Reveal"); see("4821") },
-        Screen("Bank card, back", wallet()) { open("Cards", "Everyday Visa")(); tap("Reveal"); tap("Flip"); see("CVV  123") },
-        Screen("Expired card, long names", wallet()) { open("Cards", "Family holiday savings platinum card")(); see("This card has expired"); tap("Reveal") },
-        Screen("Discount card", wallet()) { tap("Discount cards"); ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("The neighbourhood supermarket club")); tap("The neighbourhood supermarket club"); see("Edit") },
+        Screen("Bank card, shown", wallet()) { open("Cards", "Everyday Visa")(); tapIcon("Show CVV/CVC"); tapIcon("Show PIN"); see("4821") },
+        Screen("Bank card, back", wallet()) { open("Cards", "Everyday Visa")(); tapIcon("Show CVV/CVC"); tap("Show back"); see("SECURITY CODE") },
+        Screen("Expired card, long names", wallet()) { open("Cards", "Family holiday savings platinum card")(); see("This card has expired"); tapIcon("Show CVV/CVC") },
+        Screen("Discount card", wallet()) { tap("Discount cards"); ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("The neighbourhood supermarket club")); tap("The neighbourhood supermarket club"); see("Information") },
         Screen("Password", wallet()) { open("Passwords", "The long name of a government service")(); tap("Reveal") },
         Screen("Note", wallet()) { open("Notes", "Passport")(); tap("Reveal") },
         Screen("Delete?", wallet()) { open("Cards", "Everyday Visa")(); tap("Delete"); see("Delete \"Everyday Visa\"?") },
@@ -83,7 +83,7 @@ class PictureTest {
         Screen("Password, website", wallet()) { open("Passwords", "GitHub")(); see("Open website") },
         Screen("New bank card, end", wallet()) { tapTag("addButton"); type("Card number", "4111111111111112"); ui.onNodeWithText("checksum failed", substring = true).performScrollTo() },
         Screen("New discount card", wallet()) { tap("Discount cards"); tapTag("addButton"); see("New Discount Card") },
-        Screen("Edit password", wallet()) { open("Passwords", "GitHub")(); tap("Edit"); see("Very strong") },
+        Screen("Edit password", wallet()) { open("Passwords", "GitHub")(); tapIcon("Edit"); see("Very strong") },
         Screen("New note", wallet()) { tap("Notes"); tapTag("addButton"); see("New Secure Note") },
         Screen("Password generator", wallet()) { tap("Passwords"); tapTag("addButton"); tapIcon("Generate password"); see("Password Generator") },
         Screen("Settings", wallet()) { tap("Settings") },
@@ -92,7 +92,7 @@ class PictureTest {
         Screen("Settings: sign-in and sharing", wallet()) { tap("Settings"); ui.onNodeWithText("Sync across devices").performScrollTo() },
         Screen("Settings: end", wallet()) { tap("Settings"); ui.onNodeWithText("Version test").performScrollTo() },
         Screen("Recovery code in Settings", wallet(), setting("View recovery code", "Close")),
-        Screen("Theme", wallet(), setting("Theme", "Clear glass over colour")),
+        Screen("Theme", wallet(), setting("Theme", "Midnight blue")),
         Screen("App icon", wallet(), setting("App icon", "Graphite")),
         Screen("Delete account?", wallet(), setting("Delete account", "Delete your account?")),
         Screen("Erase all data?", wallet(), setting("Erase all data", "Erase every card, password and note?")),
@@ -121,7 +121,7 @@ class PictureTest {
         assertTrue("${problems.size} problems with $size text:\n" + problems.joinToString("\n"), problems.isEmpty())
     }
 
-    /** Windows on a laptop: every style, and every place the side menu leads to. */
+    /** Windows on a laptop: both looks, and every place the side menu leads to. */
     @Test fun wideWindow() {
         val out = File(System.getProperty("scw.pictures")).apply { mkdirs() }; val problems = mutableListOf<String>()
         phoneTest(Size(1366f, 768f), Density(1f)) {
@@ -131,9 +131,10 @@ class PictureTest {
                 ImageIO.write(captureToImage().toAwtImage(), "png", File(out, "wide-$name.png"))
                 LayoutCheck.problems(onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().last(), onAllNodes(isRoot()).fetchSemanticsNodes().last()).forEach { problems += "$name: $it" }
             }
-            for (style in ThemeStyle.entries) for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) { runOnUiThread { app.vault.theme.set(style, mode) }; check("cards-$style-$mode") }
+            for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) { runOnUiThread { app.vault.theme.set(mode) }; check("cards-$mode") }
+            h.tap("Everyday Visa"); h.see("Information"); check("card"); h.tapIcon("Back")
             h.typeTag("searchField", "e"); check("search"); h.tapIcon("Clear search")
-            h.tap("Passwords"); check("passwords"); h.tap("GitHub"); h.see("Edit"); check("password"); h.tap("Settings"); check("settings")
+            h.tap("Passwords"); check("passwords"); h.tap("GitHub"); h.see("Information"); check("password"); h.tap("Settings"); check("settings")
         }
         assertTrue("${problems.size} problems in a wide window:\n" + problems.joinToString("\n"), problems.isEmpty())
     }
@@ -144,8 +145,8 @@ class PictureTest {
         phoneTest(Size(540f, 1080f), Density(1.5f, fontScale)) {
             val app = TestApp(phone = true).apply(s.app); setContent { app.Content() }
             Hands(this).run { s.go(this, app) }; waitForIdle()
-            for (style in ThemeStyle.entries) for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
-                runOnUiThread { app.vault.theme.set(style, mode) }; waitForIdle(); mainClock.advanceTimeBy(1000)
+            for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+                runOnUiThread { app.vault.theme.set(mode) }; waitForIdle(); mainClock.advanceTimeBy(1000)
                 pictures += captureToImage().toAwtImage()
             }
             val whole = onAllNodes(isRoot()).fetchSemanticsNodes(); val parts = onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes()
@@ -156,7 +157,7 @@ class PictureTest {
     }
 
     private fun saveSheet(file: File, rows: List<Pair<String, List<BufferedImage>>>) {
-        val w = 270; val h = 540; val sheet = BufferedImage(w * 4 + 50, (h + 34) * rows.size, BufferedImage.TYPE_INT_RGB); val g: Graphics2D = sheet.createGraphics()
+        val w = 270; val h = 540; val sheet = BufferedImage(w * 2 + 30, (h + 34) * rows.size, BufferedImage.TYPE_INT_RGB); val g: Graphics2D = sheet.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC); g.color = Color(0x808080); g.fillRect(0, 0, sheet.width, sheet.height)
         g.color = Color.WHITE; g.font = Font(Font.SANS_SERIF, Font.BOLD, 18)
         rows.forEachIndexed { r, (name, pictures) ->

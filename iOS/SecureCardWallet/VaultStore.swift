@@ -99,7 +99,10 @@ import Observation
         var added = 0, updated = 0
         for it in incoming {
             if let idx = items.firstIndex(where: { $0.id == it.id }) {
-                if Self.millis(it.updated) > Self.millis(items[idx].updated) { items[idx] = it; updated += 1 }
+                if Self.millis(it.updated) > Self.millis(items[idx].updated) {
+                    let ours = items[idx].account; items[idx] = it; updated += 1
+                    if it.account.isEmpty { items[idx].account = ours }   // a backup from an older version has no account numbers
+                }
             } else { items.append(it); added += 1 }
         }
         saveTombstones(); save()
@@ -141,7 +144,7 @@ import Observation
     }
 
     static let demoItems: [VaultItem] = [
-        VaultItem(kind: .bankCard, title: "Everyday Visa", number: "4111 1111 1111 1111", holder: "ALEX MORGAN", expiry: "09/29", cvv: "123", pin: "4821", colorIndex: 0, favorite: true),
+        VaultItem(kind: .bankCard, title: "Everyday Visa", number: "4111 1111 1111 1111", holder: "ALEX MORGAN", account: "7730 0001 2345", expiry: "09/29", cvv: "123", pin: "4821", colorIndex: 0, favorite: true),
         VaultItem(kind: .bankCard, title: "Travel Card", number: "5555 5555 5555 4444", holder: "ALEX MORGAN", expiry: "12/26", cvv: "456", colorIndex: 2),
         VaultItem(kind: .bankCard, title: "Gold Amex", number: "3782 822463 10005", holder: "ALEX MORGAN", expiry: "08/28", cvv: "7890", colorIndex: 3),
         VaultItem(kind: .discountCard, title: "Coffee Club", number: "2938471029", holder: "Alex", colorIndex: 5),

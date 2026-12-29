@@ -136,7 +136,7 @@ class WholeAppTest {
     @Test fun leavingHidesWhatWasRevealed() = phoneTest {
         val app = TestApp(phone = true).seeded(); setContent { app.Content() }; val h = Hands(this)
         fun leaveAndComeBack() { runOnUiThread { app.vault.lock.leave(); app.vault.lock.comeBack() }; waitForIdle() }
-        h.tap("Everyday Visa"); h.tap("Reveal"); h.see("Hide"); leaveAndComeBack(); h.see("Reveal"); h.gone("Hide"); h.gone("Enter PIN")
+        h.tap("Everyday Visa"); h.tapIcon("Show CVV/CVC"); h.tapIcon("Show PIN"); h.see("4821"); leaveAndComeBack(); h.seeIcon("Show PIN"); h.seeIcon("Show CVV/CVC"); h.gone("4821"); h.gone("Enter PIN")
         runOnUiThread { app.back() }; h.tap("Settings"); h.tap("View recovery code"); h.see("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE"); leaveAndComeBack(); h.gone("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE")
     }
 
@@ -182,7 +182,7 @@ class WholeAppTest {
     }
     @Test fun aPasswordIsHiddenWhileEditing() = phoneTest {
         val app = TestApp().seeded(); setContent { app.Content() }; val h = Hands(this)
-        h.tap("Passwords"); h.tap("Netflix"); h.tap("Edit"); h.see("Edit Password")
+        h.tap("Passwords"); h.tap("Netflix"); h.tapIcon("Edit"); h.see("Edit Password")
         fun shown() = onNode(hasSetTextAction() and hasText("Password")).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
         org.junit.Assert.assertEquals("•".repeat(13), shown()); h.tapIcon("Show password"); org.junit.Assert.assertEquals("Popcorn-2026!", shown()); h.tapIcon("Hide password"); org.junit.Assert.assertEquals("•".repeat(13), shown())
     }

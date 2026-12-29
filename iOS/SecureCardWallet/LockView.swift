@@ -19,22 +19,21 @@ struct LockView: View {
     private var length: Int { settingUp ? chosen : lock.pinLength }
     private let rows = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
 
-    /// `small` is for short screens, where the keys matter more than the picture.
-    private func pad(small: Bool) -> some View {
-        VStack(spacing: small ? 12 : 24) {
+    /// Without the picture for short screens, where the keys matter more.
+    private func pad(spacing: CGFloat, picture: Bool = true) -> some View {
+        VStack(spacing: spacing) {
             Spacer()
-            if !small && !textSize.isAccessibilitySize {   // very large text needs the room
-                Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
-                    .frame(width: 96, height: 96).appGlass(in: .circle).accessibilityHidden(true)
+            if picture && !textSize.isAccessibilitySize {   // very large text needs the room
+                ShieldTile(size: 84)
             }
             Text(title).font(.title2.bold()).foregroundStyle(.primary)
             Text(message.isEmpty ? (settingUp ? "Your PIN protects your encrypted vault" : " ") : message)
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .font(.footnote).foregroundStyle(.dim).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(minHeight: 18).padding(.horizontal, 24)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             HStack(spacing: 18) {
                 ForEach(0..<length, id: \.self) { i in
-                    Circle().fill(i < entry.count ? Color.primary : Color.primary.opacity(0.2)).frame(width: 14, height: 14)
+                    Circle().fill(i < entry.count ? Ink.link : Ink.text.opacity(0.2)).frame(width: 14, height: 14)
                 }
             }
             .accessibilityElement(children: .ignore).accessibilityLabel("\(entry.count) of \(length) digits entered")
@@ -47,30 +46,28 @@ struct LockView: View {
                     .buttonStyle(.borderless).accessibilityIdentifier("pinLength")
             }
             Spacer()
-            GlassEffectContainer(spacing: 20) {
-                VStack(spacing: 18) {
-                    ForEach(rows, id: \.self) { row in
-                        HStack(spacing: 24) { ForEach(row, id: \.self) { key($0) } }
-                    }
-                    HStack(spacing: 24) {
-                        if !settingUp && bio && lock.biometryAvailable && !LaunchArgs.uiTest {
-                            Button { Task { await lock.unlockWithBiometrics() } } label: {
-                                Image(systemName: lock.biometrySymbol).font(.title).frame(width: 76, height: 76).contentShape(Circle())
-                            }.buttonStyle(.plain).foregroundStyle(.primary)
-                        } else { Color.clear.frame(width: 76, height: 76) }
-                        key("0")
-                        Button { if !entry.isEmpty { entry.removeLast() } } label: {
-                            Image(systemName: "delete.left").font(.title2).frame(width: 76, height: 76).contentShape(Circle())
-                        }.buttonStyle(.plain).foregroundStyle(.primary).keyboardShortcut(.delete, modifiers: []).accessibilityIdentifier("key.delete")
-                    }
+            VStack(spacing: 18) {
+                ForEach(rows, id: \.self) { row in
+                    HStack(spacing: 24) { ForEach(row, id: \.self) { key($0) } }
+                }
+                HStack(spacing: 24) {
+                    if !settingUp && bio && lock.biometryAvailable && !LaunchArgs.uiTest {
+                        Button { Task { await lock.unlockWithBiometrics() } } label: {
+                            Image(systemName: lock.biometrySymbol).font(.title).frame(width: 76, height: 76).contentShape(Circle())
+                        }.buttonStyle(.plain).foregroundStyle(.primary)
+                    } else { Color.clear.frame(width: 76, height: 76) }
+                    key("0")
+                    Button { if !entry.isEmpty { entry.removeLast() } } label: {
+                        Image(systemName: "delete.left").font(.title2).frame(width: 76, height: 76).contentShape(Circle())
+                    }.buttonStyle(.plain).foregroundStyle(.primary).keyboardShortcut(.delete, modifiers: []).accessibilityIdentifier("key.delete")
                 }
             }
-            Spacer(minLength: small ? 8 : 30)
+            Spacer(minLength: spacing > 12 ? 30 : 8)
         }
     }
 
     var body: some View {
-        ViewThatFits(in: .vertical) { pad(small: false); pad(small: true) }
+        ViewThatFits(in: .vertical) { pad(spacing: 24); pad(spacing: 12); pad(spacing: 12, picture: false) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.keyboard)   // someone who was typing when the app locked: the keys stay in the middle
         .background(AppBackground())
@@ -102,7 +99,7 @@ struct LockView: View {
             Text(d).font(.system(size: 30, weight: .medium, design: .rounded)).frame(width: 76, height: 76).contentShape(Circle())
         }
         .buttonStyle(.plain).foregroundStyle(.primary)
-        .appGlass(in: .circle, interactive: true)
+        .appGlass(in: .circle)
         .keyboardShortcut(KeyEquivalent(Character(d)), modifiers: [])   // type the PIN on a Mac or iPad keyboard
         .accessibilityIdentifier("key.\(d)")
     }
@@ -177,21 +174,22 @@ struct ChangePINSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     SecureField("\(length) digits", text: $entry).keyboardType(.asciiCapableNumberPad).focused($focused).accessibilityIdentifier("changePINField")
                 } header: { Text(change.title) } footer: {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !change.message.isEmpty { Text(change.message).foregroundStyle(.orange) }
+                        if !change.message.isEmpty { Text(change.message).foregroundStyle(.warning) }
                         if change.step == .new {
                             Button(chosen == 4 ? "Use 6 digits instead" : "Use 4 digits instead") { chosen = chosen == 4 ? 6 : 4; entry = "" }.font(.footnote.weight(.semibold)).accessibilityIdentifier("pinLength")
                         }
                         if change.step == .current { Text("Forgot it? Sign out, then sign in again to set a new one.") }
                     }
                 }
-            }
+            }.themedRow() }
+            .themedForm()
             .navigationTitle("Change PIN").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { CancelItem { dismiss() } }
             .onAppear { focused = true; chosen = lock.pinLength }
             .onChange(of: entry) {
                 let full = length, pin = PINChange.digits(entry, most: full)

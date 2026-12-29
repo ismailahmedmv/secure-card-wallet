@@ -59,8 +59,7 @@ final class SecureCardWalletUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["VISA"].exists)
         saved.tap()
-        let reveal = app.buttons["revealButton"]
-        XCTAssertTrue(reveal.waitForExistence(timeout: 60)); reveal.tap()
+        XCTAssertTrue(app.buttons["turnButton"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["4111 1111 1111 1111"].firstMatch.waitForExistence(timeout: 60), "number normalized on save")
         XCTAssertTrue(app.staticTexts["12/30"].firstMatch.exists, "expiry normalized on save")
     }
@@ -132,10 +131,11 @@ final class SecureCardWalletUITests: XCTestCase {
         let app = launch(["-skipLock"])
         XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 60))
         app.staticTexts["Everyday Visa"].firstMatch.tap()
-        let reveal = app.buttons["revealButton"]
-        XCTAssertTrue(reveal.waitForExistence(timeout: 60))
-        reveal.tap()
+        XCTAssertTrue(app.staticTexts["View"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["4111 1111 1111 1111"].firstMatch.waitForExistence(timeout: 60))
+        XCTAssertFalse(app.staticTexts["123"].exists, "the CVV starts hidden")
+        let eye = app.buttons["Show CVV/CVC"]; reveal(eye, in: app); eye.tap()
+        XCTAssertTrue(app.staticTexts["123"].firstMatch.waitForExistence(timeout: 60))
 
         app.tabBars.buttons["Passwords"].tap()
         XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60))

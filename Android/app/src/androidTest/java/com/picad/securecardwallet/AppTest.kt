@@ -5,13 +5,17 @@ package com.picad.securecardwallet
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.isInternal
 import androidx.test.platform.app.InstrumentationRegistry
@@ -74,7 +78,7 @@ class AppTest {
             ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
             repeat(60) { if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) Thread.sleep(500) }; waitForIdle()
         }
-        pin("2580"); tap("Everyday Visa"); tap("Reveal"); see("Hide"); leaveAndComeBack(); see("Reveal"); assertFalse(sees("Hide")); assertFalse(sees("Enter PIN")); back()
+        pin("2580"); tap("Everyday Visa"); tapIcon("Show CVV/CVC"); tapIcon("Show PIN"); see("4821"); leaveAndComeBack(); seeIcon("Show PIN"); seeIcon("Show CVV/CVC"); assertFalse(sees("4821")); assertFalse(sees("Enter PIN")); back()
         tapTag("addButton"); type("Card name", "Half typed"); leaveAndComeBack(); see("Half typed"); assertFalse(sees("Enter PIN"))
     } } }
 
@@ -91,6 +95,8 @@ class AppTest {
         val found = sortedSetOf<String>(); val out = File(ctx.getExternalFilesDir(null), "pictures").apply { deleteRecursively(); mkdirs() }; var n = 0
         /** Rows that are nearly scrolled away have a sliver left, too thin to hold their label. */
         fun sliver(line: String) = Regex("Rect\\((-?\\d+), (-?\\d+) - (-?\\d+), (-?\\d+)\\)").find(line)?.destructured?.let { (_, top, _, bottom) -> bottom.toInt() - top.toInt() < 12 } ?: false
+        /** A row half under the tab bar, with its label in the hidden half. The same row is checked in full further down the screen. */
+        fun underTheTabs(line: String) = "SpeakableTextPresentCheck" in line && ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).fetchSemanticsNodes().any { line.contains(", ${it.boundsInWindow.top.toInt()}) ") }
         val validator = AccessibilityValidator().setRunChecksFromRootView(true).setThrowExceptionFor(null)
         fun check(name: String) {
             waitForIdle(); Thread.sleep(400)
@@ -98,13 +104,13 @@ class AppTest {
             var results = emptyList<com.google.android.apps.common.testing.accessibility.framework.AccessibilityViewCheckResult>()
             runOnUiThread { results = validator.checkAndReturnResults(view) }
             for (type in listOf(AccessibilityCheckResultType.ERROR, AccessibilityCheckResultType.WARNING))
-                AccessibilityCheckResultUtils.getResultsForType(results, type).forEach { r -> found += "$type $name: ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}${where(r)}" }
+                AccessibilityCheckResultUtils.getResultsForType(results, type).map { r -> "$type $name: ${r.sourceCheckClass.simpleName}: ${r.getMessage(java.util.Locale.ENGLISH)}${where(r)}" }.filterNot { underTheTabs(it) }.forEach { found += it }
             InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { b ->
                 File(out, "%02d-$name.png".format(++n)).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         }
         check("PIN"); pin("2580"); check("Cards"); tap("Discount cards"); check("Discount cards"); tap("Bank cards"); tap("Everyday Visa"); check("Card")
-        tap("Reveal"); check("Card shown"); tapTag("shareButton"); check("Share"); tap("Cancel"); tap("Edit"); check("Edit card"); tap("Cancel"); back()
-        tap("Passwords"); check("Passwords"); tap("GitHub"); check("Password"); tap("Edit"); check("Edit password"); tapIcon("Generate password"); check("Generator"); tap("Cancel"); tap("Cancel"); back()
+        tapIcon("Show CVV/CVC"); check("Card shown"); tap("Show back"); check("Card back"); tapTag("shareButton"); check("Share"); tap("Cancel"); tapIcon("Edit"); check("Edit card"); tap("Cancel"); back()
+        tap("Passwords"); check("Passwords"); tap("GitHub"); check("Password"); tapIcon("Edit"); check("Edit password"); tapIcon("Generate password"); check("Generator"); tap("Cancel"); tap("Cancel"); back()
         tap("Notes"); check("Notes"); tap("Passport"); check("Note"); back()
         tap("Settings"); check("Settings"); ui.onNodeWithText("Sync across devices").performScrollTo(); check("Settings middle"); ui.onNodeWithText("Erase all data").performScrollTo(); check("Settings end")
         tap("Theme"); check("Theme"); tap("Done")
@@ -114,6 +120,12 @@ class AppTest {
 
     /** Random taps in the real app. Screens of other apps (camera, photos, share) are closed at once. */
     @Test fun randomTaps() { seed(); app {
+        /** Opened again from the home screen, which closes what was in front. Going back instead can arrive when the app is already back, and closes it. */
+        fun reopen(after: String, cause: Throwable?) {
+            repeat(4) { if (activity?.lifecycle?.currentState != Lifecycle.State.RESUMED) {
+                ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); Thread.sleep(3000) } }
+            if (activity?.lifecycle?.currentState != Lifecycle.State.RESUMED) throw AssertionError("The app didn't come back after $after: ${activity?.lifecycle?.currentState}", cause)
+        }
         val last = mutableListOf<String>(); val random = Random(20261227); Intents.init(); Intents.intending(not(isInternal())).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
         try { repeat(1200) { step ->
             try {
@@ -125,7 +137,7 @@ class AppTest {
                     1 -> onAllNodes(hasSetTextAction()).let { f -> val n = f.fetchSemanticsNodes().size; if (n > 0) f[random.nextInt(n)].performTextInput("Made up 1234") }
                     2 -> if (activity!!.onBackPressedDispatcher.hasEnabledCallbacks()) back()   // without one, going back closes the app
                     3, 4, 5 -> onAllNodes(hasClickAction()).let { b -> val n = b.fetchSemanticsNodes().size
-                        if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().let { node -> last[last.lastIndex] = "$step:" + (node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text) ?: node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)); node.config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } } }
+                        if (n > 0) b[random.nextInt(n)].fetchSemanticsNode().let { node -> last[last.lastIndex] = "$step:" + (node.config.getOrNull(SemanticsProperties.Text) ?: node.config.getOrNull(SemanticsProperties.ContentDescription)); node.config[SemanticsActions.OnClick].action?.let { runOnUiThread { it() } } } }
                     else -> root.performTouchInput { click(spot) }
                 }
                 waitForIdle()
@@ -133,13 +145,11 @@ class AppTest {
             } catch (e: NullPointerException) { throw AssertionError("The app closed itself at step $step, last taps: $last", e)
             } catch (e: AssertionError) { /* the spot or button was gone already */ }
             catch (e: IllegalStateException) {   // nothing of the app is on screen: Google's sign-in is in front of it, for example
-                // Opened again from the home screen, which closes what was in front. Going back instead can arrive when the app is already back, and closes it.
-                repeat(4) { if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) {
-                    ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)); Thread.sleep(3000) } }
-                if (activity?.lifecycle?.currentState != androidx.lifecycle.Lifecycle.State.RESUMED) throw AssertionError("The app didn't come back after step $step: ${activity?.lifecycle?.currentState}, last taps: $last", e)
+                reopen("step $step, last taps: $last", e)
             }
         } } catch (e: Throwable) { android.util.Log.e("RandomTaps", "after $last", e); throw e   // closing the app can fail too, and would hide this
         } finally { Intents.release() }
+        reopen("the last tap: $last", null); waitForIdle()   // the last tap can open Google's sign-in too
         assertTrue("something is on screen", onAllNodes(hasClickAction()).fetchSemanticsNodes().isNotEmpty())
     } }
 }
@@ -149,9 +159,9 @@ class AfterUpdateTest {
     @Test fun everythingIsStillThere() {
         FakeFirebase().use().offline = true
         runAndroidComposeUiTest(MainActivity::class.java) { Hands(this, 30_000, onPhone = true).run {
-            see("Enter PIN"); pin("1111"); see("Incorrect PIN"); pin("2580"); see("My Cards"); see("Old Visa"); tap("Old Visa"); tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); see("Kept across updates")
+            see("Enter PIN"); pin("1111"); see("Incorrect PIN"); pin("2580"); see("My Cards"); see("Old Visa"); tap("Old Visa"); see("4111 1111 1111 1111"); tapIcon("Show PIN"); see("4821"); see("Kept across updates")
             runOnUiThread { activity!!.onBackPressedDispatcher.onBackPressed() }; waitForIdle()
-            tap("Discount cards"); see("Old club"); tap("Passwords"); see("Old shop"); tap("Notes"); see("Old note"); tap("Settings"); see("old.user@example.com"); see("Clear Glass · Dark")
+            tap("Discount cards"); see("Old club"); tap("Passwords"); see("Old shop"); tap("Notes"); see("Old note"); tap("Settings"); see("old.user@example.com"); see("Glass Dark")
             tap("View recovery code"); see("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE"); tap("Close")
         } }
         val prefs = AndroidPrefs(ctx.getSharedPreferences("scw", Context.MODE_PRIVATE))

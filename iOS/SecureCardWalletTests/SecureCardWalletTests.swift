@@ -298,4 +298,15 @@ final class SecureCardWalletTests: XCTestCase {
         lock.resetPIN(); XCTAssertEqual(lock.pinLength, 4)
         XCTAssertEqual(PINChange.digits("12345678", most: 6), "123456")
     }
+
+    /// Swiping a card: a good part of the way or a flick turns it over, less falls back.
+    @MainActor func testTurningACard() {
+        let turn = CardTurn(); XCTAssertFalse(turn.turned)
+        turn.drag(30); XCTAssertEqual(turn.degrees, 30); turn.release(30, speed: 0); XCTAssertFalse(turn.turned); XCTAssertEqual(turn.degrees, 0)
+        turn.release(-60, speed: 0); XCTAssertTrue(turn.turned); XCTAssertEqual(turn.degrees, -180)
+        turn.release(20, speed: -900); XCTAssertTrue(turn.turned, "a flick back the other way")
+        turn.release(20, speed: 900); XCTAssertFalse(turn.turned)
+        for _ in 0..<3 { turn.flip() }; XCTAssertTrue(turn.turned); XCTAssertEqual(turn.degrees, 540)
+        XCTAssertFalse(CardTurn.showsBack(80)); XCTAssertTrue(CardTurn.showsBack(-100)); XCTAssertFalse(CardTurn.showsBack(280)); XCTAssertTrue(CardTurn.showsBack(540))
+    }
 }

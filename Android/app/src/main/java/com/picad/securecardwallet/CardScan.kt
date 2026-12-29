@@ -10,15 +10,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -117,14 +114,14 @@ fun CameraAndNfcControls(item: VaultItem, onChange: (VaultItem) -> Unit) {
 
     DisposableEffect(Unit) { onDispose { activity?.let(NfcCardReader::stop) } }
 
-    Text(if (bank) "ADD FASTER" else "SCAN", color = LocalContentColor.current.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    Text(if (bank) "Add faster" else "Scan", color = Dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (bank) ScanTile("Camera", Icons.Rounded.PhotoCamera, Modifier.weight(1f).testTag("scan.camera")) {
+        if (bank) ActionTile("Camera", Icons.Rounded.PhotoCamera, Modifier.weight(1f).testTag("scan.camera")) {
             val f = scanFolder(ctx).apply { mkdirs() }.let { File(it, "card.jpg") }
             val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".scan", f)
             photoUri = uri; message = null
             runCatching { takePicture.launch(uri) }.onFailure { message = "No camera app available." }
-        } else ScanTile("Barcode", Icons.Rounded.QrCodeScanner, Modifier.weight(1f).testTag("scan.camera")) {
+        } else ActionTile("Barcode", Icons.Rounded.QrCodeScanner, Modifier.weight(1f).testTag("scan.camera")) {
             message = null
             scope.launch {
                 runCatching { GmsBarcodeScanning.getClient(ctx).startScan().await() }
@@ -132,13 +129,13 @@ fun CameraAndNfcControls(item: VaultItem, onChange: (VaultItem) -> Unit) {
                     .onFailure { e -> if (e.message?.contains("cancel", true) != true) message = "Barcode scanner unavailable. Try Photo instead." }
             }
         }
-        ScanTile("Photo", Icons.Rounded.PhotoLibrary, Modifier.weight(1f).testTag("scan.photo")) {
+        ActionTile("Photo", Icons.Rounded.PhotoLibrary, Modifier.weight(1f).testTag("scan.photo")) {
             runCatching { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.onFailure { message = "No photo app available." }
         }
-        if (bank && NfcCardReader.available(ctx)) ScanTile(if (nfcWaiting) "Cancel" else "Tap card", Icons.Rounded.Contactless, Modifier.weight(1f).testTag("scan.nfc")) {
-            val a = activity ?: return@ScanTile
-            if (nfcWaiting) { NfcCardReader.stop(a); nfcWaiting = false; return@ScanTile }
-            if (!NfcCardReader.enabled(ctx)) { message = "Turn on NFC in Settings, then try again."; return@ScanTile }
+        if (bank && NfcCardReader.available(ctx)) ActionTile(if (nfcWaiting) "Cancel" else "Tap card", Icons.Rounded.Contactless, Modifier.weight(1f).testTag("scan.nfc")) {
+            val a = activity ?: return@ActionTile
+            if (nfcWaiting) { NfcCardReader.stop(a); nfcWaiting = false; return@ActionTile }
+            if (!NfcCardReader.enabled(ctx)) { message = "Turn on NFC in Settings, then try again."; return@ActionTile }
             nfcWaiting = true; message = "Hold your card against the back of your phone…"
             NfcCardReader.start(a) { res -> a.runOnUiThread {
                 nfcWaiting = false
@@ -146,18 +143,8 @@ fun CameraAndNfcControls(item: VaultItem, onChange: (VaultItem) -> Unit) {
             } }
         }
     }
-    if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Reading…", color = LocalContentColor.current.copy(alpha = 0.7f)) }
-    message?.let { Text(it, color = LocalContentColor.current.copy(alpha = 0.75f), fontSize = 13.sp) }
+    if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Reading…", color = Dim) }
+    message?.let { Text(it, color = Dim, fontSize = 13.sp) }
     Text(if (bank) "Scanning happens on this device. CVV and PIN are never read — add them yourself if you want them stored."
-         else "Scan the barcode or pick a photo of the card.", color = LocalContentColor.current.copy(alpha = 0.5f), fontSize = 12.sp)
-}
-
-@Composable
-private fun ScanTile(title: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier.heightIn(min = 72.dp), shape = RoundedCornerShape(18.dp),
-        color = LocalContentColor.current.copy(alpha = 0.10f), contentColor = LocalContentColor.current) {
-        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(icon, null); Spacer(Modifier.height(6.dp)); Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
+         else "Scan the barcode or pick a photo of the card.", color = Dim, fontSize = 12.sp)
 }

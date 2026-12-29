@@ -24,7 +24,7 @@ struct AccountSection: View {
                 .signingOut(asking: $confirmSignOut, busy: $signingOut, title: "Sign out?",
                             message: "Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.")
             Button(role: .destructive) { confirmDelete = true } label: {
-                HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark"); Spacer(); if account.deleting { ProgressView() } }
+                HStack { TileLabel("Delete account", systemImage: "person.crop.circle.badge.xmark", destructive: true); Spacer(); if account.deleting { ProgressView() } }
             }.accessibilityIdentifier("deleteAccount").disabled(busy)
                 .confirmationDialog("Delete your account and all backups permanently? This can't be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("Delete account", role: .destructive) { Task { await deleteAccount() } }
@@ -32,7 +32,7 @@ struct AccountSection: View {
                 .sheet(isPresented: Binding(get: { account.needsReauth }, set: { if !$0 { account.needsReauth = false } })) {
                     ReauthSheet { Task { await deleteAccount() } }
                 }
-            if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.orange) }
+            if let e = account.errorMessage { Text(e).font(.footnote).foregroundStyle(.warning) }
         }
     }
     private var busy: Bool { signingOut || account.deleting }
@@ -145,7 +145,7 @@ struct BackupSection: View {
             Button { Task { if await Self.authenticate() { showCode = true } } } label: { TileLabel("View recovery code", systemImage: "key.horizontal.fill") }.accessibilityIdentifier("viewRecoveryCode")
                 .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
                 .onChange(of: lock.timesLeft) { showCode = false }
-            if let status = backup.status { Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("backupStatus") }
+            if let status = backup.status { Text(status).font(.footnote).foregroundStyle(.dim).accessibilityIdentifier("backupStatus") }
         } header: { Text("Encrypted backup") } footer: {
             Text(backup.lastBackup.map { "Last backup \($0.formatted(.relative(presentation: .named))). " } ?? "" ) + Text("Backups are end-to-end encrypted with your recovery code and update automatically when you make changes.")
         }
@@ -167,7 +167,7 @@ struct RestoreSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            List { Group {
                 Section(footer: Text("Restoring merges the backup with this device — the newest version of each item wins.")) {
                     ForEach(backup.allProviders, id: \.name) { p in
                         Button { Task { await restore(p) } } label: { TileLabel(p.name, systemImage: p.symbol) }
@@ -176,9 +176,10 @@ struct RestoreSheet: View {
                 }
                 if backup.busy { ProgressView() }
                 if let message { Text(message).accessibilityIdentifier("restoreMessage") }
-            }
+            }.themedRow() }
+            .themedForm()
             .navigationTitle("Restore").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("restoreDone") } }
+            .toolbar { DoneItem(title: "Done", id: "restoreDone") { dismiss() } }
         }
     }
     @MainActor private func restore(_ p: BackupProvider) async {
@@ -200,7 +201,7 @@ struct ReauthSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     if account.appleFirst && account.usesApple {
                         Text("Confirm with Apple to delete your Secure Card Wallet account. Your account hasn't been deleted yet.")
@@ -223,10 +224,11 @@ struct ReauthSheet: View {
                 }
                 if !account.appleFirst { apple }
                 if account.busy { ProgressView() }
-                if let e = account.errorMessage { Text(e).foregroundStyle(.orange).accessibilityIdentifier("reauthError") }
-            }
+                if let e = account.errorMessage { Text(e).foregroundStyle(.warning).accessibilityIdentifier("reauthError") }
+            }.themedRow() }
+            .themedForm()
             .navigationTitle("Confirm it's you").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { CancelItem { dismiss() } }
             .task { account.errorMessage = nil; await account.refreshProviders() }
         }
     }

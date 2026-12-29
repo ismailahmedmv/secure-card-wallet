@@ -30,7 +30,9 @@ on:
         default: ''
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}-${{ github.event.inputs.test }}
+  # A new test run replaces the older one of the same branch. A TestFlight build or release that calls these tests is
+  # never cancelled by the next one: it has waited hours for GitHub's Macs.
+  group: tests-${{ github.workflow == 'Tests' && github.ref || github.run_id }}-${{ inputs.platform }}-${{ github.event.inputs.test }}
   cancel-in-progress: true
 
 permissions:

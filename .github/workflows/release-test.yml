@@ -1,0 +1,80 @@
+# The full test (RELEASE-CHECKS.md) of a build that testers have, as a run of its own because it takes many hours. The
+# Release workflow starts it on the build's tag. By hand: Actions, Full test of a release, Run workflow, and choose a tag
+# that starts with "test-". For each platform that passes it tags the commit, which the Stores workflow asks for.
+# Free: standard machines, and skipped while the repository is private.
+name: Full test of a release
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Platforms, with spaces between them: android apple windows"
+        type: string
+        default: android apple windows
+
+run-name: Full test of ${{ github.ref_name }} (${{ inputs.platforms }})
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    name: Screens
+    if: >-
+      ${{ !github.event.repository.private && startsWith(github.ref, 'refs/tags/test-')
+      && (contains(inputs.platforms, 'android') || contains(inputs.platforms, 'windows')) }}
+    uses: ./.github/workflows/full-test.yml
+    with:
+      part: full-screens
+
+  android:
+    name: Android
+    if: ${{ !github.event.repository.private && startsWith(github.ref, 'refs/tags/test-') && contains(inputs.platforms, 'android') }}
+    uses: ./.github/workflows/full-test.yml
+    with:
+      part: full-android
+
+  apple:
+    name: Apple
+    if: ${{ !github.event.repository.private && startsWith(github.ref, 'refs/tags/test-') && contains(inputs.platforms, 'apple') }}
+    uses: ./.github/workflows/full-test.yml
+    with:
+      part: full-apple
+
+  # These two can write tags, so they run nothing but the script. Two, so that Android doesn't wait for Apple's hours.
+  mark:
+    name: Tag Android and Windows if they passed
+    needs: [screens, android]
+    if: ${{ !cancelled() && needs.screens.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORMS: all
+          FULL_RESULTS: '{"screens": "${{ needs.screens.result }}", "android": "${{ needs.android.result }}"}'
+        run: python3 -I scripts/release-steps.py mark
+
+  mark-apple:
+    name: Tag Apple if it passed
+    needs: apple
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORMS: apple
+          FULL_RESULTS: '{"apple": "${{ needs.apple.result }}"}'
+        run: python3 -I scripts/release-steps.py mark

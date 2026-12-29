@@ -19,11 +19,11 @@ struct LockView: View {
     private var length: Int { settingUp ? chosen : lock.pinLength }
     private let rows = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
 
-    /// `small` is for short screens, where the keys matter more than the picture.
-    private func pad(small: Bool) -> some View {
-        VStack(spacing: small ? 12 : 24) {
+    /// Without the picture for short screens, where the keys matter more.
+    private func pad(spacing: CGFloat, picture: Bool = true) -> some View {
+        VStack(spacing: spacing) {
             Spacer()
-            if !small && !textSize.isAccessibilitySize {   // very large text needs the room
+            if picture && !textSize.isAccessibilitySize {   // very large text needs the room
                 ShieldTile(size: 84)
             }
             Text(title).font(.title2.bold()).foregroundStyle(.primary)
@@ -46,30 +46,28 @@ struct LockView: View {
                     .buttonStyle(.borderless).accessibilityIdentifier("pinLength")
             }
             Spacer()
-            GlassEffectContainer(spacing: 20) {
-                VStack(spacing: 18) {
-                    ForEach(rows, id: \.self) { row in
-                        HStack(spacing: 24) { ForEach(row, id: \.self) { key($0) } }
-                    }
-                    HStack(spacing: 24) {
-                        if !settingUp && bio && lock.biometryAvailable && !LaunchArgs.uiTest {
-                            Button { Task { await lock.unlockWithBiometrics() } } label: {
-                                Image(systemName: lock.biometrySymbol).font(.title).frame(width: 76, height: 76).contentShape(Circle())
-                            }.buttonStyle(.plain).foregroundStyle(.primary)
-                        } else { Color.clear.frame(width: 76, height: 76) }
-                        key("0")
-                        Button { if !entry.isEmpty { entry.removeLast() } } label: {
-                            Image(systemName: "delete.left").font(.title2).frame(width: 76, height: 76).contentShape(Circle())
-                        }.buttonStyle(.plain).foregroundStyle(.primary).keyboardShortcut(.delete, modifiers: []).accessibilityIdentifier("key.delete")
-                    }
+            VStack(spacing: 18) {
+                ForEach(rows, id: \.self) { row in
+                    HStack(spacing: 24) { ForEach(row, id: \.self) { key($0) } }
+                }
+                HStack(spacing: 24) {
+                    if !settingUp && bio && lock.biometryAvailable && !LaunchArgs.uiTest {
+                        Button { Task { await lock.unlockWithBiometrics() } } label: {
+                            Image(systemName: lock.biometrySymbol).font(.title).frame(width: 76, height: 76).contentShape(Circle())
+                        }.buttonStyle(.plain).foregroundStyle(.primary)
+                    } else { Color.clear.frame(width: 76, height: 76) }
+                    key("0")
+                    Button { if !entry.isEmpty { entry.removeLast() } } label: {
+                        Image(systemName: "delete.left").font(.title2).frame(width: 76, height: 76).contentShape(Circle())
+                    }.buttonStyle(.plain).foregroundStyle(.primary).keyboardShortcut(.delete, modifiers: []).accessibilityIdentifier("key.delete")
                 }
             }
-            Spacer(minLength: small ? 8 : 30)
+            Spacer(minLength: spacing > 12 ? 30 : 8)
         }
     }
 
     var body: some View {
-        ViewThatFits(in: .vertical) { pad(small: false); pad(small: true) }
+        ViewThatFits(in: .vertical) { pad(spacing: 24); pad(spacing: 12); pad(spacing: 12, picture: false) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.keyboard)   // someone who was typing when the app locked: the keys stay in the middle
         .background(AppBackground())

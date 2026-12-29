@@ -6,7 +6,7 @@ enum ThemeMode: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
     var title: String { switch self { case .system: "Automatic"; case .light: "Glass Light"; case .dark: "Glass Dark" } }
-    var subtitle: String { switch self { case .system: "Follows your device's light or dark setting"; case .light: "White glass on soft colours"; case .dark: "Navy panels on a night sky" } }
+    var subtitle: String { switch self { case .system: "Follows your device's light or dark setting"; case .light: "White glass on soft colors"; case .dark: "Navy panels on a night sky" } }
     var scheme: ColorScheme? { switch self { case .system: nil; case .light: .light; case .dark: .dark } }
 }
 
@@ -104,6 +104,8 @@ extension View {
             .overlay(shape.strokeBorder(Ink.panelEdge, lineWidth: 1))
             .shadow(color: Ink.shadow, radius: 9, y: 5))
     }
+    /// A button with a word on it, in the bar at the top. The bar would squeeze it until only its first letter is left.
+    func inBar() -> some View { lineLimit(1).fixedSize().dynamicTypeSize(...DynamicTypeSize.xxLarge) }
     func themedRow() -> some View { listRowBackground(Ink.row).listRowSeparatorTint(Ink.hairline) }
     /// The app's background behind a form or list.
     func themedForm() -> some View { scrollContentBackground(.hidden).background(AppBackground()) }
@@ -165,7 +167,7 @@ extension ButtonStyle where Self == SmallButtonStyle {
 struct CancelItem: ToolbarContent {
     let cancel: () -> Void
     var body: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).buttonStyle(.small) }.sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel).buttonStyle(.small).inBar() }.sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -176,7 +178,7 @@ struct DoneItem: ToolbarContent {
     var disabled = false
     let done: () -> Void
     var body: some ToolbarContent {
-        ToolbarItem(placement: .confirmationAction) { Button(title, action: done).buttonStyle(.smallFilled).disabled(disabled).accessibilityIdentifier(id) }.sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .confirmationAction) { Button(title, action: done).buttonStyle(.smallFilled).inBar().disabled(disabled).accessibilityIdentifier(id) }.sharedBackgroundVisibility(.hidden)
     }
 }
 

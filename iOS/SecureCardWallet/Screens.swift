@@ -403,12 +403,14 @@ struct FieldRow: View {
 struct FormLine<Input: View>: View {
     let label: String
     let focus: FocusState<String?>.Binding
+    /// For a field of several lines, which has no baseline to put the label on.
+    let atTop: Bool
     @ViewBuilder let input: Input
     @Environment(\.dynamicTypeSize) private var textSize
 
-    init(_ label: String, focus: FocusState<String?>.Binding, @ViewBuilder input: () -> Input) { self.label = label; self.focus = focus; self.input = input() }
+    init(_ label: String, focus: FocusState<String?>.Binding, atTop: Bool = false, @ViewBuilder input: () -> Input) { self.label = label; self.focus = focus; self.atTop = atTop; self.input = input() }
     var body: some View {
-        let line = textSize > .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        let line = textSize > .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: atTop ? .top : .firstTextBaseline, spacing: 8))
         line {
             Text(label).font(.subheadline).foregroundStyle(focus.wrappedValue == label ? Ink.link : Ink.secondary)
                 .frame(width: textSize > .xxLarge ? nil : 124, alignment: .leading)
@@ -508,7 +510,7 @@ struct ItemEditor: View {
                         EmptyView()
                     }
                     let notes = item.kind == .note ? "Note" : "Notes"
-                    FormLine(notes, focus: $focus) { TextField(notes, text: $item.notes, prompt: Text(item.kind == .note ? "Write something private…" : "Optional"), axis: .vertical).lineLimit(item.kind == .note ? 5...12 : 1...12) }
+                    FormLine(notes, focus: $focus, atTop: true) { TextField(notes, text: $item.notes, prompt: Text(item.kind == .note ? "Write something private…" : "Optional"), axis: .vertical).lineLimit(item.kind == .note ? 5...12 : 1...12) }
                     Toggle("Favorite", isOn: $item.favorite)
                 }.themedRow()
                 if let validation {

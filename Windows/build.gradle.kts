@@ -14,7 +14,7 @@ kotlin {
     jvmToolchain(21)
     sourceSets {
         main { kotlin.srcDir("../shared/src") }
-        test { kotlin.srcDir("../shared/test") }
+        test { kotlin.srcDir("../shared/test"); kotlin.srcDir("../shared/uitest") }
     }
 }
 
@@ -27,9 +27,20 @@ dependencies {
     implementation("org.json:json:20261213")   // built into Android; a normal library here
     implementation("net.java.dev.jna:jna-platform:5.17.0")
     testImplementation("junit:junit:4.13.2")
+    // Screen tests. They draw without a window, so they run on any computer.
+    @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class) testImplementation(compose.uiTest)
+    testRuntimeOnly(compose.desktop.currentOs)
 }
 
-tasks.test { testLogging { events("passed", "skipped", "failed") } }
+// The whole app, its pictures, speed and updates are for scripts/full-test.sh, which asks for them with -PfullTest.
+val fullTest = providers.gradleProperty("fullTest").isPresent
+tasks.test {
+    if (!fullTest) exclude(listOf("WholeApp", "Picture", "Speed", "TwoDevices", "AfterUpdate").map { "**/${it}Test*" })
+    testLogging { events("passed", "skipped", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+    maxHeapSize = "2g"; maxParallelForks = 2
+    if (fullTest) systemProperty("java.awt.headless", "true")   // the other tests need the real clipboard
+    systemProperty("scw.pictures", layout.buildDirectory.dir("pictures").get().asFile.path)
+}
 
 // Build settings the app reads at run time.
 val appConfig by tasks.registering(WriteProperties::class) {

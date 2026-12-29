@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -186,6 +187,7 @@ class ShareCenter(private val offForTests: Boolean = false, private val onlyUnex
                 val uid = Firestore.str(d, "uid") ?: throw SyncException("No Secure Card Wallet user with that email.")
                 if (uid == me.uid) throw SyncException("That's your own account.")
                 val sealed = ShareCrypto.seal(SharePayload.encode(SharePayload.of(item)).toByteArray(), Base64.getDecoder().decode(Firestore.str(d, "pub")))
+                if (sealed.box.length >= 40_000) throw SyncException("This item is too long to share.")   // the server's limit
                 val now = System.currentTimeMillis(); val b = Base64.getEncoder()
                 Firestore.create(t, "shares", JSONObject().put("from", Firestore.str(me.uid)).put("fromEmail", Firestore.str(me.email)).put("to", Firestore.str(uid))
                     .put("toEmail", Firestore.str(target)).put("mode", Firestore.str(if (once) "once" else "keep")).put("kind", Firestore.str(PortableItem.of(item).kind))
@@ -277,12 +279,12 @@ class ShareCenter(private val offForTests: Boolean = false, private val onlyUnex
 
 // MARK: UI
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConfirmEmailNote(shares: ShareCenter, account: AccountStore) {
-    val scope = rememberCoroutineScope()
+private fun ConfirmEmailNote(shares: ShareCenter, account: AccountStore, scope: kotlinx.coroutines.CoroutineScope) {   // the caller's scope: this note goes away while the check is still running
     Column {
         Text("Confirm that ${account.session?.email} is yours to share items and receive them.", fontSize = 13.sp)
-        Row {
+        FlowRow {
             TextButton(enabled = !shares.busy, modifier = Modifier.testTag("sendConfirmation"), onClick = { scope.launch { shares.message = account.sendConfirmation() } }) { Text("Send link") }
             TextButton(enabled = !shares.busy, modifier = Modifier.testTag("recheckConfirmation"), onClick = { scope.launch { shares.recheckConfirmation(account) } }) { Text("I've confirmed") }
         }
@@ -295,17 +297,14 @@ fun ShareItemDialog(item: VaultItem, shares: ShareCenter, account: AccountStore,
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { shares.message = null; shares.refresh(account) }
     AlertDialog(onDismissRequest = onDone, icon = { Icon(Icons.Rounded.IosShare, null) }, title = { Text("Share ${item.kind.title}") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(email, { email = it }, label = { Text("Their email") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("shareEmail"),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(once, { once = true }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("One-time view", fontSize = 13.sp) }
-                SegmentedButton(!once, { once = false }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Permanent copy", fontSize = 13.sp) }
-            }
-            Text(if (once) "They can view it once — no copying or saving. It disappears when they close it, or after 24 hours."
+            Choice(listOf("One-time view", "Permanent copy"), if (once) 0 else 1) { once = it == 0 }
+            Text(if (once) "They can open it once and can't save it to their wallet. It disappears when they close it, or after 24 hours."
                  else "They can save their own copy to their wallet. Unopened shares expire after 30 days.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
             Text("They need Secure Card Wallet and an account with this email.", fontSize = 12.sp, color = LocalContentColor.current.copy(0.65f))
-            if (shares.needsConfirmation) ConfirmEmailNote(shares, account)
+            if (shares.needsConfirmation) ConfirmEmailNote(shares, account, scope)
             shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
         }
     }, confirmButton = { TextButton(enabled = Validation.email(email) && !shares.busy && !shares.needsConfirmation, onClick = { scope.launch { if (shares.send(item, email, once, account)) onDone() } }) {
@@ -322,7 +321,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     LaunchedEffect(account.session?.uid) { shares.refresh(account) }
     section("Sharing") {
         if (shares.needsConfirmation) {
-            ConfirmEmailNote(shares, account)
+            ConfirmEmailNote(shares, account, scope)
             shares.message?.let { Text(it, color = Color(0xFFFF9500), fontSize = 13.sp) }
         }
         row(Icons.Rounded.MoveToInbox, "Shared with me", ink, { if (shares.inbox.isNotEmpty()) Text("${shares.inbox.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
@@ -339,9 +338,12 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     if (sent) AlertDialog(onDismissRequest = { sent = false }, title = { Text("Sent") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (shares.sent.isEmpty()) Text("No pending shares.")
-            shares.sent.forEach { s -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { ShareRow(s, "${s.itemKind.title} to ${s.toEmail}", null) }
-                TextButton(onClick = { scope.launch { shares.remove(s, account) } }) { Text("Revoke", color = Color(0xFFFF6B6B)) } } }
+            shares.sent.forEach { s ->
+                val row = @Composable { ShareRow(s, "${s.itemKind.title} to ${s.toEmail}", null) }
+                val revoke = @Composable { TextButton(onClick = { scope.launch { shares.remove(s, account) } }) { Text("Revoke", color = Color(0xFFFF6B6B)) } }
+                if (largeText) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) { row(); revoke() }
+                else Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { row() }; revoke() }
+            }
         }
     }, confirmButton = { TextButton(onClick = { sent = false }) { Text("Close") } })
     opened?.let { s -> ReceivedShareDialog(s, shares, account, store) { opened = null } }
@@ -351,7 +353,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
     val icon = when (s.itemKind) { ItemKind.BANK_CARD -> Icons.Rounded.CreditCard; ItemKind.DISCOUNT_CARD -> Icons.Rounded.Loyalty; ItemKind.PASSWORD -> Icons.Rounded.Key; ItemKind.NOTE -> Icons.Rounded.StickyNote2 }
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(icon, Color(0xFF0A84FF), 34); Spacer(Modifier.width(12.dp))
-        Column { Text(title, maxLines = 1); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)) }
+        Column { Text(title); Text(if (s.once) "One-time view" else "Permanent copy", fontSize = 12.sp, color = LocalContentColor.current.copy(0.6f)) }
     }
 }
 
@@ -360,20 +362,19 @@ fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, st
     var payload by remember { mutableStateOf<SharePayload?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reveal by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(s.id) {
-        try { payload = shares.open(s, account) } catch (e: CancellationException) { throw e }
+        try { payload = shares.open(s, account); if (s.once && payload?.toVaultItem() != null) scope.launch(start = CoroutineStart.UNDISPATCHED) { shares.remove(s, account) } } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = (e as? SyncException)?.message ?: "Couldn't reach the server. Try again." }
     }
     val item = remember(payload) { payload?.toVaultItem() }
     // Start right away: this dialog, and its scope, are gone as soon as onClose() takes effect.
     fun remove() { scope.launch(start = CoroutineStart.UNDISPATCHED) { shares.remove(s, account) } }
-    fun close() { if (s.once && item != null) remove(); onClose() }   // a one-time share that never opened stays, to try again
-    AlertDialog(onDismissRequest = { close() }, title = { Text(if (s.once) "One-time view" else "Shared with you") }, text = {
+    AlertDialog(onDismissRequest = onClose, title = { Text(if (s.once) "One-time view" else "Shared with you") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
                 item != null -> {
                     if (item.kind == ItemKind.BANK_CARD || item.kind == ItemKind.DISCOUNT_CARD) CardFace(item, reveal = reveal)
-                    Text(item.title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    TextButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null); Spacer(Modifier.width(6.dp)); Text(if (reveal) "Hide" else "Reveal") }
+                    Text(item.title, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 1.3.em)
+                    if (item.kind != ItemKind.DISCOUNT_CARD) TextButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null); Spacer(Modifier.width(6.dp)); Text(if (reveal) "Hide" else "Reveal") }
                     listOf(Triple("Card number", if (item.kind == ItemKind.BANK_CARD) CardLogic.formatted(item.number) else item.number, item.kind == ItemKind.BANK_CARD),
                         Triple("Cardholder", item.holder, false), Triple("Expiry", item.expiry, false), Triple("CVV/CVC", item.cvv, true), Triple("PIN", item.pin, true),
                         Triple("Login", item.login, false), Triple("Password", item.secret, true), Triple("Website", item.website, false),
@@ -389,6 +390,6 @@ fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, st
         }
     }, confirmButton = {
         if (item != null && !s.once) TextButton(modifier = Modifier.testTag("saveShare"), onClick = { store.upsert(item); remove(); onClose() }) { Text("Save to my wallet") }
-        else TextButton(onClick = { close() }) { Text("Close") }
+        else TextButton(onClick = onClose) { Text("Close") }
     }, dismissButton = { if (item != null && !s.once) TextButton(onClick = onClose) { Text("Later") } })
 }

@@ -46,11 +46,13 @@ struct CardsView: View {
                     Text("Discount cards").tag(ItemKind.discountCard)
                 }.pickerStyle(.segmented)
                 SyncPausedNote()
-                if list.isEmpty {
+                if list.isEmpty && !query.isEmpty {
+                    ContentUnavailableView.search(text: query).padding(.top, 60)
+                } else if list.isEmpty {
                     ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
                         .padding(.top, 60)
                 }
-                ForEach(list) { item in
+                LazyVStack(spacing: 18) { ForEach(list) { item in
                     if split {
                         Button { selection = item.id } label: {
                             CardFace(item: item)
@@ -62,7 +64,7 @@ struct CardsView: View {
                     } else {
                         NavigationLink(value: item) { CardFace(item: item) }.buttonStyle(.plain)
                     }
-                }
+                } }
             }
             .padding()
         }
@@ -87,6 +89,8 @@ struct ItemListView: View {
     @State private var query = ""
     @State private var adding = false
     @State private var selection: UUID?
+    /// Swiped away. The deletion also reaches the other devices, so it asks first, like the detail screen does.
+    @State private var deleting: VaultItem?
 
     private var list: [VaultItem] {
         store.items(of: kind).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.login.localizedCaseInsensitiveContains(query) }
@@ -122,10 +126,13 @@ struct ItemListView: View {
             }
         }
         .onChange(of: store.items) { if let s = selection, !store.items.contains(where: { $0.id == s }) { selection = nil } }
+        .confirmationDialog("Delete \"\(deleting?.title ?? "")\"?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { item in
+            Button("Delete", role: .destructive) { store.delete(item) }
+        }
         .sheet(isPresented: $adding) { ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
     }
 
-    private func delete(_ idx: IndexSet) { let l = list; idx.forEach { store.delete(l[$0]) } }
+    private func delete(_ idx: IndexSet) { deleting = idx.first.map { list[$0] } }
 }
 
 /// Shared look for the password and note lists, in both the phone stack and the iPad/Mac split view.
@@ -138,7 +145,9 @@ private struct ListChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                if isEmpty {
+                if isEmpty && !query.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else if isEmpty {
                     ContentUnavailableView(kind == .password ? "No passwords" : "No notes", systemImage: kind.symbol, description: Text("Tap + to add one."))
                 }
             }
@@ -205,11 +214,14 @@ struct ItemDetailView: View {
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var toast: String?
+    @State private var hideToast: Task<Void, Never>?
     @State private var sharing = false
+    /// Deleted on this screen: it stays visible until the screen has closed.
+    @State private var closing: VaultItem?
 
     var body: some View {
         Group {
-            if let item = store.items.first(where: { $0.id == itemID }) {
+            if let item = store.items.first(where: { $0.id == itemID }) ?? closing {
                 content(item)
             } else {
                 ContentUnavailableView("Item deleted", systemImage: "trash")
@@ -229,15 +241,15 @@ struct ItemDetailView: View {
             VStack(spacing: 20) {
                 if item.kind == .bankCard || item.kind == .discountCard {
                     CardFace(item: item, flipped: flipped, reveal: reveal)
-                        .onTapGesture { withAnimation(.spring(duration: 0.6)) { flipped.toggle() } }
-                    GlassEffectContainer {
-                        HStack(spacing: 12) {
-                            if item.kind == .bankCard {
-                                Button { withAnimation(.spring(duration: 0.6)) { flipped.toggle() } } label: { Label("Flip", systemImage: "arrow.left.arrow.right") }
+                        .onTapGesture { if item.kind == .bankCard { withAnimation(Animation.cardFlip) { flipped.toggle() } } }   // only bank cards have a CVV on the back
+                    if item.kind == .bankCard {   // a discount card hides nothing
+                        GlassEffectContainer {
+                            HStack(spacing: 12) {
+                                Button { withAnimation(Animation.cardFlip) { flipped.toggle() } } label: { Label("Flip", systemImage: "arrow.left.arrow.right") }
                                     .buttonStyle(.glass)
+                                Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
+                                    .buttonStyle(.glass).accessibilityIdentifier("revealButton")
                             }
-                            Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
-                                .buttonStyle(.glass).accessibilityIdentifier("revealButton")
                         }
                     }
                     if item.kind == .discountCard && !item.number.isEmpty {
@@ -277,7 +289,7 @@ struct ItemDetailView: View {
         .sheet(isPresented: $editing) { ItemEditor(item: item) }
         .sheet(isPresented: $sharing) { ShareItemSheet(item: item) }
         .confirmationDialog("Delete \"\(item.title)\"?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { store.delete(item); dismiss() }
+            Button("Delete", role: .destructive) { closing = item; store.delete(item); dismiss() }
         }
     }
 
@@ -298,7 +310,8 @@ struct ItemDetailView: View {
     private func copy(_ value: String, _ label: String) {
         UIPasteboard.general.setItems([[UTType.plainText.identifier: value]], options: [.expirationDate: Date().addingTimeInterval(60), .localOnly: true])
         withAnimation { toast = "\(label) copied · clears in 60s" }
-        Task { try? await Task.sleep(for: .seconds(2)); withAnimation { toast = nil } }
+        hideToast?.cancel()   // a second copy shows its message for the full time
+        hideToast = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { withAnimation { toast = nil } } }
     }
 }
 
@@ -344,9 +357,12 @@ struct ItemEditor: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(0..<Theme.gradients.count, id: \.self) { i in
-                                    Circle().fill(Theme.gradient(i)).frame(width: 34, height: 34)
-                                        .overlay(Circle().stroke(.white, lineWidth: item.colorIndex == i ? 3 : 0))
-                                        .onTapGesture { withAnimation { item.colorIndex = i } }
+                                    Button { withAnimation { item.colorIndex = i } } label: {
+                                        Circle().fill(Theme.gradient(i)).frame(width: 34, height: 34)
+                                            .overlay(Circle().stroke(.primary, lineWidth: item.colorIndex == i ? 3 : 0))
+                                    }
+                                    .buttonStyle(.plain).accessibilityLabel("\(Theme.colorNames[i]) card")
+                                    .accessibilityAddTraits(item.colorIndex == i ? .isSelected : [])
                                 }
                             }.padding(4)
                         }
@@ -430,7 +446,7 @@ struct GeneratorView: View {
                     StrengthBar(password: password)
                 }
                 Section("Options") {
-                    HStack { Text("Length \(Int(length))").monospacedDigit().frame(width: 100, alignment: .leading); Slider(value: $length, in: 8...40, step: 1) }
+                    HStack { Text("Length \(Int(length))").monospacedDigit().frame(minWidth: 100, alignment: .leading).fixedSize(); Slider(value: $length, in: 8...40, step: 1) }
                     Toggle("Uppercase (A-Z)", isOn: $upper)
                     Toggle("Digits (0-9)", isOn: $digits)
                     Toggle("Symbols (!@#)", isOn: $symbols)

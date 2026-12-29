@@ -2,7 +2,10 @@ import SwiftUI
 
 struct LockView: View {
     @Environment(LockManager.self) private var lock
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage("bio") private var bio = true
+    @State private var asked = false
     @State private var entry = ""
     @State private var firstEntry: String?
     @State private var message = ""
@@ -14,16 +17,21 @@ struct LockView: View {
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
-            Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
-                .frame(width: 96, height: 96).appGlass(in: .circle)
+            if !textSize.isAccessibilitySize {   // very large text needs the room
+                Image(systemName: "lock.shield.fill").font(.system(size: 42)).foregroundStyle(.tint).symbolEffect(.bounce, value: entry.count)
+                    .frame(width: 96, height: 96).appGlass(in: .circle).accessibilityHidden(true)
+            }
             Text(title).font(.title2.bold()).foregroundStyle(.primary)
             Text(message.isEmpty ? (settingUp ? "Your PIN protects your encrypted vault" : " ") : message)
-                .font(.footnote).foregroundStyle(.secondary).frame(height: 18)
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 18).padding(.horizontal, 24)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             HStack(spacing: 18) {
                 ForEach(0..<4, id: \.self) { i in
                     Circle().fill(i < entry.count ? Color.primary : Color.primary.opacity(0.2)).frame(width: 14, height: 14)
                 }
             }
+            .accessibilityElement(children: .ignore).accessibilityLabel("\(entry.count) of 4 digits entered")
             Spacer()
             GlassEffectContainer(spacing: 20) {
                 VStack(spacing: 18) {
@@ -48,8 +56,20 @@ struct LockView: View {
         .frame(maxWidth: .infinity)
         .background(AppBackground())
         .onAppear { settingUp = !lock.hasPIN }
-        .task {
-            if lock.hasPIN && bio && lock.biometryAvailable && !LaunchArgs.uiTest { await lock.unlockWithBiometrics() }
+        .task(id: lock.failedAttempts) {   // counts the wait down, also when the app was closed meanwhile
+            guard lock.hasPIN, lock.secondsLeft() > 0 else { return }
+            while lock.secondsLeft() > 0 {
+                message = Self.waitMessage(lock.secondsLeft())
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            message = ""
+        }
+        // The app locks when it goes to the background, where Face ID can't ask. So it asks once each time the app is in front again.
+        .onChange(of: phase, initial: true) {
+            if phase == .background { asked = false }
+            guard phase == .active, !asked else { return }
+            asked = true
+            if lock.hasPIN && bio && lock.biometryAvailable && !LaunchArgs.uiTest { Task { await lock.unlockWithBiometrics() } }
         }
     }
 

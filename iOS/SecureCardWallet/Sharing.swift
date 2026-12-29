@@ -57,7 +57,7 @@ enum ShareCrypto {
 }
 
 enum ShareError: LocalizedError {
-    case noUser, selfShare, notReady, unreadable, unconfirmed, otherCode, noEmail, notDeleted
+    case noUser, selfShare, notReady, unreadable, unconfirmed, otherCode, noEmail, notDeleted, tooLong
     var errorDescription: String? {
         switch self {
         case .noUser: "No Secure Card Wallet user with that email. Ask them to update the app, open Settings and confirm their email if asked."
@@ -67,6 +67,7 @@ enum ShareError: LocalizedError {
         case .otherCode: "Enter the recovery code from your other device first, in Settings → Sync."
         case .noEmail: "Sharing needs an email address. Add one in Settings → Sign-in methods."
         case .unreadable: "This share couldn't be opened. Ask the sender to share it again."
+        case .tooLong: "This item is too long to share."
         case .notDeleted: "Some shares couldn't be deleted. Try again."
         }
     }
@@ -215,6 +216,7 @@ final class OneAtATime {
                       let pub = FirestoreREST.str(d, "pub").flatMap({ Data(base64Encoded: $0) }) else { throw ShareError.noUser }
                 guard uid != me.uid else { throw ShareError.selfShare }
                 let sealed = try ShareCrypto.seal(try JSONEncoder().encode(SharePayload(item)), to: pub)
+                guard sealed.box.count < 40_000 else { throw ShareError.tooLong }   // the server's limit
                 let now = PortableItem.ms(Date())
                 try await fs.create("shares", ["from": FirestoreREST.str(me.uid), "fromEmail": FirestoreREST.str(me.email), "to": FirestoreREST.str(uid),
                     "toEmail": FirestoreREST.str(target), "mode": FirestoreREST.str(once ? "once" : "keep"), "kind": FirestoreREST.str(item.kind.rawValue),
@@ -330,7 +332,7 @@ struct ShareItemSheet: View {
                         Text("Permanent copy").tag(false)
                     }.pickerStyle(.segmented)
                 } footer: {
-                    Text(once ? "They can view it once — no copying or saving. It disappears when they close it, or after 24 hours."
+                    Text(once ? "They can open it once and can't save it to their wallet. It disappears when they close it, or after 24 hours."
                               : "They can save their own copy to their wallet. Unopened shares expire after 30 days.")
                 }
                 if shares.needsConfirmation { Section { ConfirmEmailNote() } }
@@ -442,10 +444,12 @@ struct ReceivedShareView: View {
                 if let p = payload, let item = p.vaultItem {
                     if item.kind == .bankCard || item.kind == .discountCard {
                         CardFace(item: item, flipped: flipped, reveal: reveal)
-                            .onTapGesture { withAnimation(.spring(duration: 0.6)) { flipped.toggle() } }
+                            .onTapGesture { if item.kind == .bankCard { withAnimation(Animation.cardFlip) { flipped.toggle() } } }
                     } else { IconTile(symbol: item.kind.symbol, color: TileLabel.color(for: item.kind.symbol), size: 80) }
                     Text(item.title).font(.title2.bold())
-                    Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }.buttonStyle(.glass)
+                    if item.kind != .discountCard {   // a discount card hides nothing
+                        Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }.buttonStyle(.glass)
+                    }
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(rows(item), id: \.0) { r in
                             VStack(alignment: .leading, spacing: 4) {

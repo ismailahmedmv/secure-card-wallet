@@ -1,5 +1,6 @@
 package com.picad.securecardwallet
 
+import androidx.compose.ui.unit.em
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +9,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -41,11 +50,11 @@ private fun Modifier.onEnter(action: () -> Unit) = onPreviewKeyEvent {
 
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, light: Boolean = false, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp),
+    Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(26.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         colors = if (light) (if (LocalPalette.current.dark) ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black) else ButtonDefaults.buttonColors(containerColor = LocalPalette.current.accent, contentColor = Color.White))
             else ButtonDefaults.buttonColors(containerColor = LocalContentColor.current.copy(alpha = 0.1f), contentColor = LocalContentColor.current)) {
         if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, fontWeight = FontWeight.SemiBold)
+        Text(text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
@@ -57,13 +66,13 @@ fun WelcomeScreen(account: AccountStore, google: GoogleAuthorizer, backup: Backu
     val scope = rememberCoroutineScope()
     if (email) { EmailAuthScreen(account, onBack = { email = false }); return }
     AppBackground {
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        FillOrScroll(Modifier.systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f))
             Image(LocalPlatform.current.logo(), null, Modifier.size(110.dp).clip(RoundedCornerShape(26.dp)))
             Spacer(Modifier.height(20.dp))
-            Text("Secure Card Wallet", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text("Secure Card Wallet", fontSize = 30.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text("Your cards, passwords and notes — encrypted and backed up safely.", color = Dim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(24.dp)); Spacer(Modifier.weight(1f))
             error?.let { Text(it, color = Color(0xFFFF6B6B), textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp)) }
             if (google.available) PrimaryButton(if (busy) "Connecting…" else "Continue with Google", Modifier.testTag("googleButton"), enabled = !busy, light = true, icon = Icons.Rounded.AccountCircle) {
                 busy = true; error = null
@@ -103,7 +112,7 @@ fun EmailAuthScreen(account: AccountStore, onBack: () -> Unit) {
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("‹ Back") }
-            Text(if (create) "Create account" else "Sign in", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(if (create) "Create account" else "Sign in", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
             OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth().onEnter(::submit).testTag("field.email"))
             OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().onEnter(::submit).testTag("field.password"))
             if (create) {
@@ -151,14 +160,23 @@ fun RecoveryFlowScreen(account: AccountStore, backup: BackupManager, store: Vaul
 @Composable
 private fun CheckFailedScreen(message: String, onRetry: () -> Unit, other: String, onOther: () -> Unit) {
     AppBackground {
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+        FillOrScroll(Modifier.systemBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
             Icon(Icons.Rounded.CloudOff, null, Modifier.size(44.dp))
-            Text("Can't check your account", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Can't check your account", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
             Text(message, color = Dim)
             PrimaryButton("Try again", Modifier.testTag("retryCheck"), light = true, onClick = onRetry)
             TextButton(onClick = onOther, modifier = Modifier.fillMaxWidth()) { Text(other) }
         }
     }
+}
+
+/** The code on two lines, broken between its groups. It gets smaller where a line wouldn't fit, because people copy it by hand. */
+@Composable
+fun RecoveryCodeText(code: String, size: Int, modifier: Modifier = Modifier) {
+    val lines = code.split("-").chunked(3).joinToString("-\n") { it.joinToString("-") }
+    BasicText(lines, modifier.clearAndSetSemantics { text = AnnotatedString(code) },
+        style = TextStyle(LocalContentColor.current, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+        softWrap = false, maxLines = 2, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = size.sp))
 }
 
 @Composable
@@ -170,19 +188,18 @@ fun RecoveryCreateScreen(account: AccountStore) {
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(Icons.Rounded.Key, null, Modifier.size(44.dp))
-            Text("Save your recovery code", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Save your recovery code", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
             Text("Your backup is encrypted with this code. It's the only way to restore your data on a new device — we can't recover it for you.", color = Dim)
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(LocalContentColor.current.copy(alpha = 0.1f)).padding(18.dp), contentAlignment = Alignment.Center) {
-                Text(code, fontFamily = FontFamily.Monospace, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("recoveryCode"))
+                RecoveryCodeText(code, 20, Modifier.testTag("recoveryCode"))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("Copy", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy) { platform.copySecret("Recovery code", code, 120_000) }
-                if (platform.canShareText) PrimaryButton("Share", Modifier.weight(1f), icon = Icons.Rounded.Share) {
-                    platform.shareText("Save recovery code", "Secure Card Wallet recovery code: $code")
-                }
-            }
-            Row(Modifier.fillMaxWidth().clickable { saved = !saved }, verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(saved, { saved = it }); Text("I saved my recovery code somewhere safe")
+            val copy = @Composable { m: Modifier -> PrimaryButton("Copy", m, icon = Icons.Rounded.ContentCopy) { platform.copySecret("Recovery code", code, 120_000) } }
+            val share = @Composable { m: Modifier -> if (platform.canShareText) PrimaryButton("Share", m, icon = Icons.Rounded.Share) {
+                platform.shareText("Save recovery code", "Secure Card Wallet recovery code: $code") } }
+            if (largeText) { copy(Modifier); share(Modifier) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { copy(Modifier.weight(1f)); share(Modifier.weight(1f)) }
+            Row(Modifier.fillMaxWidth().toggleable(saved, role = Role.Checkbox) { saved = it }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(saved, null, Modifier.padding(12.dp)); Text("I saved my recovery code somewhere safe")
             }
             OutlinedTextField(verify, { verify = it.uppercase().take(4) }, label = { Text("Type the last 4 characters") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             PrimaryButton("Continue", light = true, enabled = saved && RecoveryCode.normalize(verify) == last4) { account.storeRecoveryCode(code, true) }
@@ -197,7 +214,7 @@ fun RestoreScreen(account: AccountStore, backup: BackupManager, store: VaultStor
     AppBackground {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(Icons.Rounded.CloudDownload, null, Modifier.size(44.dp))
-            Text("Restore your wallet", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Restore your wallet", fontSize = 28.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Bold)
             Text("We found an encrypted backup in Google Drive. Enter your recovery code to unlock it.", color = Dim)
             OutlinedTextField(code, { code = it }, label = { Text("Recovery code") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("restoreCodeField"))
             error?.let { Text(it, color = Color(0xFFFF6B6B)) }
@@ -229,7 +246,7 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
                 // The person's own Drive. If Google refuses, that mustn't keep them from deleting the account.
                 if (backup.driveOn) runCatching { backup.drive.delete(a.uid) } },
             deleteAuth = account::deleteAuthAccount,
-            wipeLocal = { store.eraseAll(); lock.resetPin(); google.signOut(); backup.setDrive(false) }) } }
+            wipeLocal = { store.eraseAll(); lock.resetPin(); lock.lock(); google.signOut(); backup.setDrive(false) }) } }
         when (outcome) {
             is AccountDeletion.Outcome.NeedsReauth -> reauth = true
             is AccountDeletion.Outcome.Failed -> deleteError = outcome.message
@@ -240,8 +257,8 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     var currentIcon by remember { mutableStateOf(platform.currentIcon()) }; var themePicker by remember { mutableStateOf(false) }
     val themeSettings = LocalThemeSettings.current
     val s = account.session
-    var leaving by remember { mutableStateOf(false) }; var unsaved by remember { mutableStateOf(false) }
-    fun signOut() { store.eraseAll(); lock.resetPin(); google.signOut(); account.signOut(); backup.setDrive(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }; var leaving by remember { mutableStateOf(false) }; var unsaved by remember { mutableStateOf(false) }
+    fun signOut() { store.eraseAll(); lock.resetPin(); lock.lock(); google.signOut(); account.signOut(); backup.setDrive(false) }
     fun backUpAndSignOut() { if (leaving) return; leaving = true; scope.launch {
         while (sync.busy) delay(100)
         val synced = sync.syncNow(store, account); val backedUp = backup.driveOn && backup.autoBackup(store, account, sync)
@@ -249,17 +266,17 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
         if (synced || backedUp || store.items.isEmpty()) signOut() else unsaved = true } }
     section("Account") {
         row(Icons.Rounded.Person, s?.email?.ifBlank { "Signed in" } ?: "Signed in", LocalContentColor.current, { Text(s?.provider ?: "", color = Dim, fontSize = 13.sp) }, null)
-        row(Icons.AutoMirrored.Rounded.Logout, if (leaving) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { backUpAndSignOut() }
+        row(Icons.AutoMirrored.Rounded.Logout, if (leaving) "Backing up…" else "Back up & sign out", LocalContentColor.current, {}) { if (!leaving) confirmSignOut = true }
         row(Icons.Rounded.PersonRemove, if (deleting) "Deleting account…" else "Delete account", Color(0xFFFF6B6B), {}) { if (!deleting) confirmDelete = true }
         deleteError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFFA94D), modifier = Modifier.padding(bottom = 8.dp).testTag("deleteError")) }
     }
     section(if (google.available) "Encrypted backup" else "Recovery") {
         if (google.available) {
-            row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { Switch(backup.driveOn, { on ->
+            row(Icons.Rounded.Cloud, "Google Drive", LocalContentColor.current, { NamedSwitch("Google Drive", backup.driveOn, Modifier.testTag("toggle.drive")) { on ->
                 if (!on) backup.setDrive(false) else scope.launch {
                     val connected = try { google.accessToken(true) != null } catch (e: AuthException) { backup.status = e.message ?: ""; return@launch }
                     if (connected) { backup.setDrive(true); backup.autoBackup(store, account, sync) } else backup.status = "Google Drive wasn't connected."
-                } }, modifier = Modifier.testTag("toggle.drive")) }, null)
+                } } }, null)
             row(Icons.Rounded.CloudUpload, if (backup.busy) "Backing up…" else "Back up now", LocalContentColor.current, {}) { scope.launch { backup.backupNow(store, account) } }
             row(Icons.Rounded.CloudDownload, "Restore from backup", LocalContentColor.current, {}) {
                 scope.launch { restoreMsg = try { backup.restore(store, account) } catch (e: Exception) { e.message } }
@@ -277,25 +294,29 @@ fun AccountSettings(account: AccountStore, backup: BackupManager, store: VaultSt
     }
     if (themePicker) ThemePickerDialog(themeSettings) { themePicker = false }
     if (showCode) AlertDialog(onDismissRequest = { showCode = false }, title = { Text("Recovery code") },
-        text = { Text(account.recoveryCode ?: "", fontFamily = FontFamily.Monospace, fontSize = 18.sp) },
+        text = { RecoveryCodeText(account.recoveryCode ?: "", 18) },
         confirmButton = { TextButton(onClick = { platform.copySecret("Recovery code", account.recoveryCode ?: "", 120_000); showCode = false }) { Text("Copy") } },
         dismissButton = { TextButton(onClick = { showCode = false }) { Text("Close") } })
-    restoreMsg?.let { m -> AlertDialog(onDismissRequest = { restoreMsg = null }, title = { Text("Restore") }, text = { Text(m) }, confirmButton = { TextButton(onClick = { restoreMsg = null }) { Text("OK") } }) }
+    restoreMsg?.let { m -> AlertDialog(onDismissRequest = { restoreMsg = null }, title = { Text("Restore") }, text = { DialogText(m) }, confirmButton = { TextButton(onClick = { restoreMsg = null }) { Text("OK") } }) }
+    if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false }, title = { Text("Sign out?") },
+        text = { DialogText("Items on this device are removed. They stay synced to your account and come back when you sign in with your recovery code.") },
+        confirmButton = { TextButton(onClick = { confirmSignOut = false; backUpAndSignOut() }) { Text("Sign out", color = Color(0xFFFF6B6B)) } },
+        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } })
     if (unsaved) AlertDialog(onDismissRequest = { unsaved = false }, title = { Text("Your items aren't backed up") },
-        text = { Text("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") },
+        text = { DialogText("We couldn't sync or back up just now. If you sign out, changes that are only on this device are lost.") },
         confirmButton = { TextButton(onClick = { unsaved = false; signOut() }) { Text("Sign out anyway", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { unsaved = false }) { Text("Stay signed in") } })
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete your account?") },
-        text = { Text("This deletes your account, your Google Drive backup and everything on this device. It can't be undone.") },
+        text = { DialogText("This deletes your account, its synced items, your Google Drive backup and everything on this device. It can't be undone.") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; deleteAccount() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
     if (reauth) ReauthDialog(account, google, onDismiss = { reauth = false }) { reauth = false; deleteAccount() }
     if (iconPicker) AlertDialog(onDismissRequest = { iconPicker = false }, title = { Text("App icon") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { platform.icons.chunked(4).forEach { rowIcons ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { rowIcons.forEach { o ->
-                Column(Modifier.clickable { platform.setIcon(o.id); currentIcon = o.id; iconPicker = false }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) { platform.icons.chunked(4).forEach { rowIcons ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { rowIcons.forEach { o ->
+                Column(Modifier.weight(1f).clickable { platform.setIcon(o.id); currentIcon = o.id; iconPicker = false }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Image(o.preview(), o.name, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
-                    Text(o.name, fontSize = 11.sp, color = if (o.id == currentIcon) Color(0xFF64A0FF) else LocalContentColor.current)
+                    TextThatFits(1.15f) { Text(o.name, fontSize = 11.sp, maxLines = 1, softWrap = false, color = if (o.id == currentIcon) Color(0xFF64A0FF) else LocalContentColor.current) }
                 } } }
         } }
     }, confirmButton = { TextButton(onClick = { iconPicker = false }) { Text("Done") } })
@@ -311,7 +332,7 @@ fun ReauthDialog(account: AccountStore, google: GoogleAuthorizer, onDismiss: () 
     val hasPassword = "password" in account.providers || (account.providers.isEmpty() && s?.provider == "Email")
     val hasGoogle = "google.com" in account.providers || s?.provider == "Google"
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Confirm it's you") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("For your security, confirm it's you to delete ${s?.email?.ifBlank { null } ?: "this account"}. Your account hasn't been deleted yet.")
             if (hasPassword) OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -322,6 +343,6 @@ fun ReauthDialog(account: AccountStore, google: GoogleAuthorizer, onDismiss: () 
             error?.let { Text(it, color = Color(0xFFFFA94D), fontSize = 13.sp, modifier = Modifier.testTag("reauthError")) }
         }
     }, confirmButton = { if (hasPassword) TextButton(onClick = { scope.launch { error = account.reauthenticatePassword(pw); if (error == null) onConfirmed() } },
-            enabled = pw.isNotEmpty() && !account.busy, modifier = Modifier.testTag("reauthConfirm")) { Text("Confirm and delete", color = Color(0xFFFF6B6B)) } },
+            enabled = pw.isNotEmpty() && !account.busy, modifier = Modifier.testTag("reauthConfirm")) { TextThatFits(1.3f) { Text("Confirm and delete", color = Color(0xFFFF6B6B)) } } },
        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

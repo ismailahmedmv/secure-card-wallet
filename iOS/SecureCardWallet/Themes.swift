@@ -57,18 +57,16 @@ struct AppBackground: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let t = ThemeSettings.shared
-        ZStack {
+        ZStack {   // the blobs are wider than an iPhone. As overlays they can't make the screen in front of them wider too.
             switch (t.style, scheme) {
             case (.refined27, .dark):
                 LinearGradient(colors: [Color(hex: 0x0D0F14), Color(hex: 0x05060A)], startPoint: .top, endPoint: .bottom)
             case (.refined27, _):
                 LinearGradient(colors: [Color(hex: 0xF4F6FB), Color(hex: 0xE8ECF5)], startPoint: .top, endPoint: .bottom)
             case (.glass26, .dark):
-                Color(hex: 0x100E24)
-                blob(0x5E1F80, x: -150, y: -330, size: 460); blob(0x1B3F86, x: 190, y: -60, size: 480); blob(0x0C5A4D, x: -90, y: 380, size: 480)
+                Color(hex: 0x100E24).overlay { blob(0x5E1F80, x: -150, y: -330, size: 460); blob(0x1B3F86, x: 190, y: -60, size: 480); blob(0x0C5A4D, x: -90, y: 380, size: 480) }
             case (.glass26, _):
-                Color(hex: 0xD9D0FF)
-                blob(0xFFC2EE, x: -150, y: -330, size: 460); blob(0xB3D4FF, x: 190, y: -60, size: 500); blob(0xB4F5E2, x: -90, y: 380, size: 500)
+                Color(hex: 0xD9D0FF).overlay { blob(0xFFC2EE, x: -150, y: -330, size: 460); blob(0xB3D4FF, x: 190, y: -60, size: 500); blob(0xB4F5E2, x: -90, y: 380, size: 500) }
             }
         }
         .ignoresSafeArea()
@@ -116,6 +114,7 @@ struct IconTile: View {
             .frame(width: size, height: size)
             .background(color.gradient, in: .rect(cornerRadius: size * 0.24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+            .accessibilityHidden(true)
     }
 }
 
@@ -123,9 +122,15 @@ struct IconTile: View {
 struct TileLabel: View {
     let title: String
     let symbol: String
-    init(_ title: String, systemImage: String) { self.title = title; symbol = systemImage }
+    let detail: String?
+    init(_ title: String, systemImage: String, detail: String? = nil) { self.title = title; symbol = systemImage; self.detail = detail }
     var body: some View {
-        Label { Text(title) } icon: { IconTile(symbol: symbol, color: Self.color(for: symbol)) }
+        Label {
+            VStack(alignment: .leading) {
+                Text(title)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+        } icon: { IconTile(symbol: symbol, color: Self.color(for: symbol)) }
     }
     static func color(for s: String) -> Color {
         let map: [(String, UInt32)] = [

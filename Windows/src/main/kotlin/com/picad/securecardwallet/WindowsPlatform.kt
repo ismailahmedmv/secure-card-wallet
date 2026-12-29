@@ -73,9 +73,10 @@ class WindowsPlatform(override val appVersion: String, private val clipboard: Se
     /** Esc goes back. Dialogs handle it first. */
     fun onBackKey(e: KeyEvent): Boolean {
         if (e.key != Key.Escape || e.type != KeyEventType.KeyDown) return false
-        backHandlers.lastOrNull()?.invoke() ?: return false
-        return true
+        return goBack()
     }
+    /** False when there is nowhere to go back to. */
+    fun goBack(): Boolean { backHandlers.lastOrNull()?.invoke() ?: return false; return true }
 
     override fun relativeTime(millis: Long) = relativeTime(millis, System.currentTimeMillis())
 

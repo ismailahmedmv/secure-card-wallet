@@ -9,8 +9,11 @@ on:
       platform:
         description: What to test
         type: choice
-        options: [all, android, ios, windows]
+        options: [all, android, ios, windows, full, full-screens, full-android, full-apple, full-one-test]
         default: all
+      test:
+        description: For full-one-test, what to run again after a fix, such as "*SpeedTest *WholeAppTest.randomTaps" or "android:randomTaps" or "apple:ios"
+        default: ''
 
   # From the TestFlight and Google Play testing workflows, which test and build the app before they sign and upload it.
   workflow_call:
@@ -27,7 +30,7 @@ on:
         default: ''
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}-${{ github.event.inputs.test }}
   cancel-in-progress: true
 
 permissions:
@@ -157,3 +160,12 @@ jobs:
     uses: ./.github/workflows/windows.yml
     with:
       version: ${{ inputs.version }}
+
+  # The full test before a release: RELEASE-CHECKS.md.
+  full:
+    name: Full
+    if: ${{ !github.event.repository.private && startsWith(inputs.platform, 'full') }}
+    uses: ./.github/workflows/full-test.yml
+    with:
+      part: ${{ inputs.platform }}
+      test: ${{ github.event.inputs.test }}

@@ -13,7 +13,9 @@
         android:roundIcon="@mipmap/ic_launcher_midnight"
         android:label="${appLabel}"
         android:theme="@style/Theme.SecureCardWallet">
-        <activity android:name=".MainActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <!-- Turning the phone, dark mode or a new text size only redraws. Starting over would lock the app and lose a card that is being typed in. -->
+        <activity android:name=".MainActivity" android:exported="false" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|locale|layoutDirection|keyboard|keyboardHidden|navigation" />
         <activity-alias android:name=".IconMidnight" android:targetActivity=".MainActivity" android:exported="true" android:enabled="true"
             android:icon="@mipmap/ic_launcher_midnight" android:roundIcon="@mipmap/ic_launcher_midnight" android:label="${appLabel}">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>

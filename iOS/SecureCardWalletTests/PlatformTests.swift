@@ -48,4 +48,26 @@ final class PlatformTests: XCTestCase {
         Keychain.delete(key)
         XCTAssertNil(Keychain.get(key))
     }
+
+    /// The app switcher's picture must not show a card, also when a sheet such as the editor is open.
+    func testThePrivacyCoverIsAboveSheets() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let old = UserDefaults.standard.object(forKey: "hideOnSwitch")
+        defer { UserDefaults.standard.set(old, forKey: "hideOnSwitch"); PrivacyCover.shared.uncover(scene) }
+        UserDefaults.standard.set(true, forKey: "hideOnSwitch")
+
+        NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
+        let cover = try XCTUnwrap(PrivacyCover.shared.covers[ObjectIdentifier(scene)])
+        XCTAssertFalse(cover.isHidden)
+        XCTAssertEqual(cover.frame, scene.screen.bounds)
+        XCTAssertTrue(scene.windows.filter { $0 !== cover }.allSatisfy { $0.windowLevel < cover.windowLevel })
+
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+        XCTAssertTrue(PrivacyCover.shared.covers.isEmpty)
+        XCTAssertTrue(cover.isHidden)
+
+        UserDefaults.standard.set(false, forKey: "hideOnSwitch")
+        PrivacyCover.shared.cover(scene)
+        XCTAssertTrue(PrivacyCover.shared.covers.isEmpty)
+    }
 }

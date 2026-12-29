@@ -62,7 +62,7 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
     }
 
     override fun signOut() {
-        runCatching { Identity.getAuthorizationClient(this) }
+        runCatching { Identity.getSignInClient(this).signOut() }   // so the next sign-in can choose another account
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,12 +81,12 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
             CompositionLocalProvider(LocalPlatform provides platform) { VaultApp(store, lock, account, backup, this, sync, shares, theme, onBiometric = ::biometric) }
         }
         if (savedInstanceState == null) deleteScanPhoto(this)
-        if (account.recoveryReady && lock.hasPin && lock.biometricEnabled) biometric()
     }
 
     override fun onStart() {
         super.onStart()
         if (ScanVisit.expired) { ScanVisit.end(); deleteScanPhoto(this); lock.lock() }
+        if (account.recoveryReady && lock.hasPin && !lock.unlocked && lock.biometricEnabled) biometric()   // when the app is opened, and when someone comes back to it
     }
 
     override fun onStop() {

@@ -1,5 +1,6 @@
 package com.picad.securecardwallet
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
@@ -16,9 +17,13 @@ import android.os.PersistableBundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.text.format.DateUtils
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalView
@@ -72,6 +77,18 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     @Composable override fun logo(): Painter = painterResource(R.drawable.icon_preview_midnight)
     @Composable override fun BackHandler(onBack: () -> Unit) = androidx.activity.compose.BackHandler(onBack = onBack)
     @Composable override fun ScanControls(item: VaultItem, onChange: (VaultItem) -> Unit) = CameraAndNfcControls(item, onChange)
+    override val canRemind = true
+    override fun remindOn(days: List<java.time.LocalDate>) = Reminders.set(ctx.applicationContext, days)
+    @Composable override fun reminderPermission(onAnswer: (Boolean) -> Unit): () -> Unit {
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onAnswer(it && Reminders.allowed(ctx)) }
+        return { if (Reminders.mustAsk(ctx)) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) else onAnswer(Reminders.allowed(ctx)) }
+    }
+    override val canKeepBright = true
+    @Composable override fun KeepBright() {
+        val window = (LocalView.current.context as? Activity)?.window ?: return
+        fun set(brightness: Float) { window.attributes = window.attributes.apply { screenBrightness = brightness } }
+        DisposableEffect(window) { set(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL); onDispose { set(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) } }
+    }
     @Composable override fun WindowChrome(palette: Palette) {
         val view = LocalView.current
         if (!view.isInEditMode) SideEffect {

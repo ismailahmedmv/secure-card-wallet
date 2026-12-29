@@ -521,7 +521,7 @@ struct SignInMethodsSection: View {
             }
             if let m = account.linkMessage { Text(m).font(.footnote).foregroundStyle(.secondary) }
         } header: { Text("Sign-in methods") } footer: {
-            Text("Connect more ways to sign in. They all open the same wallet, on any device.")
+            Text("Connect more ways to sign in. They all open the same wallet, on any device. Android has no Apple sign-in and Windows uses email only, so add an email password before you move to one of those.")
         }
         .task { await account.refreshProviders() }
     }

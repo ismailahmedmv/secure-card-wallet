@@ -32,7 +32,15 @@ import Observation
         items.filter { $0.kind == kind }
             .sorted { ($0.favorite ? 0 : 1, $0.title.lowercased()) < ($1.favorite ? 0 : 1, $1.title.lowercased()) }
     }
-    var expiringCount: Int { items.filter { $0.kind == .bankCard && [.soon, .expired].contains(CardLogic.expiryStatus($0.expiry)) }.count }
+    /// Bank cards that have expired or will soon, the oldest date first.
+    var expiring: [VaultItem] {
+        items.filter { $0.kind == .bankCard && [.soon, .expired].contains(CardLogic.expiryStatus($0.expiry)) }
+            .sorted { (CardLogic.lastMonth($0.expiry) ?? .distantPast) < (CardLogic.lastMonth($1.expiry) ?? .distantPast) }
+    }
+    /// Everything that matches, by kind.
+    func search(_ query: String) -> [(kind: ItemKind, items: [VaultItem])] {
+        ItemKind.allCases.map { k in (kind: k, items: items(of: k).filter { $0.matches(query) }) }.filter { !$0.items.isEmpty }
+    }
 
     func upsert(_ item: VaultItem) {
         var i = item; i.updated = Date()

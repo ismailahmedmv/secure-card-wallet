@@ -77,7 +77,7 @@ interface Desk { fun uptime(): Long; fun idleMillis(): Long; fun protect(window:
 
 fun runApp(vault: Vault, platform: WindowsPlatform, desk: Desk) = application {
     val screen = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
-    val state = rememberWindowState(position = WindowPosition.PlatformDefault, size = DpSize(520.dp, minOf(860, screen.height).dp))
+    val state = rememberWindowState(position = WindowPosition.PlatformDefault, size = DpSize(minOf(1100, screen.width).dp, minOf(800, screen.height).dp))
     Window(onCloseRequest = { platform.clearClipboardNow(); exitApplication() }, state = state, title = "Secure Card Wallet", icon = platform.icon,
         onPreviewKeyEvent = platform::onPinKey, onKeyEvent = platform::onBackKey) {
         LaunchedEffect(Unit) { window.minimumSize = Dimension(420, 600); desk.protect(window.windowHandle) }

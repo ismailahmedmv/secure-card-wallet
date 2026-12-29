@@ -98,12 +98,12 @@ ios_tests() {
   local build=(-project SecureCardWallet.xcodeproj -scheme SecureCardWallet -destination "id=$udid"
                DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-)
   xcodebuild build-for-testing "${build[@]}" \
-    | tee "$results/xcodebuild-$device-$suite-build.log" | grep -E '(error:|\*\* TEST BUILD)'
+    | tee "$results/xcodebuild-$device-$suite-build.log" | grep --line-buffered -E '(error:|\*\* TEST BUILD)'
   settle "$udid"
   xcodebuild test-without-building "${build[@]}" \
     ${only[@]+"${only[@]}"} \
     -resultBundlePath "$bundle" \
-    | tee "$results/xcodebuild-$device-$suite.log" | grep -E '(Test Case .*(passed|failed)|error:|\*\* TEST)' \
+    | tee "$results/xcodebuild-$device-$suite.log" | grep --line-buffered -E '(Test Case .*(passed|failed)|error:|\*\* TEST)' \
     || { failed_steps "$results/xcodebuild-$device-$suite.log"; return 1; }
   # First run after a Google Sign-In bump: save the exact package versions so they can be committed.
   local resolved=SecureCardWallet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

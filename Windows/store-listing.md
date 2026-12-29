@@ -30,9 +30,10 @@ Good to know:
 
 ## Features
 
-- Bank cards, loyalty cards, passwords and notes in one vault
+- Bank cards, loyalty cards, passwords and notes in one vault, with one search for all of them
+- Loyalty cards show a barcode the shop can scan
 - AES-256 encryption on your PC, with the key protected by your Windows sign-in
-- PIN lock, with longer waits after repeated wrong PINs
+- PIN lock with four or six digits, and longer waits after repeated wrong PINs
 - Sync between your devices, encrypted before it leaves them
 - Share an item for one-time viewing, or as a copy to keep
 - Optional encrypted backup to your own Google Drive

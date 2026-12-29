@@ -21,6 +21,10 @@ on:
         description: "Dry run: do everything except the uploads and the tags"
         type: boolean
         default: false
+      full_test:
+        description: "Also run the full test afterwards. For a version that should go to the stores: it takes many hours"
+        type: boolean
+        default: false
 
 run-name: ${{ inputs.dry_run && 'Dry run of' || 'Release' }} ${{ inputs.version }} (${{ inputs.platforms }})
 
@@ -96,6 +100,7 @@ jobs:
     needs: [plan, android, apple, windows]
     if: ${{ !cancelled() && needs.plan.outputs.dry_run == 'false' }}
     permissions:
+      actions: write    # starts the full test
       contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -109,6 +114,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           PLATFORMS: ${{ inputs.platforms }}
           BUILD_NUMBER: ${{ needs.plan.outputs.build_number }}
+          FULL_TEST: ${{ inputs.full_test }}
           SENT: >-
             [${{ needs.android.outputs.uploaded == 'true' && '"android",' || '' }}
             ${{ needs.apple.outputs.uploaded == 'true' && '"apple",' || '' }}

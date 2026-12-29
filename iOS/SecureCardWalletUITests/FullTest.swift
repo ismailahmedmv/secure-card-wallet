@@ -64,6 +64,9 @@ final class FullTest: XCTestCase {
         guard let element else { return true }
         if [.searchField, .textField, .secureTextField].contains(element.elementType) || element.label == "Cancel" { return true }
         return ["App Icon", "Options", "Enter your current PIN", "Forgot it? Sign out, then sign in again to set a new one.", "This device can't scan live. Choose a photo of the card instead.",
+                // whole in the pictures of 2026-12-29: a row of Settings and the PIN screens
+                "Restore from backup",
+                "Create a PIN", "Your PIN protects your encrypted vault", "Use 6 digits instead", "Enter PIN", "Forgot PIN?",
                 // one line on purpose: the whole text is on the next screen
                 "Network: Home-5G", "No. A1234567 · Expires 2031-04-30",
                 // on a card, which keeps its shape

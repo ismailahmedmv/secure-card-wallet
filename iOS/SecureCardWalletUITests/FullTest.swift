@@ -13,50 +13,51 @@ final class FullTest: XCTestCase {
 
     // MARK: Pictures of every screen, checked for cut-off text and for buttons VoiceOver can't name
 
-    func testGlassLight() { everyScreen("light") }
-    func testGlassDark() { everyScreen("dark") }
+    // Each size on its own: both together can take longer than the two hours that one test gets on a slow Mac.
+    func testGlassLight() { everyScreen("light", "L") }
+    func testGlassLightLarge() { everyScreen("light", "AccessibilityXL") }
+    func testGlassDark() { everyScreen("dark", "L") }
+    func testGlassDarkLarge() { everyScreen("dark", "AccessibilityXL") }
 
-    private func everyScreen(_ mode: String) {
-        for size in ["L", "AccessibilityXL"] {
-            let look = ["-themeMode", mode, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"]
-            let name = "\(mode)-\(size == "L" ? "normal" : "large")"
-            var n = 0
-            func start(_ args: String...) { open(look + args) }
-            func picture(_ screen: String, check: Bool = true) {
-                n += 1; usleep(700_000)
-                save(String(format: "%@-%02d-%@", name, n, screen))
-                if check, mode == "light" { audit("\(name) \(screen)") }   // the colours differ in dark mode, the layout doesn't
-            }
-
-            start("-signedOut"); picture("welcome")
-            tap(app.buttons["emailButton"]); picture("email")
-            start("-resetPIN"); picture("create-pin")
-            for d in "25802580" { tap(app.buttons["key.\(d)"]) }; start(); picture("enter-pin"); tap(app.buttons["forgotPIN"]); picture("forgot-pin")
-            start("-skipLock", "-empty"); picture("no-cards")
-            start("-skipLock"); picture("cards")
-            app.buttons["addButton"].tap(); picture("new-bank-card"); app.swipeUp(); picture("new-bank-card-end"); cancel()
-            start("-skipLock", "-openFirst"); picture("bank-card")
-            tap(app.buttons["turnButton"]); usleep(600_000); picture("bank-card-back")
-            for name in ["CVV/CVC", "PIN"] { find(app.buttons["Show \(name)"]); tap(app.buttons["Show \(name)"]) }; picture("bank-card-shown"); app.swipeUp(); picture("bank-card-end")
-            tap(app.buttons["shareButton"]); picture("share"); cancel()
-            start("-skipLock", "-segment", "discount"); picture("discount-cards")
-            start("-skipLock", "-segment", "discount", "-openFirst"); picture("discount-card")
-            start("-skipLock", "-tab", "1"); picture("passwords")
-            tap(app.staticTexts["GitHub"]); picture("password")
-            tap(app.buttons["Edit"]); picture("edit-password"); find(app.buttons["generateButton"]); tap(app.buttons["generateButton"]); picture("generator")
-            start("-skipLock", "-tab", "2"); picture("notes")
-            tap(app.staticTexts["Home Wi-Fi"]); picture("note")
-            start("-skipLock", "-tab", "3"); picture("settings")
-            for page in 2...(size == "L" ? 4 : 8) { app.swipeUp(velocity: .slow); picture("settings-\(page)") }
-            start("-skipLock", "-tab", "3"); find(app.buttons["expiringLink"]); tap(app.buttons["expiringLink"]); picture("expiring")
-            start("-skipLock", "-tab", "3"); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"]); picture("theme")
-            start("-skipLock", "-tab", "3"); find(app.buttons["appIconLink"]); tap(app.buttons["appIconLink"]); picture("app-icon")
-            start("-skipLock", "-tab", "3"); find(app.buttons["Change PIN"]); tap(app.buttons["Change PIN"]); picture("change-pin")
-            start("-skipLock", "-tab", "3"); find(app.buttons["signOut"]); tap(app.buttons["signOut"])
-            XCTAssertTrue(app.alerts["Sign out?"].waitForExistence(timeout: 60), "asks before signing out (\(name))"); picture("sign-out")
-            start("-skipLock", "-tab", "3"); find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"])
-            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 8), "asks before deleting the account (\(name))"); picture("delete-account")
+    private func everyScreen(_ mode: String, _ size: String) {
+        let look = ["-themeMode", mode, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"]
+        let name = "\(mode)-\(size == "L" ? "normal" : "large")"
+        var n = 0
+        func start(_ args: String...) { open(look + args) }
+        func picture(_ screen: String, check: Bool = true) {
+            n += 1; usleep(700_000)
+            save(String(format: "%@-%02d-%@", name, n, screen))
+            if check, mode == "light" { audit("\(name) \(screen)") }   // the colours differ in dark mode, the layout doesn't
         }
+
+        start("-signedOut"); picture("welcome")
+        tap(app.buttons["emailButton"]); picture("email")
+        start("-resetPIN"); picture("create-pin")
+        for d in "25802580" { tap(app.buttons["key.\(d)"]) }; start(); picture("enter-pin"); tap(app.buttons["forgotPIN"]); picture("forgot-pin")
+        start("-skipLock", "-empty"); picture("no-cards")
+        start("-skipLock"); picture("cards")
+        app.buttons["addButton"].tap(); picture("new-bank-card"); app.swipeUp(); picture("new-bank-card-end"); cancel()
+        start("-skipLock", "-openFirst"); picture("bank-card")
+        tap(app.buttons["turnButton"]); usleep(600_000); picture("bank-card-back")
+        for name in ["CVV/CVC", "PIN"] { find(app.buttons["Show \(name)"]); tap(app.buttons["Show \(name)"]) }; picture("bank-card-shown"); app.swipeUp(); picture("bank-card-end")
+        tap(app.buttons["shareButton"]); picture("share"); cancel()
+        start("-skipLock", "-segment", "discount"); picture("discount-cards")
+        start("-skipLock", "-segment", "discount", "-openFirst"); picture("discount-card")
+        start("-skipLock", "-tab", "1"); picture("passwords")
+        tap(app.staticTexts["GitHub"]); picture("password")
+        tap(app.buttons["Edit"]); picture("edit-password"); find(app.buttons["generateButton"]); tap(app.buttons["generateButton"]); picture("generator")
+        start("-skipLock", "-tab", "2"); picture("notes")
+        tap(app.staticTexts["Home Wi-Fi"]); picture("note")
+        start("-skipLock", "-tab", "3"); picture("settings")
+        for page in 2...(size == "L" ? 4 : 8) { app.swipeUp(velocity: .slow); picture("settings-\(page)") }
+        start("-skipLock", "-tab", "3"); find(app.buttons["expiringLink"]); tap(app.buttons["expiringLink"]); picture("expiring")
+        start("-skipLock", "-tab", "3"); find(app.buttons["themeLink"]); tap(app.buttons["themeLink"]); picture("theme")
+        start("-skipLock", "-tab", "3"); find(app.buttons["appIconLink"]); tap(app.buttons["appIconLink"]); picture("app-icon")
+        start("-skipLock", "-tab", "3"); find(app.buttons["Change PIN"]); tap(app.buttons["Change PIN"]); picture("change-pin")
+        start("-skipLock", "-tab", "3"); find(app.buttons["signOut"]); tap(app.buttons["signOut"])
+        XCTAssertTrue(app.alerts["Sign out?"].waitForExistence(timeout: 60), "asks before signing out (\(name))"); picture("sign-out")
+        start("-skipLock", "-tab", "3"); find(app.buttons["deleteAccount"]); tap(app.buttons["deleteAccount"])
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Delete your account'")).firstMatch.waitForExistence(timeout: 60), "asks before deleting the account (\(name))"); picture("delete-account")
     }
 
     /// Apple's check guesses, and calls these cut off although the pictures show them whole. New ones fail until someone looked at the picture.

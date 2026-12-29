@@ -129,7 +129,7 @@ apple_pictures() {
   local tests=() mode
   for mode in Light Dark; do
     case "$2" in *-light) [ $mode = Light ] || continue ;; *-dark) [ $mode = Dark ] || continue ;; esac
-    tests+=("testGlass$mode")
+    tests+=("testGlass$mode" "testGlass${mode}Large")
   done
   # A second try, because the simulator sometimes can't close the app on a busy computer. A real fault fails twice.
   # shellcheck disable=SC2046

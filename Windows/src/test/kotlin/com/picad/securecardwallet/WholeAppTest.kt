@@ -132,6 +132,14 @@ class WholeAppTest {
         h.see("Enter PIN"); h.pin("1111"); h.see("Incorrect PIN"); assertTrue(!app.vault.lock.unlocked)
     }
 
+    /** On a phone, the app is still open for someone who comes back soon. Only what was revealed is hidden again. */
+    @Test fun leavingHidesWhatWasRevealed() = phoneTest {
+        val app = TestApp(phone = true).seeded(); setContent { app.Content() }; val h = Hands(this)
+        fun leaveAndComeBack() { runOnUiThread { app.vault.lock.leave(); app.vault.lock.comeBack() }; waitForIdle() }
+        h.tap("Everyday Visa"); h.tap("Reveal"); h.see("Hide"); leaveAndComeBack(); h.see("Reveal"); h.gone("Hide"); h.gone("Enter PIN")
+        runOnUiThread { app.back() }; h.tap("Settings"); h.tap("View recovery code"); h.see("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE"); leaveAndComeBack(); h.gone("7K2M-9QXR-4TBD-P3WH-6NVC-8JZE")
+    }
+
     @Test fun aListIsWhereYouLeftIt() = phoneTest {
         val app = TestApp().seeded(items = (10..60).map { VaultItem(kind = ItemKind.BANK_CARD, title = "Card $it", number = "4111 1111 1111 1111") }); setContent { app.Content() }
         val h = Hands(this); val list = { onAllNodes(hasScrollToNodeAction()).onFirst() }

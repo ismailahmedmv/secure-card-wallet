@@ -83,7 +83,7 @@ fun cardBrush(i: Int) = Brush.linearGradient(CardGradients[Math.floorMod(i, Card
 fun VaultApp(store: VaultStore, lock: LockManager, account: AccountStore, backup: BackupManager, google: GoogleAuthorizer, sync: SyncManager, shares: ShareCenter, theme: ThemeSettings, onBiometric: () -> Unit) {
     val palette = rememberPalette(theme)
     LocalPlatform.current.WindowChrome(palette)
-    CompositionLocalProvider(LocalPalette provides palette, LocalThemeSettings provides theme) {
+    CompositionLocalProvider(LocalPalette provides palette, LocalThemeSettings provides theme, LocalTimesLeft provides lock.timesLeft) {
     MaterialTheme(colorScheme = palette.scheme) {
         CompositionLocalProvider(LocalContentColor provides palette.ink) {
             val platform = LocalPlatform.current
@@ -537,7 +537,7 @@ private fun GlassButton(text: String, icon: ImageVector, tint: Color = White, on
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(item: VaultItem, onShare: () -> Unit = {}, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
-    var reveal by remember { mutableStateOf(false) }
+    var reveal by remember(LocalTimesLeft.current) { mutableStateOf(false) }
     var flipped by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val platform = LocalPlatform.current

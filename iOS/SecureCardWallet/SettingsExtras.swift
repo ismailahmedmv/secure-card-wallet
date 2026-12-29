@@ -116,6 +116,7 @@ extension View {
 }
 
 struct BackupSection: View {
+    @Environment(LockManager.self) private var lock
     @Environment(AccountStore.self) private var account
     @Environment(VaultStore.self) private var store
     @Environment(BackupManager.self) private var backup
@@ -142,6 +143,7 @@ struct BackupSection: View {
                 .sheet(isPresented: $showRestore) { RestoreSheet() }
             Button { Task { if await Self.authenticate() { showCode = true } } } label: { TileLabel("View recovery code", systemImage: "key.horizontal.fill") }.accessibilityIdentifier("viewRecoveryCode")
                 .alert("Recovery code", isPresented: $showCode) { Button("Done") {} } message: { Text(account.recoveryCode ?? "—") }
+                .onChange(of: lock.timesLeft) { showCode = false }
             if let status = backup.status { Text(status).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("backupStatus") }
         } header: { Text("Encrypted backup") } footer: {
             Text(backup.lastBackup.map { "Last backup \($0.formatted(.relative(presentation: .named))). " } ?? "" ) + Text("Backups are end-to-end encrypted with your recovery code and update automatically when you make changes.")

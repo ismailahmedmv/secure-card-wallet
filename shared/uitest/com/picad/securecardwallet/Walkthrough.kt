@@ -192,7 +192,10 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
     fun noNetwork() = with(h) {
         cloud.offline = true
         tap("Notes"); tapTag("addButton"); type("Title", "Written offline"); tapTag("saveButton"); see("Written offline")
-        tap("Settings"); tap("Sync now"); see("Sync will retry", part = true)
+        tap("Settings"); tap("Sync now")
+        // A press does nothing while the sync before it is still running, so press again, like a person would.
+        repeat(5) { if (!sees("Sync will retry", part = true)) { Thread.sleep(2000); ui.waitForIdle(); if (!sees("Sync will retry", part = true)) tap("Sync now") } }
+        see("Sync will retry", part = true)
         tap("Back up & sign out"); see("Sign out?"); tap("Cancel"); see("Back up & sign out"); tap("Back up & sign out"); tap("Sign out"); see("Your items aren't backed up"); tap("Stay signed in")
         cloud.offline = false
         tap("Sync now"); gone("Sync will retry", part = true)

@@ -72,6 +72,7 @@ struct LockView: View {
     var body: some View {
         ViewThatFits(in: .vertical) { pad(small: false); pad(small: true) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.keyboard)   // someone who was typing when the app locked: the keys stay in the middle
         .background(AppBackground())
         .signingOut(asking: $forgot, busy: $signingOut, title: "Forgot your PIN?", message: """
             To choose a new PIN, sign out and sign in again. You need your recovery code to get back in. Without it, your items can't be recovered.
@@ -87,7 +88,7 @@ struct LockView: View {
             }
             message = ""
         }
-        // The app locks when it goes to the background, where Face ID can't ask. So it asks once each time the app is in front again.
+        // Face ID can't ask in the background. So it asks once each time the app is in front again and locked.
         .onChange(of: phase, initial: true) {
             if phase == .background { asked = false }
             guard phase == .active, !asked else { return }

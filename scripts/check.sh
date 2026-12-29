@@ -55,6 +55,8 @@ lint() {
 
   step "Android Lint"
   pushd "$ROOT/Android" >/dev/null
+  # Java 17, like every Android build. GitHub's machines say where theirs is.
+  [ -z "${JAVA_HOME_17_X64:-}" ] || export JAVA_HOME="$JAVA_HOME_17_X64"
   ./gradlew -q :app:lintRelease || { fail=1; echo "Report: Android/app/build/reports/lint-results-release.html"; }
   popd >/dev/null
 }

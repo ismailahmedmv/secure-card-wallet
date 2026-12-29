@@ -54,7 +54,7 @@ def machine(job):
 
 def why(lines):
     """The lines that say what failed, each once."""
-    found = [l.strip()[:300] for l in lines if WORTH.search(l) and not NOISE.search(l)]
+    found = [l.strip()[:300] for n, l in enumerate(lines) if not NOISE.search(l) and (WORTH.search(l) or any('What went wrong' in b for b in lines[max(0, n - 3):n]))]
     return list(dict.fromkeys(found))[:12] or [l[:300] for l in lines if '##[error]' in l][:3]
 
 

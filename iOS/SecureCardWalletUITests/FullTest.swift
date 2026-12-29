@@ -236,14 +236,24 @@ final class FullTest: XCTestCase {
     private func find(_ e: XCUIElement) { for _ in 0..<14 where !(e.firstMatch.exists && e.firstMatch.isHittable) { app.swipeUp(velocity: .slow) } }
     private func cancel() { tap(app.buttons["Cancel"]); usleep(500_000) }
     private func pin(_ digits: String) { for d in digits { tap(app.buttons["key.\(d)"]) } }
+    /// The keyboard can lie over the next field. A swipe goes too far on a slow Mac, so this drags just as far as the field is away.
+    private func bringIntoSight(_ f: XCUIElement) {
+        for _ in 0..<8 where !f.isHittable {
+            let screen = app.frame, keys = app.keyboards.firstMatch
+            let top = screen.height * 0.2, bottom = (keys.exists ? min(keys.frame.minY, screen.height) : screen.height) - 60
+            let middle = (top + bottom) / 2, reach = (bottom - top) / 2
+            let away = f.exists ? f.frame.midY - middle : reach   // not drawn yet: further down
+            let step = max(-reach, min(reach, away))
+            func at(_ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.width / 2, dy: y)) }
+            at(middle + step / 2).press(forDuration: 0.05, thenDragTo: at(middle - step / 2), withVelocity: .slow, thenHoldForDuration: 0.3)
+            sleep(1)
+        }
+    }
     /// Types like a person who looks at the field: if the text isn't there, clears it and types again.
     /// GitHub's slow Macs lose the keyboard or a letter now and then. A field that never holds the text fails.
     private func write(_ field: String, _ text: String, line: UInt = #line) {
         let f = app.textFields[field].firstMatch
-        if f.waitForExistence(timeout: 60), !f.isHittable {   // the keyboard can lie over the next field
-            app.swipeUp(velocity: .slow); sleep(1)
-            if !f.isHittable { app.swipeDown(velocity: .slow); sleep(1) }   // that was too far
-        }
+        if f.waitForExistence(timeout: 60), !f.isHittable { bringIntoSight(f) }
         tap(f)
         func typed() -> String { let v = f.value as? String ?? ""; return v == f.placeholderValue ? "" : v }
         func focus() -> Bool {

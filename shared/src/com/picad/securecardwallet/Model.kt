@@ -27,6 +27,14 @@ data class VaultItem(
     val updated: Long = System.currentTimeMillis(),
 )
 
+/** What the search looks at. Never a password, CVV or PIN: finding one that way would show it's there. */
+fun VaultItem.matches(query: String): Boolean {
+    val q = query.trim()
+    if (listOf(title, holder, login, website, notes, number).any { it.contains(q, ignoreCase = true) }) return true
+    val typed = q.filterNot { it == ' ' || it == '-' }
+    return typed.isNotEmpty() && typed.all { it.isDigit() } && CardLogic.digits(number).contains(typed)
+}
+
 enum class ExpiryStatus { VALID, SOON, EXPIRED, UNKNOWN }
 
 object CardLogic {
@@ -59,15 +67,21 @@ object CardLogic {
 
     fun formatted(s: String) = digits(s).chunked(4).joinToString(" ")
     fun masked(s: String): String { val d = digits(s); return if (d.length < 4) d else "•••• •••• •••• " + d.takeLast(4) }
+    /** For lists: short enough that large text doesn't cut off the last four digits, which tell cards apart. */
+    fun ending(s: String): String { val d = digits(s); return if (d.length < 4) d else "•••• " + d.takeLast(4) }
     fun formatExpiry(v: String): String { val d = digits(v).take(4); return if (d.length > 2) d.take(2) + "/" + d.drop(2) else d }
 
-    fun expiryStatus(mmyy: String, today: LocalDate = LocalDate.now()): ExpiryStatus {
+    /** The first day of the last month the card is valid. */
+    fun lastMonth(mmyy: String): LocalDate? {
         val p = mmyy.split("/")
-        if (p.size != 2) return ExpiryStatus.UNKNOWN
-        val m = p[0].toIntOrNull() ?: return ExpiryStatus.UNKNOWN
-        val y0 = p[1].toIntOrNull() ?: return ExpiryStatus.UNKNOWN
-        if (m !in 1..12) return ExpiryStatus.UNKNOWN
-        val end = LocalDate.of(if (y0 < 100) 2000 + y0 else y0, m, 1).plusMonths(1)
+        if (p.size != 2) return null
+        val m = p[0].toIntOrNull() ?: return null
+        val y = p[1].toIntOrNull() ?: return null
+        return if (m in 1..12 && y in 0..9999) LocalDate.of(if (y < 100) 2000 + y else y, m, 1) else null
+    }
+
+    fun expiryStatus(mmyy: String, today: LocalDate = LocalDate.now()): ExpiryStatus {
+        val end = (lastMonth(mmyy) ?: return ExpiryStatus.UNKNOWN).plusMonths(1)
         return when {
             !today.isBefore(end) -> ExpiryStatus.EXPIRED
             !today.plusDays(60).isBefore(end) -> ExpiryStatus.SOON
@@ -110,6 +124,14 @@ object PinHasher {
         repeat(20_000) { d = MessageDigest.getInstance("SHA-256").digest(d + salt) }
         return d
     }
+}
+
+/** The address behind "Open website", or null when it isn't one. Only web pages: a shared password could carry any other kind of link. */
+fun webAddress(website: String): String? {
+    val s = website.trim()
+    val uri = runCatching { java.net.URI(if ("://" in s) s else "https://$s") }.getOrNull() ?: return null
+    val host = uri.host ?: return null
+    return uri.toString().takeIf { uri.scheme.lowercase() in setOf("https", "http") && uri.userInfo == null && '.' in host.trim('.') }
 }
 
 data class Field(val label: String, val value: String, val secret: Boolean)

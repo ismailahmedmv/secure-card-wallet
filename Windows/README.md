@@ -69,6 +69,8 @@ While the ID is empty, the app hides Google sign-in and Drive backup.
 Use the installed test package, not only the app folder: Windows treats the two differently.
 
 - [ ] It installs and opens from the Start menu, with a sharp icon in Start, the taskbar and Alt+Tab
+- [ ] In a wide window the menu is at the side and cards are in rows. In a narrow one the tabs are at the bottom
+- [ ] "Open website" on a password opens the browser
 - [ ] Email: create an account, sign in, reset the password
 - [ ] Google sign-in, including cancelling it
 - [ ] Sync with a phone, in both directions, including edits and deletions

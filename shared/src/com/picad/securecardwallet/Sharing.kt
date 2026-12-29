@@ -359,7 +359,7 @@ fun SharingSettings(shares: ShareCenter, account: AccountStore, store: VaultStor
 
 @Composable
 fun ReceivedShareDialog(s: Share, shares: ShareCenter, account: AccountStore, store: VaultStore, onClose: () -> Unit) {
-    var payload by remember { mutableStateOf<SharePayload?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reveal by remember { mutableStateOf(false) }
+    var payload by remember { mutableStateOf<SharePayload?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var reveal by remember(LocalTimesLeft.current) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(s.id) {
         try { payload = shares.open(s, account); if (s.once && payload?.toVaultItem() != null) scope.launch(start = CoroutineStart.UNDISPATCHED) { shares.remove(s, account) } } catch (e: CancellationException) { throw e }

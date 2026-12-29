@@ -83,6 +83,8 @@ enum PINHasher {
     private static func saved(_ key: String) -> Double { Keychain.get(key).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init) ?? 0 }
     private static func save(_ value: Double, _ key: String) { Keychain.set(Data(String(value).utf8), for: key) }
     static func uptime() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
+    /// 4 or 6. A PIN from before there was a choice has 4 digits and nothing saved here.
+    var pinLength: Int { Keychain.get("pin.length") == Data("6".utf8) ? 6 : 4 }
     var hasPIN: Bool { Keychain.get("pin.hash") != nil }
 
     /// A 4-digit PIN has only 10,000 values, so after 5 wrong tries each further miss makes the person wait:
@@ -98,6 +100,7 @@ enum PINHasher {
 
     func setPIN(_ pin: String) {
         let salt = PINHasher.newSalt()
+        Keychain.set(Data(String(pin.count).utf8), for: "pin.length")
         Keychain.set(salt, for: "pin.salt")
         Keychain.set(PINHasher.hash(pin, salt: salt), for: "pin.hash")
         clearFailures()
@@ -108,8 +111,21 @@ enum PINHasher {
         if ok { clearFailures() } else { failedAttempts += 1; wait = Self.lockout(afterFailures: failedAttempts); waitStart = now }
         return ok
     }
-    func resetPIN() { Keychain.delete("pin.salt"); Keychain.delete("pin.hash") }
+    func resetPIN() { Keychain.delete("pin.salt"); Keychain.delete("pin.hash"); Keychain.delete("pin.length") }
     func lock() { isUnlocked = false }
+
+    /// How long the app stays open for people who leave it and come back.
+    static let awayLimit: TimeInterval = LaunchArgs.uiTest ? LaunchArgs.value("-awayLimit").flatMap(TimeInterval.init) ?? 300 : 300
+    private var leftAt: TimeInterval?
+    /// Goes up each time the app leaves the screen, so that what was revealed is hidden again.
+    private(set) var timesLeft = 0
+    func leave(uptime now: TimeInterval = LockManager.uptime()) { leftAt = now; timesLeft += 1 }
+    /// The app is about to be on screen again. Locks it when it was away for too long.
+    func comeBack(uptime now: TimeInterval = LockManager.uptime()) {
+        guard let left = leftAt else { return }
+        leftAt = nil
+        if now - left >= Self.awayLimit { lock() }
+    }
 
     var biometryAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) }
     var biometry: Biometry { Biometry.current }

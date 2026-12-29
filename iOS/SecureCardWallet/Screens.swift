@@ -11,7 +11,7 @@ struct CardsView: View {
     @State private var selection: UUID?
 
     private var list: [VaultItem] {
-        store.items(of: segment).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.number.contains(query) }
+        store.items(of: segment)
     }
 
     var body: some View {
@@ -40,17 +40,19 @@ struct CardsView: View {
 
     private func cardList(split: Bool) -> some View {
         ScrollView {
+            if searching(query) { found(split: split) } else {
             VStack(spacing: 18) {
                 Picker("Type", selection: $segment) {
                     Text("Bank cards").tag(ItemKind.bankCard)
                     Text("Discount cards").tag(ItemKind.discountCard)
                 }.pickerStyle(.segmented)
                 SyncPausedNote()
-                if list.isEmpty && !query.isEmpty {
-                    ContentUnavailableView.search(text: query).padding(.top, 60)
-                } else if list.isEmpty {
-                    ContentUnavailableView("No cards yet", systemImage: segment.symbol, description: Text("Tap + to add your first card."))
-                        .padding(.top, 60)
+                if list.isEmpty {
+                    ContentUnavailableView { Label("No cards yet", systemImage: segment.symbol) } description: { Text("Everything you add is encrypted on this device.") } actions: {
+                        Button { adding = segment } label: { Label("Add your first card", systemImage: "plus").font(.headline).frame(minHeight: 44) }
+                            .buttonStyle(.glassProminent).accessibilityIdentifier("addFirst")
+                    }
+                    .padding(.top, 60)
                 }
                 LazyVStack(spacing: 18) { ForEach(list) { item in
                     if split {
@@ -67,10 +69,11 @@ struct CardsView: View {
                 } }
             }
             .padding()
+            }
         }
         .background(AppBackground())
         .navigationTitle("My Cards")
-        .searchable(text: $query, prompt: "Search cards")
+        .searchable(text: $query, prompt: "Search everything")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { adding = segment } label: { Image(systemName: "plus") }
@@ -80,7 +83,34 @@ struct CardsView: View {
         }
         .sheet(item: $adding) { kind in ItemEditor(item: VaultItem(kind: kind, colorIndex: Int.random(in: 0..<Theme.gradients.count))) }
     }
+
+    /// Everything that matches, whichever tab it lives in.
+    @ViewBuilder private func found(split: Bool) -> some View {
+        let groups = store.search(query)
+        LazyVStack(alignment: .leading, spacing: 10) {
+            SyncPausedNote()
+            if groups.isEmpty { ContentUnavailableView.search(text: query).padding(.top, 60) }
+            ForEach(groups, id: \.kind) { group in
+                Text(group.kind.title + "s").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6).accessibilityAddTraits(.isHeader)
+                ForEach(group.items) { item in
+                    if split {
+                        Button { selection = item.id } label: { resultRow(item) }.buttonStyle(.plain).accessibilityAddTraits(selection == item.id ? .isSelected : [])
+                    } else {
+                        NavigationLink(value: item) { resultRow(item) }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding()
+    }
+    private func resultRow(_ item: VaultItem) -> some View {
+        ItemRow(item: item).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+            .contentShape(.rect(cornerRadius: 18)).appGlass(in: .rect(cornerRadius: 18))
+    }
 }
+
+/// Spaces alone don't search.
+private func searching(_ query: String) -> Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
 struct ItemListView: View {
     @Environment(VaultStore.self) private var store
@@ -93,7 +123,7 @@ struct ItemListView: View {
     @State private var deleting: VaultItem?
 
     private var list: [VaultItem] {
-        store.items(of: kind).filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.login.localizedCaseInsensitiveContains(query) }
+        store.items(of: kind)
     }
 
     var body: some View {
@@ -102,10 +132,16 @@ struct ItemListView: View {
                 NavigationSplitView {
                     List(selection: $selection) {
                         SyncPausedNote(inList: true)
-                        ForEach(list) { item in ItemRow(item: item).tag(item.id).themedRow() }
-                            .onDelete(perform: delete)
+                        if searching(query) {
+                            ForEach(store.search(query), id: \.kind) { group in
+                                Section(group.kind.title + "s") { ForEach(group.items) { item in ItemRow(item: item).tag(item.id).themedRow() } }
+                            }
+                        } else {
+                            ForEach(list) { item in ItemRow(item: item).tag(item.id).themedRow() }
+                                .onDelete(perform: delete)
+                        }
                     }
-                    .modifier(ListChrome(kind: kind, isEmpty: list.isEmpty, query: $query, adding: $adding))
+                    .modifier(ListChrome(kind: kind, isEmpty: searching(query) ? store.search(query).isEmpty : list.isEmpty, query: $query, adding: $adding))
                     .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
                 } detail: {
                     NavigationStack { SplitDetail(itemID: selection, kind: kind) }
@@ -115,12 +151,18 @@ struct ItemListView: View {
                 NavigationStack {
                     List {
                         SyncPausedNote(inList: true)
-                        ForEach(list) { item in
-                            NavigationLink(value: item) { ItemRow(item: item) }.themedRow()
+                        if searching(query) {
+                            ForEach(store.search(query), id: \.kind) { group in
+                                Section(group.kind.title + "s") { ForEach(group.items) { item in NavigationLink(value: item) { ItemRow(item: item) }.themedRow() } }
+                            }
+                        } else {
+                            ForEach(list) { item in
+                                NavigationLink(value: item) { ItemRow(item: item) }.themedRow()
+                            }
+                            .onDelete(perform: delete)
                         }
-                        .onDelete(perform: delete)
                     }
-                    .modifier(ListChrome(kind: kind, isEmpty: list.isEmpty, query: $query, adding: $adding))
+                    .modifier(ListChrome(kind: kind, isEmpty: searching(query) ? store.search(query).isEmpty : list.isEmpty, query: $query, adding: $adding))
                     .navigationDestination(for: VaultItem.self) { ItemDetailView(itemID: $0.id) }
                 }
             }
@@ -145,16 +187,19 @@ private struct ListChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                if isEmpty && !query.isEmpty {
+                if isEmpty && searching(query) {
                     ContentUnavailableView.search(text: query)
                 } else if isEmpty {
-                    ContentUnavailableView(kind == .password ? "No passwords" : "No notes", systemImage: kind.symbol, description: Text("Tap + to add one."))
+                    ContentUnavailableView { Label(kind == .password ? "No passwords" : "No notes", systemImage: kind.symbol) } description: { Text("Everything you add is encrypted on this device.") } actions: {
+                        Button { adding = true } label: { Label(kind == .password ? "Add your first password" : "Add your first note", systemImage: "plus").font(.headline).frame(minHeight: 44) }
+                            .buttonStyle(.glassProminent).accessibilityIdentifier("addFirst")
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(AppBackground())
             .navigationTitle(kind == .password ? "Passwords" : "Notes")
-            .searchable(text: $query)
+            .searchable(text: $query, prompt: "Search everything")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { adding = true } label: { Image(systemName: "plus") }.accessibilityIdentifier("addButton")
@@ -198,7 +243,8 @@ struct ItemRow: View {
         switch item.kind {
         case .password: item.login.isEmpty ? item.website : item.login
         case .note: item.notes.components(separatedBy: .newlines).first ?? ""
-        default: CardLogic.masked(item.number)
+        case .bankCard: CardLogic.ending(item.number)
+        case .discountCard: item.number
         }
     }
 }
@@ -206,8 +252,10 @@ struct ItemRow: View {
 struct Field: Identifiable { let label: String; let value: String; let secret: Bool; var id: String { label } }
 
 struct ItemDetailView: View {
+    @Environment(LockManager.self) private var lock
     @Environment(VaultStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     let itemID: UUID
     @State private var flipped = false
     @State private var reveal = false
@@ -227,6 +275,7 @@ struct ItemDetailView: View {
                 ContentUnavailableView("Item deleted", systemImage: "trash")
             }
         }
+        .onChange(of: lock.timesLeft) { reveal = false }
         .background(AppBackground())
         .overlay(alignment: .bottom) {
             if let toast {
@@ -257,8 +306,10 @@ struct ItemDetailView: View {
                     }
                 } else {
                     IconTile(symbol: item.kind.symbol, color: TileLabel.color(for: item.kind.symbol), size: 80)
-                    Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
-                        .buttonStyle(.glass).accessibilityIdentifier("revealButton")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { secretButtons(item) }
+                        VStack(spacing: 12) { secretButtons(item) }
+                    }
                 }
                 let status = CardLogic.expiryStatus(item.expiry)
                 if item.kind == .bankCard && (status == .soon || status == .expired) {
@@ -290,6 +341,14 @@ struct ItemDetailView: View {
         .sheet(isPresented: $sharing) { ShareItemSheet(item: item) }
         .confirmationDialog("Delete \"\(item.title)\"?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { closing = item; store.delete(item); dismiss() }
+        }
+    }
+
+    @ViewBuilder private func secretButtons(_ item: VaultItem) -> some View {
+        Button { reveal.toggle() } label: { Label(reveal ? "Hide" : "Reveal", systemImage: reveal ? "eye.slash" : "eye") }
+            .buttonStyle(.glass).accessibilityIdentifier("revealButton")
+        if item.kind == .password, let page = item.webAddress {
+            Button { openURL(page) } label: { Label("Open website", systemImage: "safari") }.buttonStyle(.glass).accessibilityIdentifier("openWebsite")
         }
     }
 
@@ -338,6 +397,20 @@ struct ItemEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var item: VaultItem
     @State private var showGenerator = false
+    /// Save was tapped without a name.
+    @State private var nameless = false
+    @FocusState private var naming: Bool
+    /// UI tests get a plain text field: a SecureField loses typed characters on the simulator and can't be read back.
+    @State private var showSecret = LaunchArgs.uiTest
+
+    private var nameField: (label: String, example: String) {
+        switch item.kind {
+        case .bankCard: ("Card name", "Everyday Visa")
+        case .discountCard: ("Card name", "Coffee Club")
+        case .password: ("Service name", "GitHub")
+        case .note: ("Title", "Home Wi-Fi")
+        }
+    }
 
     private var isNew: Bool { !store.items.contains { $0.id == item.id } }
     private var validation: String? {
@@ -370,7 +443,10 @@ struct ItemEditor: View {
                     ScanControls(item: $item)
                 }
                 Section("Details") {
-                    TextField(item.kind == .password ? "Service name" : "Name", text: $item.title).accessibilityIdentifier("field.title")
+                    TextField(nameField.label, text: $item.title, prompt: Text("\(nameField.label), such as \(nameField.example)")).focused($naming).accessibilityIdentifier("field.title")
+                    if nameless && item.normalized.title.isEmpty {
+                        Label("Fill in the \(nameField.label.lowercased()) to save", systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("nameMissing")
+                    }
                     switch item.kind {
                     case .bankCard:
                         TextField("Card number", text: $item.number, prompt: Text("1234 5678 9012 3456"))
@@ -386,8 +462,13 @@ struct ItemEditor: View {
                     case .password:
                         TextField("Login / email", text: $item.login).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
                         HStack {
-                            TextField("Password", text: $item.secret).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .font(.body.monospaced()).accessibilityIdentifier("field.secret")
+                            Group {
+                                if showSecret { TextField("Password", text: $item.secret).font(.body.monospaced()) }
+                                else { SecureField("Password", text: $item.secret).textContentType(.password) }
+                            }
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("field.secret")
+                            Button { showSecret.toggle() } label: { Image(systemName: showSecret ? "eye.slash" : "eye") }
+                                .buttonStyle(.borderless).accessibilityIdentifier("showSecret").accessibilityLabel(showSecret ? "Hide password" : "Show password")
                             Button { showGenerator = true } label: { Image(systemName: "wand.and.stars") }
                                 .buttonStyle(.borderless).accessibilityIdentifier("generateButton").accessibilityLabel("Generate password")
                         }
@@ -412,8 +493,12 @@ struct ItemEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { store.upsert(item.normalized); dismiss() }
-                        .disabled(item.title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Save") {
+                        let done = item.normalized
+                        guard !done.title.isEmpty else { nameless = true; naming = true; return }
+                        store.upsert(done); dismiss()
+                        ExpiryReminders.shared.offerAfterSaving(done)
+                    }
                         .accessibilityIdentifier("saveButton")
                 }
             }
@@ -467,6 +552,24 @@ struct GeneratorView: View {
     private func regen() { password = PasswordGenerator.generate(length: Int(length), uppercase: upper, digits: digits, symbols: symbols) }
 }
 
+/// The cards behind the count in Settings.
+struct ExpiringView: View {
+    @Environment(VaultStore.self) private var store
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 18) {
+                ForEach(store.expiring) { item in
+                    NavigationLink { ItemDetailView(itemID: item.id) } label: { CardFace(item: item) }.buttonStyle(.plain)
+                }
+            }
+            .padding().frame(maxWidth: 480).frame(maxWidth: .infinity)
+        }
+        .overlay { if store.expiring.isEmpty { ContentUnavailableView("Nothing expires soon", systemImage: "calendar", description: Text("Cards show up here two months before they expire.")) } }
+        .background(AppBackground())
+        .navigationTitle("Expiring cards").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct SettingsView: View {
     @Environment(VaultStore.self) private var store
     @Environment(LockManager.self) private var lock
@@ -475,6 +578,13 @@ struct SettingsView: View {
     @State private var crashReports = CrashReporting.userEnabled
     @State private var confirmErase = false
     @State private var confirmPIN = false
+    @State private var remindersRefused = false
+    @Environment(AccountStore.self) private var account
+    private var reminders: ExpiryReminders { ExpiryReminders.shared }
+
+    private func expiringRow(_ count: Int) -> some View {
+        LabeledContent { Text("\(count)").foregroundStyle(count > 0 ? .orange : .secondary) } label: { TileLabel("Expiring / expired cards", systemImage: "calendar.badge.exclamationmark") }
+    }
 
     var body: some View {
         NavigationStack {
@@ -484,12 +594,10 @@ struct SettingsView: View {
                         IconTile(symbol: "lock.shield.fill", color: Color(hex: 0x0A64FF), size: 58)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Secure Card Wallet").font(.headline)
-                            Text("\(store.items.count) items · AES-256-GCM encrypted").font(.subheadline).foregroundStyle(.secondary)
+                            Text("\(store.items.count) items · encrypted on this device").font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
                 }
-                AccountSection()
-                SharingSection()
                 Section("Security") {
                     if lock.biometryAvailable {
                         Toggle(isOn: $bio) { TileLabel("Sign in with \(lock.biometry.name)", systemImage: lock.biometrySymbol) }
@@ -508,8 +616,17 @@ struct SettingsView: View {
                 }
                 Section("Vault") {
                     ForEach(ItemKind.allCases) { k in LabeledContent { Text("\(store.items(of: k).count)") } label: { TileLabel(k.title + "s", systemImage: k.symbol) } }
-                    LabeledContent { Text("\(store.expiringCount)").foregroundStyle(store.expiringCount > 0 ? .orange : .secondary) } label: { TileLabel("Expiring / expired cards", systemImage: "calendar.badge.exclamationmark") }
+                    let soon = store.expiring.count
+                    if soon > 0 {
+                        NavigationLink { ExpiringView() } label: { expiringRow(soon) }.accessibilityIdentifier("expiringLink")
+                    } else { expiringRow(soon) }
+                    Toggle(isOn: Binding(get: { reminders.on }, set: { on in Task { remindersRefused = await !reminders.turn(on, items: store.items) } })) { TileLabel("Remind me before a card expires", systemImage: "bell.fill") }
+                        .accessibilityIdentifier("toggle.reminders")
+                    if remindersRefused { Text("Notifications are off for this app. Turn them on in your device's settings, then try again.").font(.footnote).foregroundStyle(.orange) }
                 }
+                SharingSection()
+                SyncSection()
+                SignInMethodsSection().disabled(account.deleting)
                 Section(footer: Text("Only the crash type, where in the code it happened, the app version and the device model. Never your cards, passwords, notes, email or screen.")) {
                     Toggle(isOn: $crashReports) { TileLabel("Send crash reports", systemImage: "ladybug.fill") }
                         .accessibilityIdentifier("toggle.crashReports")
@@ -520,6 +637,7 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section { Button(role: .destructive) { confirmErase = true } label: { TileLabel("Erase all data", systemImage: "trash") } }
+                AccountSection()
                 Section { Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"))").font(.footnote).foregroundStyle(.secondary) }
             }
             .scrollContentBackground(.hidden)

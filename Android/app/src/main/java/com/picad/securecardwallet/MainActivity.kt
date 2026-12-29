@@ -85,13 +85,13 @@ class MainActivity : FragmentActivity(), GoogleAuthorizer {
 
     override fun onStart() {
         super.onStart()
-        if (ScanVisit.expired) { ScanVisit.end(); deleteScanPhoto(this); lock.lock() }
+        if (lock.comeBack()) deleteScanPhoto(this)   // also when the camera was left open
         if (account.recoveryReady && lock.hasPin && !lock.unlocked && lock.biometricEnabled) biometric()   // when the app is opened, and when someone comes back to it
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && pending == null && !ScanVisit.open) lock.lock()
+        if (!isChangingConfigurations) lock.leave()
     }
 
     private fun biometric() {

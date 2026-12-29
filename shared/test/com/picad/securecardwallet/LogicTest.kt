@@ -21,6 +21,7 @@ class LogicTest {
     @Test fun formatting() {
         assertEquals("4111 1111 1111 1111", CardLogic.formatted("4111111111111111"))
         assertEquals("•••• •••• •••• 1111", CardLogic.masked("4111111111111111"))
+        assertEquals("•••• 1111", CardLogic.ending("4111111111111111"))
         assertEquals("12/29", CardLogic.formatExpiry("1229")); assertEquals("1", CardLogic.formatExpiry("1"))
     }
     @Test fun expiry() {

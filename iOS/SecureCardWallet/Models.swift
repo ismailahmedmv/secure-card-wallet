@@ -29,6 +29,24 @@ struct VaultItem: Codable, Identifiable, Hashable {
     var updated: Date = Date()
 }
 
+extension VaultItem {
+    /// What the search looks at. Never a password, CVV or PIN: finding one that way would show it's there.
+    func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if [title, holder, login, website, notes, number].contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
+        let typed = q.filter { $0 != " " && $0 != "-" }
+        return !typed.isEmpty && typed.allSatisfy(\.isNumber) && CardLogic.digits(number).contains(typed)
+    }
+    /// The address behind "Open website", or nil when it isn't one. Only web pages: a shared password could carry any other kind of link.
+    var webAddress: URL? {
+        let s = website.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.contains(where: \.isWhitespace), let c = URLComponents(string: s.contains("://") ? s : "https://" + s),
+              ["https", "http"].contains(c.scheme?.lowercased() ?? ""), c.user == nil, c.password == nil,
+              let host = c.host, host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).contains(".") else { return nil }
+        return c.url
+    }
+}
+
 enum ExpiryStatus: Equatable { case valid, soon, expired, unknown }
 enum CardBrand: String { case visa = "VISA", mastercard = "mastercard", amex = "AMEX", discover = "DISCOVER", unionpay = "UnionPay", generic = "CARD" }
 
@@ -69,12 +87,21 @@ enum CardLogic {
         guard d.count >= 4 else { return d }
         return "•••• •••• •••• " + d.suffix(4)
     }
+    /// For lists: short enough that large text doesn't cut off the last four digits, which tell cards apart.
+    static func ending(_ s: String) -> String {
+        let d = digits(s)
+        return d.count < 4 ? d : "•••• " + d.suffix(4)
+    }
+
+    /// The first day of the last month the card is valid.
+    static func lastMonth(_ mmyy: String, calendar: Calendar = .current) -> Date? {
+        let parts = mmyy.split(separator: "/")
+        guard parts.count == 2, let m = Int(parts[0]), let y = Int(parts[1]), (1...12).contains(m) else { return nil }
+        return calendar.date(from: DateComponents(year: y < 100 ? 2000 + y : y, month: m, day: 1))
+    }
 
     static func expiryStatus(_ mmyy: String, now: Date = Date(), calendar: Calendar = .current) -> ExpiryStatus {
-        let parts = mmyy.split(separator: "/")
-        guard parts.count == 2, let m = Int(parts[0]), let y = Int(parts[1]), (1...12).contains(m) else { return .unknown }
-        let year = y < 100 ? 2000 + y : y
-        guard let start = calendar.date(from: DateComponents(year: year, month: m, day: 1)),
+        guard let start = lastMonth(mmyy, calendar: calendar),
               let end = calendar.date(byAdding: .month, value: 1, to: start) else { return .unknown }
         if now >= end { return .expired }
         if let soon = calendar.date(byAdding: .day, value: 60, to: now), soon >= end { return .soon }

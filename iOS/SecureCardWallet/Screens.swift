@@ -390,9 +390,9 @@ struct FieldRow: View {
             .font(.body.weight(.medium).monospacedDigit()).foregroundStyle(Ink.text).padding(.vertical, 9)
             Spacer(minLength: 8)
             if let onEye {
-                Button(action: onEye) { Image(systemName: open ? "eye.slash" : "eye").frame(width: 44, height: 44) }.accessibilityLabel((open ? "Hide " : "Show ") + field.label)
+                Button(action: onEye) { Image(systemName: open ? "eye.slash" : "eye").frame(width: 44, height: 44) }.dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityLabel((open ? "Hide " : "Show ") + field.label)
             }
-            if field.copy { Button(action: onCopy) { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }.accessibilityLabel("Copy \(field.label)") }
+            if field.copy { Button(action: onCopy) { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }.dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityLabel("Copy \(field.label)") }
         }
         .buttonStyle(.borderless).tint(Ink.link)
         .padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 56)
@@ -569,7 +569,7 @@ struct GeneratorView: View {
             .onChange(of: upper) { regen() }
             .onChange(of: digits) { regen() }
             .onChange(of: symbols) { regen() }
-            .navigationTitle("Password Generator").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Generator").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 CancelItem { dismiss() }
                 ToolbarItem(placement: .confirmationAction) { Button { regen() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.square).accessibilityLabel("Regenerate") }.sharedBackgroundVisibility(.hidden)

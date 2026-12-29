@@ -53,4 +53,5 @@ def main(folder, group=None):
 
 
 if __name__ == '__main__':
+    if not sys.argv[1]: sys.exit()   # nothing failed, so there is no folder with pictures of it
     main(pathlib.Path(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else None)

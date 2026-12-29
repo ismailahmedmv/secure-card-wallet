@@ -1,7 +1,6 @@
 # SwiftLint for Secure Card Wallet (run by scripts/check.sh on the Mac).
 # Only rules that catch bugs or privacy leaks; the house style (compact one-liners)
-# is left alone. Existing findings live in .swiftlint-baseline.json, so only new
-# problems fail the check.
+# is left alone.
 included: [SecureCardWallet, SecureCardWalletTests, SecureCardWalletUITests]
 only_rules:
   - force_cast

@@ -233,7 +233,8 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
     var editing by remember { mutableStateOf<VaultItem?>(null) }
     val detail = detailId?.let { id -> store.items.find { it.id == id } }
     val e = editing
-    val note = sync.pausedNote(account)
+    val note = if (store.saveFailed) "Your latest changes aren't saved yet. Free up some space on this device and keep the app open." else sync.pausedNote(account)
+    LaunchedEffect(store.saveFailed) { while (store.saveFailed) { kotlinx.coroutines.delay(5000); store.retrySave() } }
     val kept = rememberSaveableStateHolder()   // where each list was while a card is open
     var query by rememberSaveable { mutableStateOf("") }   // one search for every tab
     val newItem: (ItemKind) -> Unit = { editing = VaultItem(kind = it, colorIndex = Random.nextInt(CardGradients.size)) }

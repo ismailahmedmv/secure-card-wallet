@@ -117,7 +117,7 @@ private final class Emulator: URLProtocol, @unchecked Sendable {
     /// The emulator accepts an unsigned token.
     private static var token: String {
         func part(_ d: [String: Any]) -> String {
-            try! JSONSerialization.data(withJSONObject: d).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            ((try? JSONSerialization.data(withJSONObject: d)) ?? Data()).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         }
         let now = Int(Date().timeIntervalSince1970)
         return part(["alg": "none", "typ": "JWT"]) + "." + part(["iss": "https://securetoken.google.com/demo-scw", "aud": "demo-scw", "iat": now, "exp": now + 3600, "auth_time": now,

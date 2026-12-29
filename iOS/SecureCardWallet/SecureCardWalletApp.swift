@@ -87,6 +87,9 @@ struct RootView: View {
             backup.scheduleAutoBackup(store: store, account: account, sync: sync)
             if store.items != sync.settled { sync.schedule(store: store, account: account) }   // not again for what sync itself brought
         }
+        .task(id: store.saveFailed) {
+            while store.saveFailed, !Task.isCancelled { try? await Task.sleep(for: .seconds(5)); store.retrySave() }
+        }
         .task(id: "\(phase == .active)-\(account.recoveryReady)-\(account.session?.uid ?? "")") {
             // Pull changes from other devices when the app is opened, then every 5 minutes. Each sync reads every item,
             // and the free plan allows 50,000 reads a day for all users together. While sync is paused, this also notices that it's back.

@@ -7,7 +7,7 @@ final class SyncTests: XCTestCase {
         var i = PortableItem(VaultItem(kind: .bankCard, title: title)); i.id = id; i.updated = u; return i
     }
     private func rec(_ item: PortableItem?, _ u: Int64, deleted: Bool = false) -> RemoteRecord {
-        RemoteRecord(updated: u, deleted: deleted, box: item.map { String(data: try! JSONEncoder().encode($0), encoding: .utf8)! } ?? "")
+        RemoteRecord(updated: u, deleted: deleted, box: item.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? "")
     }
     private let dec: (RemoteRecord) -> PortableItem? = { try? JSONDecoder().decode(PortableItem.self, from: Data($0.box.utf8)) }
 
@@ -496,7 +496,7 @@ final class StubCloud {
         if offline { return nil }
         if request.url == RemoteSwitches.url { return switches().map { (200, $0) } }
         let method = request.httpMethod ?? "GET", url = request.url!.path
-        func json(_ o: Any) -> (Int, String) { (200, String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)) }
+        func json(_ o: Any) -> (Int, String) { (200, String(decoding: (try? JSONSerialization.data(withJSONObject: o)) ?? Data(), as: UTF8.self)) }
         if url.hasSuffix(":runQuery") { queries.append(String(decoding: body, as: UTF8.self)); return json(shares(matching: body)) }
         let path = url.components(separatedBy: "/documents/").last ?? ""
         if refuse(method, path) { return (403, "{}") }

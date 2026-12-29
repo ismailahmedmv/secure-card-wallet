@@ -92,9 +92,15 @@ class VaultStore(private val file: File?, private val sealer: Sealer?, seed: Boo
         if (!f.exists()) return
         runCatching { items = json.decodeFromString(ser, s.open(f.readBytes()).decodeToString()) }.onFailure { unreadable = true; keepOld = true }
     }
+    /** The last change is only in memory, for example because the device is full. [retrySave] tries again. */
+    var saveFailed by mutableStateOf(false); private set
+    fun retrySave() { if (saveFailed) save() }
     private fun deleteOldCopies() { keepOld = false; file?.let { f -> f.parentFile?.listFiles { c -> c.name.startsWith(f.name + ".unreadable-") }?.forEach { it.delete() } } }
     private fun save() {
         val f = file ?: return; val s = sealer ?: return
+        saveFailed = try { write(f, s); false } catch (_: Exception) { true }
+    }
+    private fun write(f: File, s: Sealer) {
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeBytes(s.seal(json.encodeToString(ser, items).encodeToByteArray()))
         if (keepOld && f.exists()) Files.move(f.toPath(), File(f.parentFile, "${f.name}.unreadable-${System.currentTimeMillis()}").toPath())

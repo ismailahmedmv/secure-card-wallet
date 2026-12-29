@@ -393,21 +393,22 @@ struct SyncSection: View {
     }
 }
 
-/// Shown above the cards, passwords and notes while sync is paused.
+/// Shown above the cards, passwords and notes while sync is paused, or while a change could not be saved.
 struct SyncPausedNote: View {
     @Environment(SyncManager.self) private var sync
     @Environment(AccountStore.self) private var account
+    @Environment(VaultStore.self) private var store
     /// In a `List` the note is a section of its own that looks like the other rows.
     var inList = false
 
     var body: some View {
-        if let note = sync.pausedNote(account) {
+        if let note = store.saveFailed ? VaultStore.saveFailedNote : sync.pausedNote(account) {
             if inList { Section { label(note).themedRow() } } else { label(note).padding(14).appGlass(in: .bigButton) }
         }
     }
     private func label(_ note: String) -> some View {
-        Label(note, systemImage: "pause.circle.fill").font(.footnote).foregroundStyle(.dim).frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("syncPausedNote")
+        Label(note, systemImage: store.saveFailed ? "exclamationmark.triangle.fill" : "pause.circle.fill").font(.footnote).foregroundStyle(.dim).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier(store.saveFailed ? "saveFailedNote" : "syncPausedNote")
     }
 }
 

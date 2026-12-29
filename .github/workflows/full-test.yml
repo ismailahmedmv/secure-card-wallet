@@ -28,6 +28,7 @@ jobs:
           - { name: Every screen and button, part: screens }
           - { name: Pictures in every style, part: pictures }
           - { name: "Two devices, real server rules", part: server }
+          - { name: Code checks, part: checks }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,7 +131,7 @@ jobs:
           script: scripts/full-test.sh android; a=$?; [ -n "$ONLY" ] || scripts/full-test.sh android-update; b=$?; exit $((a + b))
       - name: Show the pictures in the log
         if: ${{ !cancelled() }}
-        run: pip install --quiet --break-system-packages pillow && scripts/full-test.sh show build/full-test/android-pictures
+        run: pip install --quiet --break-system-packages pillow && scripts/full-test.sh show build/full-test/android-pictures android-${{ matrix.api }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

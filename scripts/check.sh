@@ -44,6 +44,9 @@ hook() {
   chmod +x "$ROOT/.git/hooks/pre-commit"; echo "Installed the gitleaks pre-commit hook."
 }
 
+# On a machine without SwiftLint but with Docker (GitHub's Linux ones), its own image, pinned to one version.
+command -v swiftlint >/dev/null || ! command -v docker >/dev/null || swiftlint() { docker run --rm -v "$ROOT:$ROOT" -w "$PWD" ghcr.io/realm/swiftlint:0.60.0 swiftlint "$@"; }
+
 lint() {
   step "SwiftLint"
   pushd "$ROOT/iOS" >/dev/null

@@ -24,6 +24,7 @@ final class SecureCardWalletTests: XCTestCase {
         XCTAssertEqual(CardLogic.formatted("4111111111111111"), "4111 1111 1111 1111")
         XCTAssertEqual(CardLogic.formatted("41 11-11"), "4111 11")
         XCTAssertEqual(CardLogic.masked("4111111111111111"), "•••• •••• •••• 1111")
+        XCTAssertEqual(CardLogic.ending("4111111111111111"), "•••• 1111")
         XCTAssertEqual(ItemEditor.formatExpiry("1229"), "12/29")
         XCTAssertEqual(ItemEditor.formatExpiry("1"), "1")
         XCTAssertEqual(ItemEditor.formatExpiry("12/2"), "12/2")
@@ -248,5 +249,40 @@ final class SecureCardWalletTests: XCTestCase {
                                     remote: Dictionary(uniqueKeysWithValues: zip([a, b].map { $0.id.uuidString.lowercased() }, remote))) { _ in nil }
         XCTAssertTrue(plan.applyLocal.isEmpty)
         XCTAssertEqual(plan.pushDeletes.count, 2)
+    }
+
+    // MARK: Ease of use
+
+    func testSearchLooksEverywhereButInSecrets() {
+        let card = VaultItem(kind: .bankCard, title: "Everyday Visa", number: "4111 1111 1111 1111", cvv: "739", pin: "4821"), login = VaultItem(kind: .password, title: "Shop", login: "a@example.com", secret: "hidden", website: "visa.example.com")
+        for q in ["visa", " VISA ", "11111111", "1111 1111", "1111-1111"] { XCTAssertTrue(card.matches(q), q) }
+        for q in ["739", "4821", "zzz"] { XCTAssertFalse(card.matches(q), q) }
+        XCTAssertTrue(login.matches("visa")); XCTAssertFalse(login.matches("hidden"))
+        let store = VaultStore(inMemory: true); store.upsert(card); store.upsert(login)
+        XCTAssertEqual(store.search("visa").map(\.kind), [.bankCard, .password])
+    }
+
+    func testOnlyWebPagesOpen() {
+        func address(_ s: String) -> String? { VaultItem(kind: .password, website: s).webAddress?.absoluteString }
+        XCTAssertEqual(address(" github.com "), "https://github.com"); XCTAssertEqual(address("http://shop.example.com/a?b=1"), "http://shop.example.com/a?b=1")
+        for bad in ["", "github", "javascript:alert(1)", "file:///etc/passwd", "tel://123.4", "https://bank.example@evil.example", "not a site.com", "https://"] { XCTAssertNil(address(bad), bad) }
+    }
+
+    func testRemindsInTheLastMonth() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Indian/Maldives")!
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date { calendar.date(from: DateComponents(year: y, month: m, day: d))! }
+        let items = ["09/29", "01/27", "1/2027", "11/26", "01/20", "", "13/30", "ab/cd"].map { VaultItem(kind: .bankCard, title: "x", expiry: $0) } + [VaultItem(kind: .note, expiry: "05/30")]
+        XCTAssertEqual(ExpiryReminders.days(items, now: day(2026, 12, 27), calendar: calendar), [day(2027, 1, 1), day(2029, 9, 1)])
+    }
+
+    @MainActor func testReminderNamesNoCard() { XCTAssertNil((ExpiryReminders.title + ExpiryReminders.text).rangeOfCharacter(from: .decimalDigits)) }
+
+    func testFourAndSixDigitPINs() {
+        let lock = LockManager(); defer { lock.resetPIN() }
+        lock.setPIN("2580"); Keychain.delete("pin.length")   // how an older version left it
+        XCTAssertEqual(lock.pinLength, 4); XCTAssertTrue(LockManager().verify("2580"), "an older PIN still opens the app")
+        lock.setPIN("258025"); XCTAssertEqual(LockManager().pinLength, 6); XCTAssertTrue(lock.verify("258025")); XCTAssertFalse(lock.verify("2580"))
+        lock.resetPIN(); XCTAssertEqual(lock.pinLength, 4)
+        XCTAssertEqual(PINChange.digits("12345678", most: 6), "123456")
     }
 }

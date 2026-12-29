@@ -41,7 +41,7 @@ jobs:
         run: scripts/full-test.sh ${{ matrix.part }}
       - name: Show the pictures in the log
         if: ${{ !cancelled() && matrix.part == 'pictures' }}
-        run: scripts/full-test.sh show Windows/build/pictures
+        run: pip install --quiet --break-system-packages pillow && scripts/full-test.sh show Windows/build/pictures
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && matrix.part == 'pictures' }}
         with:
@@ -150,8 +150,10 @@ jobs:
         # All, or the one named in full-one-test ("apple:ios"), because free Macs are scarce.
         include: >-
           ${{ fromJSON(inputs.part == 'full-one-test' && format('[{{"name": {0}, "part": {0}, "also": "{1}"}}]', toJSON(inputs.test), inputs.test == 'apple:ios-update' && 'ios-server' || '') || '[
-            {"name": "iPhone pictures, Refined Glass", "part": "ios-pictures-refined"},
-            {"name": "iPhone pictures, Clear Glass", "part": "ios-pictures-clear"},
+            {"name": "iPhone pictures, Refined Glass, light", "part": "ios-pictures-refined-light"},
+            {"name": "iPhone pictures, Refined Glass, dark", "part": "ios-pictures-refined-dark"},
+            {"name": "iPhone pictures, Clear Glass, light", "part": "ios-pictures-clear-light"},
+            {"name": "iPhone pictures, Clear Glass, dark", "part": "ios-pictures-clear-dark"},
             {"name": "iPhone buttons, locking and random taps", "part": "ios"},
             {"name": "iPhone update and two devices", "part": "ios-update", "also": "ios-server"}]') }}
     steps: &apple-steps

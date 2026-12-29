@@ -52,6 +52,7 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000, private 
     private fun waitFor(m: SemanticsMatcher) = until("on screen: ${m.description}") { exists(m) }
 
     fun see(text: String, part: Boolean = false) = waitFor(hasText(text, substring = part))
+    fun seeIcon(description: String) = waitFor(hasContentDescription(description))
     fun gone(text: String, part: Boolean = false) = until("gone: $text") { !exists(hasText(text, substring = part)) }
     fun sees(text: String, part: Boolean = false) = exists(hasText(text, substring = part))
 
@@ -93,7 +94,7 @@ class Hands(val ui: ComposeUiTest, private val patience: Long = 15_000, private 
 }
 
 /** Every screen, button and setting, in the order a new person meets them. Runs in the Windows window and in the Android app. */
-class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private val hasBiometrics: Boolean, private val back: () -> Unit) {
+class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private val hasBiometrics: Boolean, private val reminders: Boolean, private val back: () -> Unit) {
     val me = "alex@example.com"
     private lateinit var code: String
 
@@ -114,41 +115,42 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         type("Type the last 4 characters", code.takeLast(4).lowercase()); tap("Continue")
 
         see("Create a PIN"); pin("1234"); see("Confirm PIN"); pin("4321"); see("PINs didn't match. Try again.")
+        tap("Use 6 digits instead"); pin("258025"); see("Confirm PIN"); pin("258026"); see("PINs didn't match. Try again."); tap("Use 4 digits instead")
         pin("2580"); pin("2580"); see("My Cards"); see("No cards yet")
     }
     private fun tapLast(text: String) = h.tap(text)
 
     fun addEditDelete() = with(h) {
         // a bank card
-        tapTag("addButton"); see("New Bank Card"); assertFalse("a card needs a name", enabled("Save"))
-        type("Name", "Test Visa"); type("Card number", "4111111111111112"); see("Card number looks invalid (checksum failed)", part = true)
+        tap("Add your first card"); see("New Bank Card"); tapTag("saveButton"); see("Fill this in to save, for example \"Everyday Visa\""); see("New Bank Card")
+        type("Card name", "Test Visa"); type("Card number", "4111111111111112"); see("Card number looks invalid (checksum failed)", part = true)
         type("Card number", "4111111111111111"); gone("Card number looks invalid (checksum failed)", part = true)
         type("Cardholder", "Alex Morgan"); type("Expiry (MM/YY)", "0120"); see("This card has already expired", part = true)
         type("Expiry (MM/YY)", "1239"); type("CVV/CVC", "123"); type("PIN", "4821"); type("Notes", "Made up for a test")
-        tapTag("saveButton"); see("Test Visa"); see("VISA"); see("•••• •••• •••• 1111")
+        tapTag("saveButton"); if (reminders) { see("Remind you before a card expires?"); tap("No thanks") }; see("Test Visa"); see("VISA"); see("•••• •••• •••• 1111")
         // look at it
         tap("Test Visa"); see("Card number"); assertFalse(sees("4111 1111 1111 1111")); assertFalse(sees("4821"))
         tap("Reveal"); see("4111 1111 1111 1111"); see("4821"); tap("Flip"); see("CVV  123"); tap("Flip"); tap("Hide"); gone("4821")
         listOf("Card number", "Cardholder", "Expiry", "CVV/CVC", "PIN", "Notes").forEach { scrollTo("Delete"); tapIcon("Copy $it"); see("$it copied", part = true) }
         // change it
-        tap("Edit"); see("Edit Bank Card"); type("Name", "Not kept"); tap("Cancel"); see("Test Visa")
-        tap("Edit"); type("Name", "Main Visa"); flip("Favorite"); tapTag("saveButton"); see("Main Visa"); tapIcon("Back")
+        tap("Edit"); see("Edit Bank Card"); type("Card name", "Not kept"); tap("Cancel"); see("Test Visa")
+        tap("Edit"); type("Card name", "Main Visa"); flip("Favorite"); tapTag("saveButton"); see("Main Visa"); tapIcon("Back")
         see("My Cards"); see("Main Visa")
 
         // a discount card
         tap("Discount cards"); see("No cards yet"); tapTag("addButton"); see("New Discount Card")
-        type("Name", "Coffee Club"); type("Card / barcode number", "GYM-004512"); type("Member name", "Alex"); tapTag("saveButton")
-        tap("Coffee Club"); see("GYM-004512"); back(); see("My Cards")
+        type("Card name", "Coffee Club"); type("Card / barcode number", "GYM-004512"); type("Member name", "Alex"); tapTag("saveButton")
+        tap("Coffee Club"); see("GYM-004512"); seeIcon("Barcode"); back(); see("My Cards")
 
         // a password
         tap("Passwords"); see("No passwords"); tapTag("addButton"); see("New Password")
         type("Service name", "Example Shop"); type("Login / email", me); tapIcon("Generate password"); see("Password Generator"); see("Length 16")
         listOf("Uppercase (A-Z)", "Digits (0-9)", "Symbols (!@#)").forEach { flip(it) }
-        see("Length 16"); tapIcon("Regenerate"); tap("Use"); see("Fair"); type("Website", "shop.example.com"); tapTag("saveButton")
-        tap("Example Shop"); see(me); tap("Reveal"); tap("Hide"); tapIcon("Copy Password"); see("Password copied", part = true); back()
+        see("Length 16"); tapIcon("Regenerate"); tap("Use"); see("Fair"); tapIcon("Show password"); tapIcon("Hide password"); type("Website", "shop.example.com"); tapTag("saveButton")
+        tap("Example Shop"); see(me); see("Open website"); tap("Reveal"); tap("Hide"); tapIcon("Copy Password"); see("Password copied", part = true); back()
 
         // a note
-        tap("Notes"); see("No notes"); tapTag("addButton"); see("New Secure Note"); type("Name", "Wi-Fi"); type("Note", "Network: Home"); tapTag("saveButton")
+        tap("Notes"); see("No notes"); tapTag("addButton"); see("New Secure Note"); type("Title", "Wi-Fi"); type("Note", "Network: Home"); tapTag("saveButton")
         tap("Wi-Fi"); tap("Reveal"); see("Network: Home"); tap("Delete"); see("Delete \"Wi-Fi\"?"); tap("Cancel"); see("Network: Home")
         tapLast("Delete"); see("Delete \"Wi-Fi\"?"); tapLast("Delete"); see("No notes")
 
@@ -157,7 +159,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
     }
 
     fun everySetting() = with(h) {
-        tap("Settings"); see("3 items · AES-256-GCM encrypted"); see(me)
+        tap("Settings"); see("3 items · encrypted on this device"); see(me)
         tap("Theme"); ThemeStyle.entries.forEach { tap(it.title) }; ThemeMode.entries.forEach { tap(it.title) }
         tap("Dark"); tap(ThemeStyle.REFINED27.title); tap("Done"); see("Refined Glass · Dark")
         tap("Theme"); tap("Automatic"); tap("Done"); see("Refined Glass · Automatic")
@@ -168,8 +170,11 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
 
         // the PIN
         tap("Change PIN"); see("Enter your current PIN"); tap("Cancel"); see("Change PIN")
-        tap("Change PIN"); pin("0000"); see("Incorrect PIN"); pin("2580"); see("Choose a new PIN"); pin("1357"); see("Confirm PIN"); pin("1357")
-        see("Change PIN"); tap("Lock now"); see("Enter PIN"); pin("2580"); see("Incorrect PIN"); pin("1357"); see("My Cards")
+        tap("Change PIN"); pin("0000"); see("Incorrect PIN"); pin("2580"); see("Choose a new PIN"); tap("Use 6 digits instead"); pin("135791"); see("Confirm PIN"); pin("135791")
+        see("Change PIN"); tap("Lock now"); see("Enter PIN"); pin("2580"); assertFalse("waits for six digits", sees("Incorrect PIN")); pin("25"); see("Incorrect PIN"); pin("135791"); see("My Cards")
+        tap("Settings"); tap("Change PIN"); pin("135791"); tap("Use 4 digits instead"); pin("1357"); pin("1357"); see("Change PIN")
+        if (reminders) { flip("Remind me before a card expires"); flip("Remind me before a card expires") }
+        tap("Cards"); see("My Cards")
     }
 
     fun syncBetweenTwoDevices() = with(h) {
@@ -186,7 +191,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
 
     fun noNetwork() = with(h) {
         cloud.offline = true
-        tap("Notes"); tapTag("addButton"); type("Name", "Written offline"); tapTag("saveButton"); see("Written offline")
+        tap("Notes"); tapTag("addButton"); type("Title", "Written offline"); tapTag("saveButton"); see("Written offline")
         tap("Settings"); tap("Sync now")
         // A press does nothing while the sync before it is still running, so press again, like a person would.
         repeat(5) { if (!sees("Sync will retry", part = true)) { Thread.sleep(2000); ui.waitForIdle(); if (!sees("Sync will retry", part = true)) tap("Sync now") } }
@@ -239,6 +244,21 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
         typeTag("restoreCodeField", code.lowercase()); tap("Unlock"); see("Create a PIN"); pin("2580"); pin("2580"); see("Renamed Visa")
     }
 
+    /** Signed in and unlocked with the PIN 2580. It ends the same way. */
+    fun forgotPin() = with(h) {
+        cloud.offline = true
+        tap("Notes"); tapTag("addButton"); type("Title", "Not synced yet"); tapTag("saveButton"); see("Not synced yet")
+        tap("Settings"); tap("Lock now"); repeat(5) { see("Enter PIN"); pin("0000") }; see("Too many attempts", part = true)
+        tap("Forgot PIN?"); see("You need your recovery code to get back in.", part = true); see("Anything that hasn't synced or been backed up is lost.", part = true); tap("Cancel"); see("Enter PIN")
+        tap("Forgot PIN?"); tap("Sign out"); see("Your items aren't backed up"); tap("Stay signed in"); see("Enter PIN"); assertFalse(sees("Not synced yet"))
+        cloud.offline = false; tap("Forgot PIN?"); tap("Sign out"); see("Continue with Email")
+        // Signing in isn't enough: nothing shows before the recovery code is right, and only then a new PIN can be chosen.
+        tap("Continue with Email"); tap("Already have an account? Sign in"); typeTag("field.email", me); typeTag("field.password", OtherDevice.PASSWORD); tap("Sign in")
+        see("Welcome back"); typeTag("restoreCodeField", RecoveryCode.generate()); tap("Unlock"); see("That code doesn't match your account."); assertFalse(sees("Create a PIN"))
+        typeTag("restoreCodeField", code); tap("Unlock"); see("Create a PIN"); assertFalse(sees("Forgot PIN?")); pin("2580"); pin("2580")
+        tap("Notes"); see("Not synced yet")
+    }
+
     fun wrongPins() = with(h) {
         tap("Settings"); tap("Lock now"); repeat(5) { see("Enter PIN"); pin("0000") }; see("Too many attempts", part = true)
         pin("2"); see("Too many attempts", part = true)
@@ -246,7 +266,7 @@ class Walkthrough(private val h: Hands, private val cloud: FakeFirebase, private
 
     fun eraseAndDeleteAccount() = with(h) {
         tap("Settings"); tap("Erase all data"); see("Erase every card, password and note?"); tap("Cancel"); tap("Erase all data"); tap("Erase everything")
-        see("0 items · AES-256-GCM encrypted"); tap("Sync now"); tap("Cards"); see("No cards yet")
+        see("0 items · encrypted on this device"); tap("Sync now"); tap("Cards"); see("No cards yet")
         val laptop = OtherDevice(); laptop.signIn(me); assertNull(laptop.join(code)); assertTrue("the erase reaches other devices", laptop.store.items.isEmpty())
         tap("Settings"); tap("Delete account"); see("Delete your account?"); tap("Cancel")
         cloud.account(me)!!.signedInAt -= 600   // signed in ten minutes ago

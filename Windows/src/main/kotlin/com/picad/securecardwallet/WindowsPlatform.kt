@@ -23,6 +23,7 @@ fun interface SecretClipboard { fun copy(value: String): () -> Unit }
 class WindowsPlatform(override val appVersion: String, private val clipboard: SecretClipboard) : Platform {
     override val keyStorage = "protected by your Windows sign-in"
     override val maxContentWidth = 640.dp
+    override val sideMenu = true
     override val pinKeySize = 60.dp
     override val cardShadow = 8.dp   // a larger one is cut off beside the centred column
 

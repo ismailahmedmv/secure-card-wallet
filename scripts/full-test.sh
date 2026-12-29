@@ -49,6 +49,8 @@ android() {
   local failed=0 t
   adb uninstall $APP >/dev/null 2>&1 || true
   adb install -r "$(new_apk)" >/dev/null; adb install -r "$(new_tests)" >/dev/null
+  # Android 13 and newer ask before an app may show the card reminder. No test can tap on that question, so the answer is given here.
+  adb shell pm grant $APP android.permission.POST_NOTIFICATIONS 2>/dev/null || true
   # Each in its own process, so that one failure can't spoil the next.
   local only="${ONLY:-}"; only="${only#android:}"
   for t in ${only:-everyScreenButtonAndSetting wrongPinsHaveToWait turningThePhoneKeepsYourWork screensPassTheAccessibilityChecks randomTaps}; do

@@ -14,6 +14,8 @@
 #
 # Start a whole release on GitHub: tests, signing, and uploads to our own testers (see RELEASE-CHECKS.md, "How to release"):
 #   scripts/release.sh start 1.2.0 [all|android|apple|windows]
+#   FULL_TEST=true scripts/release.sh start 1.2.0   the same, then the full test. For a version that should go to the stores
+#   scripts/release.sh full-test test-android-1.2.0-38000 "android windows"   only the full test, of a build that testers have
 #   scripts/release.sh dry-run 1.2.0 [all|android|apple|windows]   the same, without uploading anything
 #
 # APP_VERSION and BUILD_NUMBER set the version and build number. Without them: the version in the project files, and the
@@ -31,8 +33,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 start() {   # start <true|false for a dry run> <version> [platforms]
   gh api -X POST repos/ismailahmedmv/secure-card-wallet/actions/workflows/release.yml/dispatches \
-    -f ref=main -f "inputs[version]=${2:?Which version? For example 1.2.0}" -f "inputs[platforms]=${3:-all}" -f "inputs[dry_run]=$1"
+    -f ref=main -f "inputs[version]=${2:?Which version? For example 1.2.0}" -f "inputs[platforms]=${3:-all}" -f "inputs[dry_run]=$1" -f "inputs[full_test]=${FULL_TEST:-false}"
   echo "Started. Follow it at https://github.com/ismailahmedmv/secure-card-wallet/actions/workflows/release.yml"
+}
+
+full_test() {   # full_test <tag> <platforms>
+  gh api -X POST repos/ismailahmedmv/secure-card-wallet/actions/workflows/release-test.yml/dispatches \
+    -f "ref=${1:?Which build? Its tag, for example test-android-1.2.0-38000}" -f "inputs[platforms]=${2:-android apple windows}"
+  echo "Started. Follow it at https://github.com/ismailahmedmv/secure-card-wallet/actions/workflows/release-test.yml"
 }
 
 number_the_build() {
@@ -233,5 +241,6 @@ case "${1:-}" in
   ios-upload)  ios_upload ;;
   start)       start false "${@:2}" ;;
   dry-run)     start true "${@:2}" ;;
-  *) echo "Usage: $0 start|dry-run|android|android-bundle|android-sign|ios|ios-archive|ios-upload" >&2; exit 2 ;;
+  full-test)   full_test "${@:2}" ;;
+  *) echo "Usage: $0 start|dry-run|full-test|android|android-bundle|android-sign|ios|ios-archive|ios-upload" >&2; exit 2 ;;
 esac

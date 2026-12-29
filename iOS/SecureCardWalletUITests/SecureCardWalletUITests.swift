@@ -82,6 +82,52 @@ final class SecureCardWalletUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 60))
     }
 
+    func testSixDigitPIN() {
+        var app = launch(["-resetPIN"])
+        XCTAssertTrue(app.staticTexts["Create a PIN"].waitForExistence(timeout: 60))
+        app.buttons["pinLength"].tap(); enter("258025", app)
+        XCTAssertTrue(app.staticTexts["Confirm PIN"].waitForExistence(timeout: 60)); enter("258025", app)
+        XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 60))
+        app.terminate(); app = launch([])   // locked
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 60))
+        enter("2580", app); XCTAssertFalse(app.staticTexts["Incorrect PIN"].exists, "waits for six digits"); enter("25", app)
+        XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 60))
+    }
+
+    func testOneSearchAndExpiringCards() {
+        var app = launch(["-skipLock"])
+        XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 60))
+        app.swipeDown(); let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 60)); search.tap(); search.typeText("git")
+        XCTAssertTrue(app.staticTexts["GitHub"].waitForExistence(timeout: 60), "a password found from the Cards tab"); XCTAssertFalse(app.staticTexts["Everyday Visa"].exists)
+        app.staticTexts["GitHub"].tap(); XCTAssertTrue(app.buttons["openWebsite"].waitForExistence(timeout: 60))
+        app.terminate(); app = launch(["-skipLock", "-tab", "3"])
+        let link = app.buttons["expiringLink"]; XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 60)); reveal(link, in: app); link.tap()
+        XCTAssertTrue(app.navigationBars["Expiring cards"].waitForExistence(timeout: 60)); XCTAssertTrue(app.staticTexts["Travel Card"].firstMatch.exists)
+    }
+
+    func testForgotPINAsksTwiceThenSignsOut() {
+        var app = launch(["-resetPIN"])
+        XCTAssertTrue(app.staticTexts["Create a PIN"].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["forgotPIN"].exists, "there is no PIN to forget yet")
+        enter("2580", app); enter("2580", app)
+        XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 60))
+        app.terminate(); app = launch([])   // locked
+        let forgot = app.buttons["forgotPIN"], ask = app.alerts["Forgot your PIN?"], again = app.alerts["Your items aren't backed up"]
+        XCTAssertTrue(forgot.waitForExistence(timeout: 60)); forgot.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 60))
+        XCTAssertTrue(ask.staticTexts.containing(NSPredicate(format: "label CONTAINS 'You need your recovery code'")).firstMatch.exists)
+        ask.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 60))
+        // UI tests have no sync and no backup, so it must ask again before it wipes anything.
+        forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].firstMatch.tap()
+        XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Stay signed in"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 60)); XCTAssertFalse(app.navigationBars["My Cards"].exists)
+        forgot.tap(); XCTAssertTrue(ask.waitForExistence(timeout: 60)); ask.buttons["Sign out"].firstMatch.tap()
+        XCTAssertTrue(again.waitForExistence(timeout: 60)); again.buttons["Sign out anyway"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["emailButton"].waitForExistence(timeout: 60))
+    }
+
     func testCardDetailRevealAndPasswordGenerator() {
         let app = launch(["-skipLock"])
         XCTAssertTrue(app.navigationBars["My Cards"].waitForExistence(timeout: 60))
@@ -156,7 +202,9 @@ final class SecureCardWalletUITests: XCTestCase {
         let restore = app.buttons["restoreBackup"]
         reveal(restore, in: app); sleep(1); restore.tap()
         if !app.buttons["restore.Test storage"].waitForExistence(timeout: 20) { reveal(restore, in: app); sleep(1); restore.tap() }
-        let src = app.buttons["restore.Test storage"]; XCTAssertTrue(src.waitForExistence(timeout: 60)); src.tap()
+        let src = app.buttons["restore.Test storage"]
+        XCTAssertTrue(src.waitForExistence(timeout: 60), "no restore sheet. " + String("The button \(!restore.exists ? "is gone" : restore.isHittable ? "can be tapped" : "can't be tapped"). On screen: \(app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))".prefix(380)))
+        src.tap()
         let result = app.staticTexts["restoreMessage"]
         XCTAssertTrue(result.waitForExistence(timeout: 60), "no restore message shown")
         XCTAssertEqual(result.label, "Restored 0 items (0 new).", "restoring the backup just made must change nothing")

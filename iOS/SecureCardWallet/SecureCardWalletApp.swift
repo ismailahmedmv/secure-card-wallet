@@ -84,6 +84,7 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: account.recoveryReady)
         .animation(.easeInOut(duration: 0.25), value: store.unavailable)
         .onChange(of: phase, initial: true) { retry() }
+        .onChange(of: store.items, initial: true) { if !store.unavailable { ExpiryReminders.shared.schedule(store.items) } }
         .onChange(of: store.items) {
             backup.scheduleAutoBackup(store: store, account: account, sync: sync)
             if store.items != sync.settled { sync.schedule(store: store, account: account) }   // not again for what sync itself brought
@@ -164,7 +165,9 @@ struct MainTabs: View {
     @AppStorage("bio") private var bio = true
     @AppStorage("bioAsked") private var bioAsked = false
     @State private var askBio = false
+    @Environment(VaultStore.self) private var store
     var body: some View {
+        @Bindable var reminders = ExpiryReminders.shared
         TabView(selection: $tab) {
             Tab("Cards", systemImage: "creditcard.fill", value: 0) { CardsView() }
             Tab("Passwords", systemImage: "key.fill", value: 1) { ItemListView(kind: .password) }
@@ -173,6 +176,10 @@ struct MainTabs: View {
         }
         // iPhone keeps the bottom tab bar. iPad and Mac get a sidebar the user can collapse into a top tab bar.
         .tabViewStyle(.sidebarAdaptable)
+        .alert("Remind you before a card expires?", isPresented: $reminders.offering) {
+            Button("Remind me") { Task { _ = await reminders.turn(true, items: store.items) } }
+            Button("No thanks", role: .cancel) {}
+        } message: { Text("You get a notification at the start of a card's last month. It doesn't show the card's name or number. You can change this in Settings.") }
         .task { if !bioAsked && !LaunchArgs.uiTest && lock.biometryAvailable { askBio = true } }
         .alert("Sign in with \(lock.biometry.name)?", isPresented: $askBio) {
             Button("Enable") { bio = true; bioAsked = true }

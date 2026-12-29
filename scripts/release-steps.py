@@ -2,7 +2,8 @@
 """Decides what a release run does, and keeps the record of releases as tags. Used by the Release and Stores workflows.
 
   release-steps.py plan   what to build and upload for VERSION, leaving out what testers already have
-  release-steps.py mark   tags what reached testers and which full tests passed (never moves a tag)
+  release-steps.py mark   tags what reached testers and which full tests passed (never moves a tag). With FULL_TEST=true
+                          it also starts the full test of what just reached testers
   release-steps.py check  is everything done that has to be done before the stores? If so, tags it as ready
   release-steps.py send   which builds the owner's yes would release, for the store step
   release-steps.py live   tags a ready version as released, once people can get it
@@ -136,14 +137,26 @@ def read_tags():
 
 
 def add_tag(tags, name, sha):
+    """True if the tag is new."""
     if tags.get(name) == sha:
-        return say(f"- `{name}` was already there")
+        say(f"- `{name}` was already there")
+        return False
     if name in tags:
         sys.exit(f"{name} already marks another commit. Tags are never moved.")
     answer = gh("-X", "POST", f"repos/{repo()}/git/refs", "-f", f"ref=refs/tags/{name}", "-f", f"sha={sha}")
     if answer.returncode:
         sys.exit(f"Couldn't add the tag {name}. Choose 'Re-run failed jobs' to try again. {answer.stderr.strip()}")
     say(f"- Tagged `{name}`")
+    return True
+
+
+def start_full_test(tag, platforms):
+    """A run of its own, on the tag. It takes hours, so it mustn't hold up the next build for testers."""
+    answer = gh("-X", "POST", f"repos/{repo()}/actions/workflows/release-test.yml/dispatches",
+                "-f", f"ref={tag}", "-f", f"inputs[platforms]={platforms}")
+    if answer.returncode:
+        sys.exit(f"Couldn't start the full test. Run: scripts/release.sh full-test {tag} '{platforms}'. {answer.stderr.strip()}")
+    say(f"- Started the full test for: {platforms}")
 
 
 def scans_passed(sha):
@@ -189,22 +202,27 @@ def run_plan():
 
 def run_mark():
     env, tags = os.environ, read_tags()
-    version, sha, number = env["VERSION"], env["GITHUB_SHA"], env["BUILD_NUMBER"]
+    sha, platforms = env["GITHUB_SHA"], chosen(env["PLATFORMS"])
+    if "FULL_RESULTS" in env:
+        passed = passed_platforms(platforms, json.loads(env["FULL_RESULTS"]))
+        say(f"## The full test passed for: {', '.join(passed) or 'nothing'}\n")
+        for platform in passed:
+            add_tag(tags, full_tag(platform, sha), sha)
+        return
+    version, number = env["VERSION"], env["BUILD_NUMBER"]
     numbers(version)
-    platforms = chosen(env["PLATFORMS"])
     say(f"## Done for {version}\n")
-    for platform in json.loads(env.get("SENT", "[]")):
-        if platform in platforms:
-            add_tag(tags, f"test-{platform}-{version}-{int(number)}", sha)
-    for platform in passed_platforms(platforms, json.loads(env.get("FULL_RESULTS", "{}"))):
-        add_tag(tags, full_tag(platform, sha), sha)
-    if "SENT" in env:
-        say("\nNext, before the stores:")
-        for platform in platforms:
-            start = last_live(tags, platform)
-            say(f"- {platform}: independent security review "
-                + (f"from `{platform}-{start}` to `{sha[:12]}`" if start else f"of all the code at `{sha[:12]}`")
-                + " (docs/SECURITY-REVIEW.md), then the Stores workflow")
+    new = [platform for platform in json.loads(env.get("SENT", "[]"))
+           if platform in platforms and add_tag(tags, f"test-{platform}-{version}-{int(number)}", sha)]
+    # Only for new tags, so that a job started again doesn't start the same hours of tests twice.
+    if new and env.get("FULL_TEST") == "true":
+        start_full_test(f"test-{new[0]}-{version}-{int(number)}", " ".join(new))
+    say("\nNext, before the stores:")
+    for platform in platforms:
+        start = last_live(tags, platform)
+        say(f"- {platform}: the full test, and an independent security review "
+            + (f"from `{platform}-{start}` to `{sha[:12]}`" if start else f"of all the code at `{sha[:12]}`")
+            + " (docs/SECURITY-REVIEW.md), then the Stores workflow")
 
 
 def run_check():

@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -69,7 +70,7 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(22.dp)) = composed {
 }
 
 @Composable
-fun AppBackground(content: @Composable BoxScope.() -> Unit) {
+fun AppBackground(wide: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val p = LocalPalette.current
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(p.base))) {
         if (p.blobs.isNotEmpty()) {
@@ -80,7 +81,7 @@ fun AppBackground(content: @Composable BoxScope.() -> Unit) {
             Box(Modifier.size(420.dp).offset((-160).dp, (-120).dp).background(Brush.radialGradient(listOf(p.accent.copy(0.10f), Color.Transparent))))
         } else Box(Modifier.size(420.dp).offset((-160).dp, (-120).dp).background(Brush.radialGradient(listOf(p.accent.copy(0.16f), Color.Transparent))))
         // Android fills the window; on a wide desktop window the content stays readable in the middle.
-        Box(Modifier.align(Alignment.TopCenter).widthIn(max = LocalPlatform.current.maxContentWidth).fillMaxSize(), content = content)
+        Box(Modifier.align(Alignment.TopCenter).widthIn(max = if (wide) Dp.Unspecified else LocalPlatform.current.maxContentWidth).fillMaxSize(), content = content)
     }
 }
 

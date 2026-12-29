@@ -94,8 +94,9 @@ private struct SidewaysSwipe: UIGestureRecognizerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer else { return true }
-            let v = pan.velocity(in: pan.view)
-            return abs(v.x) > abs(v.y)
+            // How far the finger went decides. Its speed can already be 0 when the phone is busy, and then the swipe was lost.
+            let way = pan.translation(in: pan.view), speed = pan.velocity(in: pan.view)
+            return way == .zero ? abs(speed.x) > abs(speed.y) : abs(way.x) > abs(way.y)
         }
         /// Scrolling, and going back with a swipe that starts on the card, wait until it is clear that this isn't a turn.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {

@@ -102,14 +102,6 @@ final class FullTest: XCTestCase {
         write("field.title", "Test Visa"); write("field.number", "4111111111111111"); write("field.expiry", "1230"); write("field.cvv", "123"); write("field.account", "7730 0001")
         app.buttons["saveButton"].tap(); see("VISA"); see("4111 1111 1111 1111")
         tap(app.staticTexts["Test Visa"]); see("4111 1111 1111 1111"); see("7730 0001"); see("Hidden"); XCTAssertFalse(app.staticTexts["123"].exists, "the CVV starts hidden")
-        // The card turns over with the button, a swipe either way and a tap. A short pull falls back.
-        let turn = app.buttons["turnButton"], card = app.descendants(matching: .any)["card"].firstMatch
-        func swipe(_ from: Double, _ to: Double) {
-            card.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5)).press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.2); usleep(900_000)
-        }
-        XCTAssertEqual(turn.label, "Show back"); tap(turn); usleep(900_000); XCTAssertEqual(turn.label, "Show front")
-        swipe(0.7, 0.3); XCTAssertEqual(turn.label, "Show back", "a swipe to the left"); swipe(0.3, 0.7); XCTAssertEqual(turn.label, "Show front", "a swipe to the right")
-        swipe(0.45, 0.55); XCTAssertEqual(turn.label, "Show front", "a short pull"); card.tap(); usleep(900_000); XCTAssertEqual(turn.label, "Show back", "a tap")
         find(app.buttons["Show CVV/CVC"]); tap(app.buttons["Show CVV/CVC"]); see("123"); tap(app.buttons["Hide CVV/CVC"]); XCTAssertTrue(app.buttons["Show CVV/CVC"].waitForExistence(timeout: 10))
         for label in ["Copy Card number", "Copy Expiry date", "Copy Account number"] { find(app.buttons[label]); tap(app.buttons[label]) }
         tap(app.buttons["Edit"]); write("field.title", "Main Visa"); find(app.switches["Favorite"]); flip(app.switches["Favorite"]); app.buttons["saveButton"].tap(); see("Main Visa")
@@ -119,6 +111,31 @@ final class FullTest: XCTestCase {
         tap(app.buttons["Discount cards"]); app.buttons["addButton"].tap(); write("field.title", "Coffee Club"); write("field.number", "GYM004512"); app.buttons["saveButton"].tap()
         tap(app.staticTexts["Coffee Club"]); see("GYM004512"); find(app.buttons["Delete"]); tap(app.buttons["Delete"])
         confirmDelete("Coffee Club"); see("No cards yet")
+    }
+
+    /// The card turns over with the button, a swipe either way and a tap. A short pull falls back.
+    func testCardTurns() {
+        open(["-skipLock"]); tap(app.staticTexts["Everyday Visa"])
+        let turn = app.buttons["turnButton"], card = app.descendants(matching: .any)["card"].firstMatch
+        XCTAssertTrue(turn.waitForExistence(timeout: 60))
+        var side = "Show back"
+        /// Does it, and checks whether the card shows its other side. A busy Mac can draw it late.
+        func check(_ what: String, turns: Bool = true, _ act: () -> Void) {
+            if turns { side = side == "Show back" ? "Show front" : "Show back" }
+            act(); if !turns { sleep(3) }
+            for _ in 0..<40 where turn.label != side { usleep(500_000) }
+            XCTAssertEqual(turn.label, side, "\(what), card at \(card.frame)"); side = turn.label
+        }
+        func drag(_ from: Double, _ to: Double, _ speed: XCUIGestureVelocity = .slow) {
+            card.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5)).press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)), withVelocity: speed, thenHoldForDuration: 0.2)
+        }
+        check("the button") { turn.tap() }
+        check("a swipe to the left") { drag(0.7, 0.3) }
+        check("a swipe to the right") { drag(0.3, 0.7) }
+        check("a quick swipe to the left") { drag(0.7, 0.3, .fast) }
+        check("a quick swipe to the right") { drag(0.3, 0.7, .fast) }
+        check("a short pull", turns: false) { drag(0.45, 0.55) }
+        check("a tap") { card.tap() }
     }
 
     func testNotesAndSearch() {
@@ -247,7 +264,10 @@ final class FullTest: XCTestCase {
     /// GitHub's slow Macs lose the keyboard or a letter now and then. A field that never holds the text fails.
     private func write(_ field: String, _ text: String, line: UInt = #line) {
         let f = app.textFields[field].firstMatch
-        if f.waitForExistence(timeout: 60), !f.isHittable { app.swipeUp(velocity: .slow); sleep(1) }   // the keyboard can lie over the next field
+        if f.waitForExistence(timeout: 60), !f.isHittable {   // the keyboard can lie over the next field
+            app.swipeUp(velocity: .slow); sleep(1)
+            if !f.isHittable { app.swipeDown(velocity: .slow); sleep(1) }   // that was too far
+        }
         tap(f)
         func typed() -> String { let v = f.value as? String ?? ""; return v == f.placeholderValue ? "" : v }
         func focus() -> Bool {

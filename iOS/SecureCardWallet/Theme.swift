@@ -83,7 +83,7 @@ struct TurningCard: View {
                 default: turn.settle()
                 }
             })
-            .accessibilityIdentifier("card")
+            .accessibilityIdentifier("turningCard")
     }
 }
 

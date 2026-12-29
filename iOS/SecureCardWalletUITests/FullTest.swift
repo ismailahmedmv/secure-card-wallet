@@ -118,7 +118,7 @@ final class FullTest: XCTestCase {
     /// The card turns over with the button, a swipe either way and a tap. A short pull falls back.
     func testCardTurns() {
         open(["-skipLock"]); tap(app.staticTexts["Everyday Visa"])
-        let turn = app.buttons["turnButton"], card = app.descendants(matching: .any)["card"].firstMatch
+        let turn = app.buttons["turnButton"], card = app.descendants(matching: .any)["turningCard"].firstMatch
         XCTAssertTrue(turn.waitForExistence(timeout: 60))
         var side = "Show back"
         /// Does it, and checks whether the card shows its other side. A busy Mac can draw it late.

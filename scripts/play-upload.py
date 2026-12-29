@@ -8,7 +8,7 @@ Needs, from the "play-testing" environment (see MAINTENANCE.md):
   PLAY_IDENTITY_PROVIDER  projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER
   PLAY_SERVICE_ACCOUNT    the email address of the Google service account
 
-From the Release workflow: BUILD_NUMBER (if internal testing already has it, there is nothing to do) and DRY_RUN ("true"
+From the Release workflow: VERSION_CODE (if internal testing already has it, there is nothing to do) and DRY_RUN ("true"
 signs in and looks, but sends nothing).
 """
 import json
@@ -84,8 +84,8 @@ def main(bundle):
     internal = next((track["track"] for track in tracks if track["track"] in INTERNAL), None)
     if not internal:
         sys.exit("Google Play lists no internal testing track. Nothing was changed.")
-    # Every release run has its own build number, so the same number is the same build, sent by an earlier try.
-    wanted = int(os.environ.get("BUILD_NUMBER") or 0)
+    # Every release run has its own version code, so the same number is the same build, sent by an earlier try.
+    wanted = int(os.environ.get("VERSION_CODE") or 0)
     if wanted in in_use[internal]:
         return done(f"Internal testing already has build {wanted}.")
     if wanted and wanted <= highest:

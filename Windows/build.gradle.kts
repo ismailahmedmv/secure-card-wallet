@@ -9,6 +9,7 @@ plugins {
 }
 
 val appVersion = providers.environmentVariable("APP_VERSION").orNull?.ifBlank { null } ?: "1.1.0"   // the Release workflow sets APP_VERSION
+val buildNumber = providers.environmentVariable("BUILD_NUMBER").orNull.orEmpty()   // and this. Only shown in the app
 
 kotlin {
     jvmToolchain(21)
@@ -45,7 +46,7 @@ tasks.test {
 // Build settings the app reads at run time.
 val appConfig by tasks.registering(WriteProperties::class) {
     destinationFile = layout.buildDirectory.file("generated/appconfig/app.properties")
-    property("version", appVersion)
+    property("version", if (buildNumber.isEmpty()) appVersion else "$appVersion ($buildNumber)")
     property("google.clientId", providers.gradleProperty("scw.google.clientId").getOrElse(""))
     property("google.clientSecret", providers.gradleProperty("scw.google.clientSecret").getOrElse(""))
 }

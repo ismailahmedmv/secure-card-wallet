@@ -17,9 +17,11 @@ android {
         applicationId = "com.picad.securecardwallet"
         minSdk = 26
         targetSdk = 36
-        // scripts/release.sh sets both for builds that leave this computer. 3 is the release of December 2026.
-        versionCode = providers.environmentVariable("BUILD_NUMBER").orNull?.toInt() ?: 3
+        // Set for builds that leave this computer (scripts/release.sh). versionCode is only for Google Play and always
+        // goes up; people see versionName and BUILD_NUMBER, such as 1.2.0 (1). 3 is the release of December 2026.
+        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 3
         versionName = providers.environmentVariable("APP_VERSION").orNull?.ifBlank { null } ?: "1.1.0"
+        buildConfigField("String", "BUILD_NUMBER", "\"${providers.environmentVariable("BUILD_NUMBER").orNull.orEmpty()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Sentry DSN for crash reports (send-only, safe to commit). Empty = reporting off.
         buildConfigField("String", "SENTRY_DSN", "\"https://0e25efb749c6c089f066fd34ba7e510e@o4512606591647744.ingest.us.sentry.io/4512606595252224\"")

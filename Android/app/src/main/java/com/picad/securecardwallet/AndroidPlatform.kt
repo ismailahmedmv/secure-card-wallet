@@ -40,7 +40,8 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     override val biometricsReady get() = BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
     override val canShareText = true
     override val keyStorage = "held in the Android Keystore"
-    override val appVersion: String = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+    override val appVersion: String = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() +
+        if (BuildConfig.BUILD_NUMBER.isEmpty()) "" else " (${BuildConfig.BUILD_NUMBER})"
     override val icons = AppIcons.all.map { o -> IconChoice(o.id, o.name) { painterResource(o.preview) } }
 
     private val settings = ctx.getSharedPreferences("scw", Context.MODE_PRIVATE)

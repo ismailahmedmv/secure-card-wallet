@@ -44,22 +44,19 @@ hook() {
   chmod +x "$ROOT/.git/hooks/pre-commit"; echo "Installed the gitleaks pre-commit hook."
 }
 
+# On a machine without SwiftLint but with Docker (GitHub's Linux ones), its own image, pinned to one version.
+command -v swiftlint >/dev/null || ! command -v docker >/dev/null || swiftlint() { docker run --rm -v "$ROOT:$ROOT" -w "$PWD" ghcr.io/realm/swiftlint:0.60.0 swiftlint "$@"; }
+
 lint() {
   step "SwiftLint"
   pushd "$ROOT/iOS" >/dev/null
-  if [ ! -f .swiftlint-baseline.json ]; then
-    echo "First run: saving today's findings as the baseline (commit iOS/.swiftlint-baseline.json)."
-    swiftlint lint --quiet --write-baseline .swiftlint-baseline.json || true
-  fi
-  swiftlint lint --quiet --strict --baseline .swiftlint-baseline.json || fail=1
+  swiftlint lint --quiet --strict || fail=1
   popd >/dev/null
 
   step "Android Lint"
   pushd "$ROOT/Android" >/dev/null
-  if [ ! -f app/lint-baseline.xml ]; then
-    echo "First run: Lint saves today's findings as app/lint-baseline.xml (commit it) and stops once."
-    ./gradlew -q :app:lintRelease || true
-  fi
+  # Java 17, like every Android build. GitHub's machines say where theirs is.
+  [ -z "${JAVA_HOME_17_X64:-}" ] || export JAVA_HOME="$JAVA_HOME_17_X64"
   ./gradlew -q :app:lintRelease || { fail=1; echo "Report: Android/app/build/reports/lint-results-release.html"; }
   popd >/dev/null
 }

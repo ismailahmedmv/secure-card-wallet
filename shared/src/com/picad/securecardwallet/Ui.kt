@@ -233,7 +233,8 @@ fun MainScreen(store: VaultStore, lock: LockManager, account: AccountStore, back
     var editing by remember { mutableStateOf<VaultItem?>(null) }
     val detail = detailId?.let { id -> store.items.find { it.id == id } }
     val e = editing
-    val note = sync.pausedNote(account)
+    val note = if (store.saveFailed) "Your latest changes aren't saved yet. Free up some space on this device and keep the app open." else sync.pausedNote(account)
+    LaunchedEffect(store.saveFailed) { while (store.saveFailed) { kotlinx.coroutines.delay(5000); store.retrySave() } }
     val kept = rememberSaveableStateHolder()   // where each list was while a card is open
     var query by rememberSaveable { mutableStateOf("") }   // one search for every tab
     val newItem: (ItemKind) -> Unit = { editing = VaultItem(kind = it, colorIndex = Random.nextInt(CardGradients.size)) }
@@ -538,8 +539,8 @@ private fun BankFront(item: VaultItem, inList: Boolean, preview: Boolean) = Colu
     Row(verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             if (item.expiry.isNotEmpty() || preview) Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("VALID THRU", color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp, lineHeight = 1.3.em); Spacer(Modifier.width(8.dp))
-                Text(item.expiry.ifEmpty { "MM/YY" }, fontSize = 14.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold)
+                Text("VALID THRU", color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp, lineHeight = 1.3.em, modifier = Modifier.weight(1f, fill = false)); Spacer(Modifier.width(8.dp))
+                Text(item.expiry.ifEmpty { "MM/YY" }, softWrap = false, fontSize = 14.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold)
             }
             if (item.holder.isNotEmpty() || preview) Text(item.holder.ifEmpty { "Cardholder" }.uppercase(), fontSize = 13.sp, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!inList && (item.account.isNotEmpty() || preview)) FittingText(item.account.ifEmpty { "Account number" }, 13, TextStyle(Color.White, fontWeight = FontWeight.Medium))

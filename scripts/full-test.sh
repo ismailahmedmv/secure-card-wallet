@@ -14,7 +14,9 @@
 #   scripts/full-test.sh ios             every iPhone button and setting, locking and random taps
 #   scripts/full-test.sh ios-update      the iPhone version people have now, filled with cards, then updated to this one
 #   scripts/full-test.sh ios-server      two iPhones and another person, with the real server rules on a local emulator
-#   scripts/full-test.sh show <folder>   prints small pictures as text, for a computer that can only read the log
+#   scripts/full-test.sh checks          SwiftLint and Android Lint
+#   scripts/full-test.sh show <folder> [group]  compares pictures with the ones already looked at (scripts/pictures-seen.json),
+#                                        and prints the new and changed ones as text, for a computer that can only read the log
 #
 # Needs: JDK 21 (screens, pictures, server, ios-server), Node (server, ios-server), JDK 17 and a running Android
 # emulator (android...), a Mac with Xcode and XcodeGen (ios..., ipad...).
@@ -157,7 +159,7 @@ part="${1:-}"
 case "${part#apple:}" in
   screens)  desktop --tests '*WholeAppTest' --tests '*SpeedTest' ;;
   pictures) desktop --tests '*PictureTest' ;;
-  one-test) shift; [ $# -gt 0 ] || { echo 'Name a test, such as "*SpeedTest"'; exit 2; }; a=(); for t in "$@"; do a+=(--tests "$t"); done; desktop "${a[@]}" ;;
+  one-test) shift; [ "$*" != checks ] || exec "$0" checks; [ $# -gt 0 ] || { echo 'Name a test, such as "*SpeedTest"'; exit 2; }; a=(); for t in "$@"; do a+=(--tests "$t"); done; desktop "${a[@]}" ;;
   server)   server ;;
   windows-update) windows_update ;;
   android-build) build_android ;;
@@ -170,6 +172,7 @@ case "${part#apple:}" in
   ios-update) ios_update ;;
   ios-server) ios_server ;;
   ios-with-server) TEST_RUNNER_SCW_EMULATOR="$FIRESTORE_EMULATOR_HOST" on_apple iPhone "$ROOT" SecureCardWalletTests/TwoDevicesTests ;;
-  show)     python3 "$ROOT/scripts/show-pictures.py" "$2" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  checks)   "$ROOT/scripts/check.sh" lint ;;
+  show)     shift; python3 "$ROOT/scripts/show-pictures.py" "$@" ;;
+  *) sed -n '2,23p' "$0"; exit 2 ;;
 esac

@@ -10,15 +10,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.awt.Color
-import java.awt.Font
-import java.awt.Graphics2D
-import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.IIOImage
 import javax.imageio.ImageIO
-import javax.imageio.ImageWriteParam
 
 /**
  * Pictures of every screen in Glass Light and Glass Dark, with normal and with very large text, on a small phone.
@@ -113,10 +107,9 @@ class PictureTest {
 
     private fun check(size: String, fontScale: Float) {
         val out = File(System.getProperty("scw.pictures")).apply { mkdirs() }; val problems = mutableListOf<String>()
-        screens.chunked(6).forEachIndexed { sheet, group ->
-            val rows = group.map { s -> try { s to shots(s, fontScale, problems) } catch (e: Throwable) { problems += "${s.name}: ${e.toString().lines().first()}"; s to emptyList() } }
-            saveSheet(File(out, "$size-${'a' + sheet}.jpg"), rows.map { (s, p) -> s.name to p })
-        }
+        for (s in screens) try {
+            shots(s, fontScale, problems).zip(listOf("light", "dark")) { p, mode -> ImageIO.write(p, "png", File(out, "$size-${s.name.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-')}-$mode.png")) }
+        } catch (e: Throwable) { problems += "${s.name}: ${e.toString().lines().first()}" }
         File(out, "$size-problems.txt").writeText(problems.joinToString("\n"))
         assertTrue("${problems.size} problems with $size text:\n" + problems.joinToString("\n"), problems.isEmpty())
     }
@@ -154,19 +147,5 @@ class PictureTest {
             LayoutCheck.problems(parts.last(), whole.last()).forEach { problems += "${s.name}: $it" }
         }
         return pictures
-    }
-
-    private fun saveSheet(file: File, rows: List<Pair<String, List<BufferedImage>>>) {
-        val w = 270; val h = 540; val sheet = BufferedImage(w * 2 + 30, (h + 34) * rows.size, BufferedImage.TYPE_INT_RGB); val g: Graphics2D = sheet.createGraphics()
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC); g.color = Color(0x808080); g.fillRect(0, 0, sheet.width, sheet.height)
-        g.color = Color.WHITE; g.font = Font(Font.SANS_SERIF, Font.BOLD, 18)
-        rows.forEachIndexed { r, (name, pictures) ->
-            g.drawString(name, 10, r * (h + 34) + 22)
-            pictures.forEachIndexed { c, p -> g.drawImage(p, 10 + c * (w + 10), r * (h + 34) + 30, w, h, null) }
-        }
-        g.dispose()
-        val writer = ImageIO.getImageWritersByFormatName("jpg").next()
-        ImageIO.createImageOutputStream(file.apply { delete() }).use { o -> writer.output = o
-            writer.write(null, IIOImage(sheet, null, null), writer.defaultWriteParam.apply { compressionMode = ImageWriteParam.MODE_EXPLICIT; compressionQuality = 0.6f }) }
     }
 }

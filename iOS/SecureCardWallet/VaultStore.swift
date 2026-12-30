@@ -9,6 +9,9 @@ import Observation
     private(set) var restored: Set<String> = []
     /// The key or the vault file can't be read right now, for example because the device is locked. Nothing is saved until `retryLoad()` works.
     private(set) var unavailable = false
+    /// The last change is only in memory, for example because the device is full. `retrySave()` tries again.
+    private(set) var saveFailed = false
+    static let saveFailedNote = "Your latest changes aren't saved yet. Free up some space on this device and keep the app open."
     private var crypto: VaultCrypto?
     private let fileURL: URL?
     private let loadKey: () -> VaultCrypto?
@@ -140,8 +143,10 @@ import Observation
         do {
             let plain = try JSONEncoder().encode(items)
             try crypto.seal(plain).write(to: fileURL, options: [.atomic, .completeFileProtection])
-        } catch { print("Vault save failed: \(error)") }
+            saveFailed = false
+        } catch { saveFailed = true }
     }
+    func retrySave() { if saveFailed { save() } }
 
     static let demoItems: [VaultItem] = [
         VaultItem(kind: .bankCard, title: "Everyday Visa", number: "4111 1111 1111 1111", holder: "ALEX MORGAN", account: "7730 0001 2345", expiry: "09/29", cvv: "123", pin: "4821", colorIndex: 0, favorite: true),

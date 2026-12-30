@@ -61,12 +61,9 @@ android {
         getByName("test").java.srcDir("../../shared/test")
         getByName("androidTest").java.srcDir("../../shared/uitest")
     }
-    // Android Lint (run by scripts/check.sh). Old findings live in lint-baseline.xml,
-    // so only new problems fail; accessibility and security checks are errors.
+    // Android Lint (run by scripts/check.sh). Accessibility and security checks are errors.
     lint {
-        // A missing baseline is written by the first lint run, which then stops on purpose. A release build shouldn't do that.
-        val lintRun = gradle.startParameter.taskNames.any { it.substringAfterLast(':').startsWith("lint") }
-        if (lintRun || file("lint-baseline.xml").exists()) baseline = file("lint-baseline.xml")
+        textReport = true   // the errors in the log too
         abortOnError = true
         checkReleaseBuilds = true
         error += listOf("ContentDescription", "ClickableViewAccessibility", "HardcodedDebugMode", "SetJavaScriptEnabled", "TrustAllX509TrustManager", "LogConditional")

@@ -47,6 +47,15 @@ final class VaultStoreTests: XCTestCase {
         let new = load(.notFound); XCTAssertEqual(new?.count, 32); XCTAssertEqual(new, stored.last)
     }
 
+    // MARK: Saving
+    func testAChangeThatCouldNotBeSavedIsSavedLater() throws {
+        let s = open(); s.upsert(note("First")); XCTAssertFalse(s.saveFailed)
+        try FileManager.default.removeItem(at: dir)   // nowhere to write, like on a full device
+        s.upsert(note("Second")); XCTAssertTrue(s.saveFailed); s.retrySave(); XCTAssertTrue(s.saveFailed)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        s.retrySave(); XCTAssertFalse(s.saveFailed); XCTAssertEqual(open().items.count, 2)
+    }
+
     // MARK: Loading
     func testNothingIsSavedUntilTheKeyIsAvailable() throws {
         let first = open(), kept = note("Kept"), gone = note("Gone")

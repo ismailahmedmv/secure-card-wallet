@@ -65,10 +65,13 @@ Uses the whole app like a person would, on every platform it is on, before every
 | Update | Fills the version people have now with cards and settings, installs the new one over it, and looks whether everything is still there |
 | Speed | A wallet of 2,000 items: opening, saving, scrolling and searching |
 | Android 8 and 16 | All of the above that needs a phone, on emulators, plus turning the phone, Google's accessibility checks and very large text |
+| Code checks | SwiftLint and Android Lint |
+
+`scripts/test-results.py <run>` says in a few lines what passed and what failed, and why. Nobody has to read the logs. When only GitHub's machine was at fault, `scripts/test-results.py again <run>` runs those parts once more.
 
 Then, for the same commit:
 
-- **Look at the pictures.** They are in the run's artifacts. Apple's own check sometimes calls whole text cut off. The known cases are listed under `isFine` in `FullTest.swift`: add one only after looking at its picture. Three reviewers who didn't write the change each report on their own subject: a critic for the whole app, one for animations, one for speed.
+- **Look at the new pictures.** Only those that changed since somebody last looked: `scripts/test-results.py pictures <run> <folder>` saves them. When they are fine, `scripts/test-results.py seen <run>` remembers them in `scripts/pictures-seen.json`, which goes into the repository. Apple's own check sometimes calls whole text cut off. The known cases are listed under `isFine` in `FullTest.swift`: add one only after looking at its picture. Three reviewers who didn't write the change each report on their own subject: a critic for the whole app, one for animations, one for speed.
 - **Read the crash and hang reports** from testers (checks 7 and 8 below).
 - **Try it on a real phone.** Camera, NFC, fingerprint and face, and signing in with Google and Apple only work there. Ask the owner before installing anything on their own phone.
 - **Fix what was found, and run the failed parts again.** Report big problems right away.
@@ -84,7 +87,7 @@ Run these before a major release goes to TestFlight / a Play testing track, and 
 |---|---|---|---|
 | 1 | Tests | On GitHub: Actions, Tests, Run workflow. `scripts/test.sh` runs the same tests on a computer. | Claude |
 | 2 | Secret scan | GitHub runs it on every change (above). On a computer: `scripts/check.sh secrets`. Once per Mac: `scripts/check.sh hook` blocks commits with secrets. | Claude |
-| 3 | Lint | `scripts/check.sh lint` (SwiftLint bug/privacy rules incl. "no console logging"; Android Lint incl. accessibility). Old findings are in baselines; only new ones fail. | Claude |
+| 3 | Lint | `scripts/check.sh lint` (SwiftLint bug/privacy rules incl. "no console logging"; Android Lint incl. accessibility). GitHub runs it as part of the full test. | Claude |
 | 4 | Accessibility | `scripts/check.sh a11y` runs Apple's accessibility audit on the main screens. Android: Google's Accessibility Scanner app on the QA build, plus the accessibility part of the pre-launch report (#6). | Claude; Scanner needs a phone |
 | 5 | Dependencies | The library scan (above) is green on `main`: open Actions, Security scans, Run workflow for a fresh answer. Dependabot alerts and security-fix PRs on GitHub (`.github/dependabot.yml`). Check there are none open. | Claude |
 | 6 | Play pre-launch report | Automatic for every upload to a Play testing track: Google runs the app on real phones and reports crashes, accessibility, security and performance. Read it in Play Console → Test and release → Pre-launch report before promoting. Its test account must be a QA account with fake cards only. | Claude in Play Console |

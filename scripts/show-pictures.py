@@ -5,19 +5,26 @@ only the new and changed ones as text (base64), so they can be read from a log. 
   show-pictures.py <folder> [group]   the group is part of the names, or given here for the Android emulators
 
 The same screen is drawn exactly the same on GitHub's machines, so pictures-seen.json only keeps a fingerprint of each
-picture, and one changed point is enough to show it again. scripts/test-results.py seen <run> adds the new ones."""
+picture, and one changed point is enough to show it again. Only the Android emulators draw letters a little differently
+each time, so theirs is the brightness of 24 x 52 areas, compared with some tolerance. scripts/test-results.py seen <run> adds the new ones."""
 import base64, hashlib, io, json, pathlib, re, sys
 
 SEEN = pathlib.Path(__file__).resolve().parent / 'pictures-seen.json'
 BAR = {'iphone': .075, 'ipad': .03, 'android': .06}   # the clock is always different, so this much of the top doesn't count
 
 # A random colour, password or code, or a reminder's date. They are shown only together with other new pictures. The tests still check their text.
-VARIES = re.compile(r'New-|new-bank-card|enerator|Recovery-code|Welcome-back|Offer-a-reminder')
+VARIES = re.compile(r'New-|new-bank-card|enerator|Recovery-code|Welcome-back|Offer-a-reminder|^Share$')   # Share: the keyboard may still be on its way
 
 
 def fingerprint(p, group):
     top = round(p.height * BAR.get(group.split('-')[0], 0))
+    if group.startswith('android'): return p.crop((0, top, *p.size)).convert('L').resize((24, 52), 4).tobytes().hex()   # 4: the average
     return hashlib.sha256(f'{p.size}'.encode() + p.crop((0, top, *p.size)).tobytes()).hexdigest()[:16]
+
+
+def same(a, b):
+    if not a or not b or len(a) != len(b): return False
+    return a == b if len(a) < 99 else all(abs(x - y) < 4 for x, y in zip(bytes.fromhex(a), bytes.fromhex(b)))
 
 
 def place(stem, group):
@@ -41,7 +48,7 @@ def main(folder, group=None):
     for f in sorted(folder.rglob('*.png')):
         g, name = place(f.stem, group)
         if g: groups.setdefault(g, {})[name] = fingerprint(Image.open(f).convert('RGB'), g)
-        if not g or known.get(g, {}).get(name) != groups[g][name]: look.append((g, name, f))
+        if not g or not same(known.get(g, {}).get(name), groups[g][name]): look.append((g, name, f))
     varies = lambda entry: entry[0] and VARIES.search(entry[1]) and entry[1] in known.get(entry[0], {})
     if all(varies(e) for e in look): look = []
     for g, prints in groups.items():

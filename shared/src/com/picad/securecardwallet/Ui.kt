@@ -539,8 +539,8 @@ private fun BankFront(item: VaultItem, inList: Boolean, preview: Boolean) = Colu
     Row(verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             if (item.expiry.isNotEmpty() || preview) Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("VALID THRU", color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp, lineHeight = 1.3.em); Spacer(Modifier.width(8.dp))
-                Text(item.expiry.ifEmpty { "MM/YY" }, fontSize = 14.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold)
+                Text("VALID THRU", color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp, lineHeight = 1.3.em, modifier = Modifier.weight(1f, fill = false)); Spacer(Modifier.width(8.dp))
+                Text(item.expiry.ifEmpty { "MM/YY" }, softWrap = false, fontSize = 14.sp, lineHeight = 1.3.em, fontWeight = FontWeight.SemiBold)
             }
             if (item.holder.isNotEmpty() || preview) Text(item.holder.ifEmpty { "Cardholder" }.uppercase(), fontSize = 13.sp, lineHeight = 1.35.em, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!inList && (item.account.isNotEmpty() || preview)) FittingText(item.account.ifEmpty { "Account number" }, 13, TextStyle(Color.White, fontWeight = FontWeight.Medium))

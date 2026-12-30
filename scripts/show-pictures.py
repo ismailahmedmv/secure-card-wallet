@@ -11,6 +11,9 @@ import base64, hashlib, io, json, pathlib, re, sys
 SEEN = pathlib.Path(__file__).resolve().parent / 'pictures-seen.json'
 BAR = {'iphone': .075, 'ipad': .03, 'android': .06}   # the clock is always different, so this much of the top doesn't count
 
+# A random colour, password or code, or a reminder's date. They are shown only together with other new pictures. The tests still check their text.
+VARIES = re.compile(r'New-|new-bank-card|enerator|Recovery-code|Welcome-back|Offer-a-reminder')
+
 
 def fingerprint(p, group):
     top = round(p.height * BAR.get(group.split('-')[0], 0))
@@ -39,6 +42,8 @@ def main(folder, group=None):
         g, name = place(f.stem, group)
         if g: groups.setdefault(g, {})[name] = fingerprint(Image.open(f).convert('RGB'), g)
         if not g or known.get(g, {}).get(name) != groups[g][name]: look.append((g, name, f))
+    varies = lambda entry: entry[0] and VARIES.search(entry[1]) and entry[1] in known.get(entry[0], {})
+    if all(varies(e) for e in look): look = []
     for g, prints in groups.items():
         new = {n: prints[n] for gg, n, _ in look if gg == g}; gone = sorted(set(known.get(g, {})) - set(prints))
         print(f'PICTURES {g}: {len(prints) - len(new)} as before, {len(new)} to look at' + (f', {len(gone)} not taken: {", ".join(gone[:8])}' if gone else ''))

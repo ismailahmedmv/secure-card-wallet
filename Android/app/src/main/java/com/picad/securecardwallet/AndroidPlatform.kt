@@ -50,7 +50,7 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     override fun setCrashReports(on: Boolean) = CrashReporting.setUserEnabled(ctx.applicationContext, settings, on)
     override fun currentIcon() = AppIcons.current(ctx)
     override fun setIcon(id: String) = AppIcons.set(ctx, id)
-    override fun relativeTime(millis: Long) = DateUtils.getRelativeTimeSpanString(millis).toString()
+    override fun relativeTime(millis: Long) = if (System.currentTimeMillis() - millis < 60_000) "Just now" else DateUtils.getRelativeTimeSpanString(millis).toString()
 
     override fun copySecret(label: String, value: String, clearAfterMs: Long) {
         val cm = ctx.getSystemService(ClipboardManager::class.java)
